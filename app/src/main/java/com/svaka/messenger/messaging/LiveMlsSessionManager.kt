@@ -21,7 +21,7 @@ import java.security.SecureRandom
  */
 class LiveMlsSessionManager(
     private val databaseProvider: () -> SvakaDatabase,
-    private val engine: MlsEngine,
+    private val engineProvider: () -> MlsEngine,
     private val handleFactory: () -> MlsClientHandle,
     private val localDeviceIdProvider: () -> ByteArray,
     private val localMemberIdProvider: () -> ByteArray,
@@ -35,14 +35,21 @@ class LiveMlsSessionManager(
     private var coordinatorRef: MlsMessageCoordinator? = null
 
     @Synchronized
+    fun ensureHandle(): MlsClientHandle {
+        handle?.let { return it }
+        val created = handleFactory()
+        handle = created
+        return created
+    }
+
+    @Synchronized
     fun coordinator(): MlsMessageCoordinator {
         coordinatorRef?.let { return it }
         val db = databaseProvider()
-        val h = handleFactory()
-        handle = h
+        val h = ensureHandle()
         val c = MlsMessageCoordinator(
             database = db,
-            engine = engine,
+            engine = engineProvider(),
             handle = h,
             localDeviceId = localDeviceIdProvider(),
             localMemberId = localMemberIdProvider(),
@@ -95,12 +102,9 @@ class LiveMlsSessionManager(
         require(conversationId.size == 16) { "conversationId must be 16 bytes" }
         val db = databaseProvider()
         val existing = db.messagingDao().groupStateByConversation(conversationId)
-        val h = handle ?: run {
-            coordinator() // creates handle/coordinator
-            handle!!
-        }
+        val h = ensureHandle()
         if (existing != null) {
-            engine.reloadGroupFromStorage(h, existing.groupId, existing.storageVersion, existing.statePayload)
+            engineProvider().reloadGroupFromStorage(h, existing.groupId, existing.storageVersion, existing.statePayload)
                 .getOrElse { throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "MLS group reload failed", it) }
             return existing.groupId.copyOf()
         }

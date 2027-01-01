@@ -19,7 +19,7 @@ class KeystoreWrappedBytesStore(
     dir: File,
     private val fileName: String,
     private val alias: String,
-    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) },
+    private val keyStore: KeyStore? = null,
     private val wrapKeyOverride: (() -> SecretKey)? = null,
 ) {
     private val file = File(dir, fileName).apply { parentFile?.mkdirs() }
@@ -54,9 +54,16 @@ class KeystoreWrappedBytesStore(
         file.delete()
     }
 
+    // Lazy so constructing the wrapper (app startup) never touches the Keystore provider.
+    private val lazyKeyStore: KeyStore by lazy {
+        keyStore ?: KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    }
+
+    private fun actualKeyStore(): KeyStore = lazyKeyStore
+
     private fun wrapKey(): SecretKey {
         wrapKeyOverride?.let { return it.invoke() }
-        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
+        (actualKeyStore().getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         gen.init(
             KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)

@@ -743,14 +743,31 @@ class AppServices(
                 isFamilyInitialized = { prefs.getBoolean("family_initialized", false) },
             )
             val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
-            val transportSeed = transportStore.load()
-                ?: Ed25519Transport.generate().privateSeed.also { transportStore.save(it) }
+            // Never let Keystore persistence block startup: fall back to an ephemeral
+            // process-lifetime transport seed if wrapping is unavailable (e.g. no AndroidKeyStore
+            // provider in tests). The seed is only ever used to sign relay envelopes.
+            val transportSeed = runCatching {
+                transportStore.load()
+                    ?: Ed25519Transport.generate().privateSeed.also { transportStore.save(it) }
+            }.getOrElse {
+                Ed25519Transport.generate().privateSeed
+            }
+            // Lazy native MLS client: creating it here (before genesis has generated a hardware
+            // key) crashed fresh installs at startup. It is only created on first real use
+            // (send/ensure-group), after a deviceId exists.
             val mlsNative = com.svaka.messenger.nativebridge.SvakaMlsEngine()
-            val mlsHandle = mlsNative.createClient(services.localDeviceId(), null).getOrThrow()
+            var mlsHandle: com.svaka.messenger.nativebridge.MlsClientHandle? = null
+            val mlsHandleFactory: () -> com.svaka.messenger.nativebridge.MlsClientHandle = {
+                mlsHandle ?: run {
+                    val devId = services.localDeviceId()
+                    require(devId.any { it.toInt() != 0 }) { "Create or join a family before using MLS" }
+                    mlsNative.createClient(devId, null).getOrThrow().also { mlsHandle = it }
+                }
+            }
             liveSession = LiveMlsSessionManager(
                 databaseProvider = { ensureDbOpen() },
-                engine = com.svaka.messenger.mls.api.SvakaMlsBridge(mlsNative, mlsHandle),
-                handleFactory = { mlsHandle },
+                engineProvider = { com.svaka.messenger.mls.api.SvakaMlsBridge(mlsNative, mlsHandleFactory()) },
+                handleFactory = mlsHandleFactory,
                 localDeviceIdProvider = { services.localDeviceId() },
                 localMemberIdProvider = { services.localMemberId() },
                 signLocalDevice = { bytes -> rootKm().signP1363LowS(rootAlias, bytes) },

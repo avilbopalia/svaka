@@ -134,7 +134,7 @@ class LiveMlsSessionManagerTest {
         )
         manager = LiveMlsSessionManager(
             databaseProvider = { db },
-            engine = fakeEngine,
+            engineProvider = { fakeEngine },
             handleFactory = { handle },
             localDeviceIdProvider = { localDevId },
             localMemberIdProvider = { localMemberId },
