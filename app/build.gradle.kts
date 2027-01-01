@@ -284,7 +284,9 @@ android {
     sourceSets["main"].assets.srcDir(svakaGeneratedAssets)
 }
 
-tasks.named("preBuild") {
+// Notices are only required in release assets; scoping bundling to release packaging
+// keeps debug/instrumented builds (connected tests) from depending on license-cache state.
+tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
     dependsOn("bundleOfflineAssets")
 }
 
