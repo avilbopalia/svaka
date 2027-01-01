@@ -336,6 +336,7 @@ fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onCreateBackup = { uri, pass -> services.createBackupToUri(uri, pass) },
                 onRestoreBackup = { uri, pass -> services.restoreBackupFromUri(uri, pass) },
+                onExportRecoveryKit = { uri, pass -> services.exportRecoveryKitToUri(uri, pass) },
             )
         }
 

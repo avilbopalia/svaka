@@ -107,6 +107,9 @@ class AppServices(
         Result.failure(IllegalStateException("Restore is not configured"))
     },
     private val callControllerProvider: () -> com.svaka.messenger.calls.CallController? = { null },
+    private val recoveryKitExporter: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
+        Result.failure(IllegalStateException("Recovery Kit export is not configured"))
+    },
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
@@ -267,6 +270,13 @@ class AppServices(
         return out.use { backupCreator(it, passphrase) }
     }
 
+    /** Exports the Family Recovery Kit (`.svkrec`, passphrase-sealed) to a SAF destination. */
+    suspend fun exportRecoveryKitToUri(uri: Uri, passphrase: ByteArray): Result<Long> {
+        val out = context.contentResolver.openOutputStream(uri, "wt")
+            ?: return Result.failure(IllegalStateException("Could not open recovery kit destination"))
+        return out.use { recoveryKitExporter(it, passphrase) }
+    }
+
     /** Restores from a user-picked `.svbackup`; staging-authenticated (see BackupService). */
     suspend fun restoreBackupFromUri(uri: Uri, passphrase: ByteArray): Result<Long> {
         val input = context.contentResolver.openInputStream(uri)
@@ -395,6 +405,9 @@ class AppServices(
                 }.apply { isDaemon = true }.start()
             }
             val envelopeStore = KeystoreWrappedBytesStore(app.filesDir, "vault_envelope_private.wrapped", "svaka.vault.envelope.wrap")
+            val recoveryAuthorityStore = KeystoreWrappedBytesStore(
+                app.filesDir, "recovery_authority.wrapped", "svaka.recovery.authority.wrap",
+            )
 
             @Suppress("DEPRECATION")
             fun envelopePrivateHandle(): KeysetHandle {
@@ -786,13 +799,35 @@ class AppServices(
                         val memberId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
                         val founder = Founder(devId, memberId, pub65, displayName)
                         val policy = FamilyPolicy(1, 1, listOf(devId))
+                        // Family Recovery Authority: generated only when the founder opted in
+                        // on the genesis screen. Its public key is anchored (cross-signed) in
+                        // Genesis; the private key is persisted Keystore-wrapped for later
+                        // Recovery Kit export, then wiped from this process copy.
+                        val recoveryMaterial = if (includeRecoveryAuthority) {
+                            com.svaka.messenger.roster.RecoveryAuthorityMaterial.generate()
+                        } else {
+                            null
+                        }
                         val g = FamilyGenesis.sign(
                             GenesisBody(
                                 familyId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
                                 createdAtMs = System.currentTimeMillis(), protocolVersion = 1, familyLabel = label,
-                                founders = listOf(founder), policy = policy, recoveryAuthorityPubSec1 = null,
+                                founders = listOf(founder), policy = policy,
+                                recoveryAuthorityPubSec1 = recoveryMaterial?.publicSec1?.copyOf(),
                             ),
                         ) { _, bytes -> km.signP1363LowS(rootAlias, bytes) }
+                        if (recoveryMaterial != null) {
+                            try {
+                                val pkcs8 = recoveryMaterial.privatePkcs8
+                                try {
+                                    recoveryAuthorityStore.save(pkcs8)
+                                } finally {
+                                    pkcs8.fill(0)
+                                }
+                            } finally {
+                                recoveryMaterial.wipe()
+                            }
+                        }
                         // Seal the vault envelope keyset under the founder passphrase BEFORE
                         // committing genesis, so a sealing failure aborts cleanly for retry.
                         storeRecoveryPassphrase(pass)
@@ -876,6 +911,42 @@ class AppServices(
                                 },
                             )
                             report.recordCount
+                        }
+                    }
+                },
+                recoveryKitExporter = { sink, pass ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock to export the Recovery Kit")
+                            }
+                            val db = ensureDbOpen()
+                            val meta = db.rosterDao().familyMeta()
+                                ?: throw IllegalStateException("Family genesis not initialized")
+                            val genesis = FamilyGenesis.decode(meta.genesisCbor)
+                            val anchored = genesis.body.recoveryAuthorityPubSec1
+                                ?: throw IllegalStateException(
+                                    "No recovery authority anchored in genesis — this family was created without a Recovery Kit",
+                                )
+                            val pkcs8 = recoveryAuthorityStore.load()
+                                ?: throw IllegalStateException("Recovery authority key material is not available on this device")
+                            val material = com.svaka.messenger.roster.RecoveryAuthorityMaterial(
+                                anchored.copyOf(), pkcs8,
+                            )
+                            try {
+                                val kit = com.svaka.messenger.roster.RecoveryKitManager().export(
+                                    genesis = genesis,
+                                    authority = material,
+                                    passphrase = pass,
+                                    createdAtMs = System.currentTimeMillis(),
+                                )
+                                sink.write(kit.kitBytes)
+                                kit.kitBytes.fill(0)
+                                kit.kitBytes.size.toLong()
+                            } finally {
+                                material.wipe()
+                                pkcs8.fill(0)
+                            }
                         }
                     }
                 },

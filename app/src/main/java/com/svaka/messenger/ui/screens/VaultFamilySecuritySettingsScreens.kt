@@ -261,6 +261,9 @@ fun BackupScreen(
     onBack: () -> Unit,
     onCreateBackup: suspend (android.net.Uri, ByteArray) -> Result<Long>,
     onRestoreBackup: suspend (android.net.Uri, ByteArray) -> Result<Long>,
+    onExportRecoveryKit: suspend (android.net.Uri, ByteArray) -> Result<Long> = { _, _ ->
+        Result.failure(IllegalStateException("Recovery Kit export unavailable"))
+    },
 ) {
     var passphrase by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
@@ -296,6 +299,31 @@ fun BackupScreen(
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { runAction(it, onRestoreBackup, "Restore") }
     }
+    var kitPassphrase by remember { mutableStateOf("") }
+    val kitLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) {
+            val pass = kitPassphrase.toByteArray(Charsets.UTF_8)
+            if (pass.size < 12) {
+                status = "Recovery Kit passphrase must be at least 12 characters"
+                pass.fill(0)
+            } else {
+                busy = true
+                scope.launch {
+                    val r = try {
+                        onExportRecoveryKit(uri, pass)
+                    } finally {
+                        pass.fill(0)
+                    }
+                    busy = false
+                    kitPassphrase = ""
+                    status = r.fold(
+                        onSuccess = { "Recovery Kit exported ($it bytes) — store it offline and never share the passphrase" },
+                        onFailure = { "Recovery Kit export failed: ${it.message?.take(100)}" },
+                    )
+                }
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
         GraphiteTopBar("Backup & restore (.svbackup)", onBack = onBack)
@@ -330,6 +358,28 @@ fun BackupScreen(
                 Spacer(Modifier.height(16.dp))
                 Text(it, color = GraphiteColors.TextPrimary, fontSize = 13.sp)
             }
+            Spacer(Modifier.height(24.dp))
+            Text("Family Recovery Kit", color = GraphiteColors.Accent, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Sealed admin-succession kit for recovering the family if every admin device is lost. Export once at setup, enter a strong passphrase, and store the file offline.",
+                color = GraphiteColors.TextSecondary, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = kitPassphrase,
+                onValueChange = { kitPassphrase = it.take(256) },
+                label = { Text("Recovery Kit passphrase (min 12 chars)") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            SquareButton(
+                "Export Family Recovery Kit",
+                onClick = { kitLauncher.launch("svaka-recovery-kit.svkrec") },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
