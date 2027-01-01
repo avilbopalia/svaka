@@ -1,0 +1,16 @@
+[package]
+name = "svaka-jni"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "svaka_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+svaka-core = { path = "../svaka-core" }
+jni.workspace = true
+zeroize.workspace = true
+rand.workspace = true

@@ -1,0 +1,34 @@
+# Secrets & local machine state
+local.properties
+*.jks
+*.keystore
+keystore.properties
+.env
+*.env
+private-build-archive/
+release-signing/
+# Build output
+.gradle/
+.kotlin/
+build/
+**/build/
+.cxx/
+*.iml
+.idea/
+captures/
+# Rust
+target/
+rust-target/
+**/target/
+# Android/OS
+.DS_Store
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.hprof
+# Fuzzing artifacts
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/coverage/

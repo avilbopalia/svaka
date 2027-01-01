@@ -1,0 +1,218 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+}
+
+val skippRust = (project.findProperty("skipRust") as String?)?.equals("true", ignoreCase = true) == true
+val rustAbis = ((project.findProperty("rustAbis") as String?) ?: "arm64-v8a")
+    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+android {
+    namespace = "com.svaka.messenger"
+    compileSdk = 35
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "com.svaka.messenger"
+        minSdk = 30
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables { useSupportLibrary = true }
+        ndk { abiFilters += rustAbis }
+        buildConfigField("String", "APPLICATION_ID_BASE", "\"com.svaka.messenger\"")
+        buildConfigField("boolean", "QA_HOOKS", "false")
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            isMinifyEnabled = false
+            buildConfigField("boolean", "QA_HOOKS", "false")
+        }
+        create("qaRelease") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            isMinifyEnabled = true
+            isDebuggable = false
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "QA_HOOKS", "true")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            buildConfigField("boolean", "QA_HOOKS", "false")
+            // Release signing is injected by the private maintainer environment. Without it,
+            // assembleRelease still produces an unsigned APK suitable for CI gates (never ship).
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+            freeCompilerArgs.addAll("-Xjvm-default=all")
+        }
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.isReturnDefaultValues = true
+    }
+    packaging {
+        resources {
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/INDEX.LIST",
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            )
+        }
+    }
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
+}
+
+// Keep all Kotlin runtime artifacts on the pinned compiler version. Some 2026 libraries
+// declare stdlib 2.3.x transitively, which Kotlin 2.0.21 cannot read.
+configurations.configureEach {
+    resolutionStrategy {
+        val kv = libs.versions.kotlin.get()
+        force(
+            "org.jetbrains.kotlin:kotlin-stdlib:$kv",
+            "org.jetbrains.kotlin:kotlin-stdlib-common:$kv",
+            "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kv",
+            "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kv",
+            "org.jetbrains.kotlin:kotlin-reflect:$kv"
+        )
+    }
+}
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.incremental", "true")
+}
+
+dependencies {
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:${libs.versions.kotlin.get()}"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.navigation.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.compose.foundation)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.sqlcipher.android)
+    implementation(libs.androidx.sqlite)
+    implementation(libs.tink.android)
+
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose)
+
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing.core)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.datasource)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.unifiedpush.connector) {
+        // Connector 3.3.x declares JVM tink; the Android artifact is provided explicitly above.
+        exclude(group = "com.google.crypto.tink", module = "tink")
+    }
+    implementation(libs.androidx.documentfile)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.turbine)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.espresso.core)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.room.testing)
+}
+
+val buildRustAndroid by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Builds the svaka-jni cdylib for configured Android ABIs."
+    workingDir = rootProject.projectDir
+    commandLine(listOf("bash", "scripts/build-rust-android.sh") + rustAbis)
+    onlyIf { !skippRust }
+    inputs.files(fileTree("rust") { include("**/*.rs", "**/Cargo.toml", "Cargo.lock") })
+    outputs.dir(layout.buildDirectory.dir("generated/jniLibs"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(buildRustAndroid)
+}
+
+
+// Emits the resolved production runtime/compile classpath coordinates for license gating.
+tasks.register("writeRuntimeArtifacts") {
+    group = "verification"
+    description = "Writes resolved release classpath coordinates to build/reports/runtime-artifacts.txt."
+    doLast {
+        val names = listOf("releaseRuntimeClasspath", "releaseCompileClasspath")
+            .flatMap { name ->
+                configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.map {
+                    "${it.moduleVersion.id.group}:${it.moduleVersion.id.name}:${it.moduleVersion.id.version}"
+                }
+            }
+            .distinct()
+            .sorted()
+        val out = layout.buildDirectory.file("reports/runtime-artifacts.txt").get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(names.joinToString("\n") + "\n")
+        logger.lifecycle("Wrote ${names.size} runtime artifacts to $out")
+    }
+}
+
+// Copy Python/SBOM/notice gate inputs into generated build assets when present.
+tasks.register<Copy>("bundleOfflineAssets") {
+    from(rootProject.file("docs/offline")) { into("offline") }
+    from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
+    into(layout.buildDirectory.dir("generated/svakaAssets"))
+    doFirst { destinationDir.mkdirs() }
+}

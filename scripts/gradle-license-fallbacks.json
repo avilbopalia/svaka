@@ -1,0 +1,8 @@
+{
+  "com.google.auto.value:auto-value-annotations": "Apache-2.0",
+  "com.google.guava:failureaccess": "Apache-2.0",
+  "com.google.guava:guava": "Apache-2.0",
+  "com.google.guava:listenablefuture": "Apache-2.0",
+  "com.google.zxing:core": "Apache-2.0",
+  "net.zetetic:sqlcipher-android": "BSD-3-Clause"
+}

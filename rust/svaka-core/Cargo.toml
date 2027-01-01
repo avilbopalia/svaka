@@ -1,0 +1,28 @@
+[package]
+name = "svaka-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+
+[dependencies]
+zeroize.workspace = true
+subtle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
+rand.workspace = true
+hex.workspace = true
+openmls = { version = "=0.10.0", features = ["openmls_rust_crypto"] }
+openmls_traits = "0.7.0"
+openmls_rust_crypto = "0.7.0"
+openmls_memory_storage = "0.7.0"
+openmls_basic_credential = "0.7.0"
+tls_codec = { version = "0.5", features = ["derive"] }
+
+[dev-dependencies]
+proptest = "1"
