@@ -376,6 +376,7 @@ Exact upstream `.crate` source archives are included with release distribution (
 | `com.google.zxing:core:3.5.3` | Apache-2.0 |
 | `com.squareup.okhttp3:okhttp:4.12.0` | Apache-2.0 |
 | `com.squareup.okio:okio-jvm:3.6.0` | Apache-2.0 |
+| `io.github.webrtc-sdk:android:125.6422.07` | BSD-3-Clause |
 | `net.zetetic:sqlcipher-android:4.17.0` | BSD-3-Clause |
 | `org.jetbrains.kotlin:kotlin-android-extensions-runtime:1.9.22` | Apache-2.0 |
 | `org.jetbrains.kotlin:kotlin-parcelize-runtime:1.9.22` | Apache-2.0 |
@@ -511,6 +512,7 @@ Gradle dependency license texts (canonical full text blocks):
 - com.google.zxing:core -> `L-c274f80372d90c01`
 - com.squareup.okhttp3:okhttp -> `L-c274f80372d90c01`
 - com.squareup.okio:okio-jvm -> `L-c274f80372d90c01`
+- io.github.webrtc-sdk:android -> `L-a4da910352996e91`
 - net.zetetic:sqlcipher-android -> `L-a4da910352996e91`
 - org.jetbrains.kotlin:kotlin-android-extensions-runtime -> `L-c274f80372d90c01`
 - org.jetbrains.kotlin:kotlin-parcelize-runtime -> `L-c274f80372d90c01`

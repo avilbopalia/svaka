@@ -1,37 +1,57 @@
 package com.svaka.messenger
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.svaka.messenger.nativebridge.NativeCore
+import androidx.fragment.app.FragmentActivity
+import com.svaka.messenger.notify.SvakaNotificationFactory
+import com.svaka.messenger.ui.AppNavHost
+import com.svaka.messenger.ui.AppServices
+import com.svaka.messenger.ui.NavRoutes
+import com.svaka.messenger.ui.theme.GraphiteTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val appServices = (application as? SvakaApp)?.appServices() ?: AppServices.get(applicationContext)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("SVAKA", style = MaterialTheme.typography.headlineMedium)
-                        Text("v${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}")
-                        Text("Native: ${NativeCore.helloString()} · ABI ${NativeCore.nativeAbiVersion()}")
-                    }
+            GraphiteTheme(
+                oledBlack = false,
+                amberAccent = false,
+            ) {
+                AppNavHost(
+                    services = appServices,
+                    startDestination = initialRouteFromIntent(services = appServices),
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val appServices = (application as? SvakaApp)?.appServices()
+        appServices?.lockController?.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        val appServices = (application as? SvakaApp)?.appServices()
+        if (!isChangingConfigurations) appServices?.lockController?.onAppBackgrounded()
+        super.onStop()
+    }
+
+    private fun initialRouteFromIntent(services: AppServices): String {
+        val base = services.initialRoute()
+        if (base == NavRoutes.UNLOCK || base == NavRoutes.ONBOARDING) return base
+        return when (intent?.getStringExtra(SvakaNotificationFactory.EXTRA_ROUTE)) {
+            "security_center" -> NavRoutes.SECURITY_CENTER
+            "conversation" -> {
+                val cid = intent?.getByteArrayExtra(SvakaNotificationFactory.EXTRA_CONVERSATION_ID)
+                if (cid != null && cid.size == 16) {
+                    NavRoutes.conversation(cid.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+                } else {
+                    NavRoutes.CHATS
                 }
             }
+            else -> base
         }
     }
 }

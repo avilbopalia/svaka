@@ -79,6 +79,7 @@ android {
         }
     }
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
     }
@@ -170,12 +171,14 @@ dependencies {
         exclude(group = "com.google.crypto.tink", module = "tink")
     }
     implementation(libs.androidx.documentfile)
+    implementation(libs.webrtc.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.test.ext.junit)
 
     androidTestImplementation(libs.androidx.test.ext.junit)

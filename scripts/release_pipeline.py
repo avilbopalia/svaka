@@ -100,6 +100,10 @@ def r5(skip_rust: bool) -> None:
             assert "THIRD_PARTY_NOTICES.md" in names or "legal/THIRD_PARTY_NOTICES.md" in names or any(
                 n.endswith("THIRD_PARTY_NOTICES.md") for n in names
             ), "THIRD_PARTY_NOTICES.md missing from APK"
+            # NFR-STOR-03: arm64-v8a release APK <= 60 MB budget; NFR-STOR-02: only arm64-v8a ABI libs.
+            assert apk.stat().st_size <= 60 * 1024 * 1024, f"APK exceeds 60 MB budget: {apk.stat().st_size}"
+            sos = [n for n in names if n.endswith(".so")]
+            assert all(n.startswith("lib/arm64-v8a/") for n in sos), f"unexpected ABI libraries packaged: {sos}"
     print("R5 PASS: symbols, 16 KB ELF alignment, fixture isolation, notices packaging")
 
 

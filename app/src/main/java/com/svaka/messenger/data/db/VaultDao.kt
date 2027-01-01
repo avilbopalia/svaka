@@ -86,6 +86,9 @@ interface VaultDao {
     @Upsert
     fun upsertSealedDek(envelope: SealedDekEnvelopeEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertSealedDekIfAbsent(envelope: SealedDekEnvelopeEntity): Long
+
     @Query("SELECT * FROM sealed_dek_envelopes WHERE blob_id = :blobId")
     fun sealedDek(blobId: String): SealedDekEnvelopeEntity?
 

@@ -1,0 +1,339 @@
+package com.svaka.messenger.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.paging.compose.collectAsLazyPagingItems
+import com.svaka.messenger.security.lock.AppLockState
+import com.svaka.messenger.ui.components.FlatPanel
+import com.svaka.messenger.ui.components.GraphiteTopBar
+import com.svaka.messenger.ui.components.HairlineRow
+import com.svaka.messenger.ui.components.MonospaceText
+import com.svaka.messenger.ui.components.SquareButton
+import com.svaka.messenger.ui.components.SquareButtonStyle
+import com.svaka.messenger.ui.components.StatusChip
+import com.svaka.messenger.ui.components.StatusLevel
+import com.svaka.messenger.ui.theme.GraphiteColors
+import com.svaka.messenger.ui.viewmodel.ConversationUiAction
+import com.svaka.messenger.ui.viewmodel.ConversationViewModel
+import com.svaka.messenger.ui.viewmodel.OnboardingViewModel
+
+@Composable
+private fun graphiteTextColors() = TextFieldDefaults.colors()
+
+@Composable
+fun OnboardingScreen(
+    vm: OnboardingViewModel,
+    onNavigate: (String) -> Unit,
+    onOpenScan: () -> Unit,
+    onRequestBiometric: (title: String, callback: (Boolean) -> Unit) -> Unit,
+) {
+    val state by vm.uiState.collectAsState()
+    var choiceMade by remember { mutableStateOf(false) }
+    var passphrase by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg).padding(16.dp).verticalScroll(rememberScrollState())) {
+        Text("SVAKA", color = GraphiteColors.TextPrimary, fontSize = 28.sp)
+        Text("Private family messenger. No account. No server of ours.", color = GraphiteColors.TextSecondary, fontSize = 14.sp)
+        Spacer(Modifier.height(20.dp))
+
+        if (state.genesisFingerprint != null) {
+            StatusChip("GENESIS CREATED", StatusLevel.VERIFIED)
+            Spacer(Modifier.height(12.dp))
+            Text("Family Genesis Fingerprint — write this down or compare out of band:", color = GraphiteColors.TextPrimary)
+            Spacer(Modifier.height(8.dp))
+            FlatPanel(borderColor = GraphiteColors.Verified) {
+                MonospaceText(state.genesisFingerprint!!, color = GraphiteColors.TextPrimary)
+            }
+            Spacer(Modifier.height(16.dp))
+            SquareButton("Continue to unlock", onClick = { onNavigate("unlock") }, style = SquareButtonStyle.Accent)
+            return@Column
+        }
+
+        if (!choiceMade) {
+            FlatPanel {
+                Text("First run — choose how to start", color = GraphiteColors.TextPrimary, fontSize = 16.sp)
+                Spacer(Modifier.height(12.dp))
+                SquareButton("Create family", onClick = { choiceMade = true }, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                SquareButton("Scan invite", onClick = onOpenScan, style = SquareButtonStyle.Plain, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                SquareButton("Restore backup", onClick = {
+                    vm.updateLabel("Restored Family")
+                    choiceMade = true
+                }, style = SquareButtonStyle.Plain, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                SquareButton("Admin recovery", onClick = { onNavigate("security_center") }, style = SquareButtonStyle.Plain, modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("SVAKA never uploads your address book, phone number, or keys to a company server.", color = GraphiteColors.TextSecondary, fontSize = 13.sp)
+            return@Column
+        }
+
+        FlatPanel(borderColor = GraphiteColors.InteractiveBorder) {
+            Text("Create family offline", color = GraphiteColors.TextPrimary, fontSize = 16.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = state.familyLabel, onValueChange = vm::updateLabel, label = { Text("Family label") },
+                singleLine = true, colors = graphiteTextColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = state.adminDisplayName, onValueChange = vm::updateDisplayName, label = { Text("Your display name") },
+                singleLine = true, colors = graphiteTextColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = passphrase, onValueChange = { passphrase = it.take(256) },
+                label = { Text("Recovery passphrase (min 12 chars)") },
+                singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                colors = graphiteTextColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            SquareButton(
+                text = if (state.busy) "Creating…" else "Confirm with biometrics & create",
+                onClick = {
+                    val bytes = passphrase.toByteArray(Charsets.UTF_8)
+                    onRequestBiometric("Confirm family creation") { ok -> vm.createAfterBiometric(ok, bytes) }
+                },
+                enabled = !state.busy,
+                style = SquareButtonStyle.Accent,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("Device root key is generated inside Android StrongBox/TEE; never exported. Airplane mode works.", color = GraphiteColors.TextSecondary, fontSize = 12.sp)
+        }
+        state.error?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, color = GraphiteColors.Danger)
+        }
+    }
+}
+
+@Composable
+fun GenesisSetupScreen(genesisFingerprint: String, onDone: () -> Unit) {
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
+        GraphiteTopBar("Genesis setup")
+        Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+            FlatPanel(borderColor = GraphiteColors.Verified) {
+                Text("Founding admin key generated", color = GraphiteColors.TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                MonospaceText(genesisFingerprint, color = GraphiteColors.TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                Text("Compare this Genesis Fingerprint in person or via a trusted channel before relying on the family.", color = GraphiteColors.TextSecondary, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Next steps", color = GraphiteColors.TextPrimary)
+            Text("1. Export your Family Recovery Kit offline to USB / printed recovery code.\n2. Invite family members by scanning QR in person and comparing the 6 numbered words.", color = GraphiteColors.TextSecondary)
+            Spacer(Modifier.height(20.dp))
+            SquareButton("Go to chats", onClick = onDone, style = SquareButtonStyle.Accent)
+        }
+    }
+}
+
+@Composable
+fun UnlockScreen(
+    vm: com.svaka.messenger.ui.viewmodel.UnlockViewModel,
+    onRequestBiometric: (title: String, callback: (Boolean) -> Unit) -> Unit,
+    onUnlocked: () -> Unit,
+) {
+    val lockState by vm.lockState.collectAsState()
+    val state by vm.uiState.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(lockState) {
+        if (lockState == AppLockState.FULLY_UNLOCKED) onUnlocked()
+    }
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("SVAKA locked", color = GraphiteColors.TextPrimary, fontSize = 24.sp, modifier = Modifier.padding(top = 40.dp, bottom = 8.dp))
+        StatusChip("STATE: ${lockState.name}", if (lockState == AppLockState.STRICT_LOCKED) StatusLevel.WARNING else StatusLevel.NEUTRAL)
+        Spacer(Modifier.height(8.dp))
+        Text("Open database and verify integrity on Strict unlock.", color = GraphiteColors.TextSecondary, fontSize = 13.sp)
+        Spacer(Modifier.height(24.dp))
+        SquareButton(
+            text = "Unlock with biometrics",
+            onClick = { onRequestBiometric("Unlock SVAKA") { ok -> if (ok) vm.unlockWithBiometric() } },
+            style = SquareButtonStyle.Accent, enabled = !state.busy, modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        SquareButton("Use recovery passphrase", onClick = vm::togglePassphrase, style = SquareButtonStyle.Plain, modifier = Modifier.fillMaxWidth())
+        if (state.showPassphraseField) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = state.passphraseInput, onValueChange = vm::updatePassphrase,
+                label = { Text("Recovery passphrase") }, visualTransformation = PasswordVisualTransformation(),
+                singleLine = true, colors = graphiteTextColors(), modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            SquareButton("Unlock with passphrase", onClick = vm::submitPassphrase, enabled = !state.busy, modifier = Modifier.fillMaxWidth())
+        }
+        state.error?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(it, color = GraphiteColors.Danger)
+        }
+        Spacer(Modifier.height(32.dp))
+        HorizontalDivider(color = GraphiteColors.BorderSubtle)
+        Spacer(Modifier.height(12.dp))
+        SquareButton("Panic Lock (wipe RAM keys now)", onClick = vm::panicLock, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+fun ChatsScreen(
+    vm: com.svaka.messenger.ui.viewmodel.ChatsViewModel,
+    syncLabel: String,
+    onOpenConversation: (String) -> Unit,
+    onNavigateTab: (String) -> Unit,
+    onInvite: () -> Unit,
+    onScan: () -> Unit,
+    onPanicLock: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val state by vm.uiState.collectAsState()
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
+        GraphiteTopBar(title = "Chats") {
+            StatusChip(label = syncLabel.take(12), level = StatusLevel.NEUTRAL)
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SquareButton("Sync now", onClick = vm::syncNow, enabled = !state.isSyncInProgress, modifier = Modifier.weight(1f))
+            SquareButton("Invite", onClick = onInvite, style = SquareButtonStyle.Accent, modifier = Modifier.weight(1f))
+            SquareButton("Panic Lock", onClick = onPanicLock, style = SquareButtonStyle.Destructive)
+        }
+        OutlinedTextField(
+            value = state.searchQuery, onValueChange = vm::onSearch,
+            placeholder = { Text("Search messages on this device", color = GraphiteColors.TextSecondary) },
+            singleLine = true, colors = graphiteTextColors(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        )
+        Text(state.syncStatusLabel, color = GraphiteColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            val list = if (state.searchQuery.isBlank()) state.rows else state.searchResults
+            if (list.isEmpty()) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Text("No conversations yet — invite family to get started.", color = GraphiteColors.TextSecondary)
+                    }
+                }
+            }
+            items(list, key = { it.conversationIdHex }) { row ->
+                HairlineRow(onClick = { onOpenConversation(row.conversationIdHex) }) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(row.title, color = GraphiteColors.TextPrimary, fontSize = 16.sp)
+                        Text(row.subtitle, color = GraphiteColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
+                    }
+                    if (row.unreadCount > 0) StatusChip("${row.unreadCount}", StatusLevel.VERIFIED)
+                }
+            }
+        }
+        MainBottomTabs(current = "chats", onSelect = onNavigateTab)
+        Row(modifier = Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            SquareButton("Scan QR", onClick = onScan)
+            SquareButton("Settings", onClick = onSettings)
+        }
+    }
+}
+
+@Composable
+fun ConversationScreen(
+    vm: ConversationViewModel,
+    onBack: () -> Unit,
+    onGroupInfo: () -> Unit,
+) {
+    val state by vm.uiState.collectAsState()
+    val paging = vm.pagingItems.collectAsLazyPagingItems()
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
+        GraphiteTopBar(title = state.title, onBack = onBack) {
+            SquareButton("Info", onClick = onGroupInfo)
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(state.connectionLabel, color = GraphiteColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            if (state.disappearingSec > 0) StatusChip("TTL ${state.disappearingSec}s", StatusLevel.WARNING)
+        }
+        if (state.showKeyChangeBanner) {
+            FlatPanel(borderColor = GraphiteColors.Warning, modifier = Modifier.fillMaxWidth().padding(8.dp)) {
+                Text("Safety number changed — verify keys before trusting new device.", color = GraphiteColors.Warning, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                SquareButton("I verified — acknowledge", onClick = { vm.onAction(ConversationUiAction.AcknowledgeSafetyBanner("user-confirmed")) }, style = SquareButtonStyle.Plain)
+            }
+        }
+        LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = 8.dp), reverseLayout = false) {
+            items(paging.itemCount) { index ->
+                val item = paging[index]
+                if (item != null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalAlignment = if (item.isOutgoing) Alignment.End else Alignment.Start,
+                    ) {
+                        FlatPanel(
+                            borderColor = if (item.isOutgoing) GraphiteColors.Accent else GraphiteColors.Border,
+                            backgroundColor = if (item.isOutgoing) GraphiteColors.Surface else GraphiteColors.Bg,
+                        ) {
+                            Text(item.senderName, color = GraphiteColors.TextSecondary, fontSize = 11.sp)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                if (item.deleted) "Message deleted (best-effort on synced devices)" else item.text ?: "[${item.kind} attachment]",
+                                color = GraphiteColors.TextPrimary, fontSize = 16.sp,
+                            )
+                            if (item.isOutgoing && item.deliveryLabel.isNotEmpty()) {
+                                Text(item.deliveryLabel, color = GraphiteColors.TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        state.syncErrorMessage?.let { Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = state.composerText, onValueChange = { vm.onAction(ConversationUiAction.UpdateComposer(it)) },
+                placeholder = { Text("Encrypted message", color = GraphiteColors.TextSecondary) },
+                modifier = Modifier.weight(1f), colors = graphiteTextColors(), maxLines = 4,
+            )
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            SquareButton("Send", onClick = { vm.onAction(ConversationUiAction.SendText) }, style = SquareButtonStyle.Accent)
+        }
+    }
+}
+
+@Composable
+fun MainBottomTabs(current: String, onSelect: (String) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().background(GraphiteColors.Surface)) {
+        listOf("chats" to "Chats", "vault" to "Vault", "family" to "Family", "security_center" to "Security").forEach { (route, label) ->
+            val active = current == route
+            Column(
+                modifier = Modifier.weight(1f).background(if (active) GraphiteColors.SurfaceActive else GraphiteColors.Surface)
+                    .clickable { onSelect(route) }.padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(label, color = if (active) GraphiteColors.Accent else GraphiteColors.TextSecondary, fontSize = 13.sp)
+            }
+        }
+    }
+}

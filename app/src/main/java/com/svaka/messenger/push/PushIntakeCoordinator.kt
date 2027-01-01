@@ -1,0 +1,127 @@
+package com.svaka.messenger.push
+
+import com.svaka.messenger.data.db.InviteDao
+import com.svaka.messenger.data.db.SeenPushTicketEntity
+import com.svaka.messenger.data.db.SvakaDatabase
+import com.svaka.messenger.roster.ErrorCode
+
+sealed interface PushWakeResult {
+    data class SyncWake(val kind: PushTicket.Kind, val originDeviceId: ByteArray) : PushWakeResult
+
+    data class CallRingWake(val callSessionId: ByteArray, val originDeviceId: ByteArray, val ticketId: ByteArray) : PushWakeResult
+
+    data class Dropped(val reason: DropReason, val code: ErrorCode? = null) : PushWakeResult
+}
+
+enum class DropReason {
+    NO_SUBSCRIPTION_KEYS,
+    DECRYPT_FAILED,
+    MALFORMED_TICKET,
+    REJECTED_TICKET,
+    RATE_LIMITED,
+    CLEARTEXT_TOO_LARGE,
+}
+
+/** Fixed-window anti-abuse wake rate limiter (IR-03: leaked UnifiedPush subscription wake spam). */
+class PushWakeRateLimiter(
+    private val maxWakesPerWindow: Int = 40,
+    private val windowMs: Long = 60_000L,
+    private val monotonicMs: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    private var windowStartMs: Long = Long.MIN_VALUE
+    private var count: Int = 0
+
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        val now = monotonicMs()
+        if (now - windowStartMs >= windowMs || windowStartMs == Long.MIN_VALUE) {
+            windowStartMs = now
+            count = 0
+        }
+        if (count >= maxWakesPerWindow) return false
+        count++
+        return true
+    }
+}
+
+/**
+ * Receiver-side push intake: RFC 8291 decrypt (if connector has not already decrypted) →
+ * `PushTicket` Ed25519 signature + active roster + freshness window + atomic `seen_push_tickets`
+ * replay check in Room. Decrypted bytes are zeroized in `finally`.
+ *
+ * Accepted tickets never contain chat text: they only schedule an authenticated MLS sync
+ * (or ring an admitted `CALL_INVITE`). All notifications are built later from locally decrypted data.
+ */
+class PushIntakeCoordinator(
+    private val store: PushKeyStore,
+    private val database: SvakaDatabase,
+    private val isActiveRosterDevice: (ByteArray) -> Boolean,
+    private val originTransportPubKey: (ByteArray) -> ByteArray?,
+    private val wallNowSec: () -> Long = { System.currentTimeMillis() / 1000L },
+    private val rateLimiter: PushWakeRateLimiter = PushWakeRateLimiter(),
+) {
+    fun handlePush(instance: String, messageContent: ByteArray, connectorDecrypted: Boolean): PushWakeResult {
+        if (messageContent.size > MAX_TICKET_INPUT_BYTES) {
+            return PushWakeResult.Dropped(DropReason.CLEARTEXT_TOO_LARGE)
+        }
+        if (!rateLimiter.tryAcquire()) {
+            return PushWakeResult.Dropped(DropReason.RATE_LIMITED)
+        }
+        var plaintext: ByteArray? = null
+        try {
+            plaintext = if (connectorDecrypted) {
+                messageContent.copyOf()
+            } else {
+                val secrets = store.load(instance)
+                    ?: return PushWakeResult.Dropped(DropReason.NO_SUBSCRIPTION_KEYS)
+                try {
+                    PushCrypto.decrypt(messageContent, secrets.uaPrivateScalar, secrets.authSecret)
+                } catch (_: Exception) {
+                    return PushWakeResult.Dropped(DropReason.DECRYPT_FAILED)
+                } finally {
+                    secrets.wipe()
+                }
+            }
+            val bytes = plaintext ?: return PushWakeResult.Dropped(DropReason.DECRYPT_FAILED)
+            val ticket = try {
+                PushTicket.decode(bytes)
+            } catch (_: Exception) {
+                return PushWakeResult.Dropped(DropReason.MALFORMED_TICKET)
+            }
+            val inviteDao = database.inviteDao()
+            val verdict = runAtomicTicketCheck(inviteDao, ticket)
+            return when (verdict) {
+                is PushTicketVerdict.Rejected -> PushWakeResult.Dropped(DropReason.REJECTED_TICKET, verdict.code)
+                PushTicketVerdict.Accepted -> when (ticket.kind) {
+                    PushTicket.Kind.CALL_INVITE -> PushWakeResult.CallRingWake(
+                        callSessionId = ticket.callSessionId!!.copyOf(),
+                        originDeviceId = ticket.originDeviceId.copyOf(),
+                        ticketId = ticket.ticketId.copyOf(),
+                    )
+                    else -> PushWakeResult.SyncWake(ticket.kind, ticket.originDeviceId.copyOf())
+                }
+            }
+        } finally {
+            plaintext?.fill(0)
+        }
+    }
+
+    private fun runAtomicTicketCheck(dao: InviteDao, ticket: PushTicket): PushTicketVerdict {
+        val nowSec = wallNowSec()
+        // Single blocking Room transaction guarantees check-then-insert is atomic under concurrency.
+        var out: PushTicketVerdict = PushTicketVerdict.Rejected(ErrorCode.PUSH_TICKET_REPLAY_OR_EXPIRED)
+        database.runInTransaction {
+            val innerVerifier = PushTicketVerifier(
+                isActiveRosterDevice = isActiveRosterDevice,
+                isTicketSeen = { id -> dao.seenTicketCount(id) > 0 },
+                markTicketSeen = { id, atMs -> dao.markPushTicketSeen(SeenPushTicketEntity(id, atMs)) },
+            )
+            out = innerVerifier.verifyAndConsume(ticket, nowSec, originTransportPubKey(ticket.originDeviceId) ?: ByteArray(32))
+        }
+        return out
+    }
+
+    companion object {
+        const val MAX_TICKET_INPUT_BYTES = PushCrypto.MAX_BODY_LENGTH
+    }
+}

@@ -150,6 +150,8 @@ def _normalize_pom_license(name: str) -> str:
         "bsd license": "BSD-3-Clause",
         "bsd 3-clause": "BSD-3-Clause",
         "bsd-3-clause": "BSD-3-Clause",
+        "the 3-clause bsd license": "BSD-3-Clause",
+        "3-clause bsd license": "BSD-3-Clause",
         "mit license": "MIT",
         "the mit license": "MIT",
         "mit": "MIT",

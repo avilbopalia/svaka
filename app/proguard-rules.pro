@@ -1,6 +1,10 @@
 # SVAKA release rules. Native JNI entry points are private and resolved by name.
 -keep class com.svaka.messenger.nativebridge.NativeCore { *; }
 -keep class com.svaka.messenger.nativebridge.NativeMlsJni { *; }
+-keep class com.svaka.messenger.nativebridge.NativeKdfJni { *; }
+-keep class com.svaka.messenger.nativebridge.NativeMemfdJni { *; }
+-keep class org.webrtc.** { *; }
+-keep class com.svaka.messenger.ipc.** { *; }
 -keepclasseswithmembernames class * { native <methods>; }
 # Tink uses reflection for key managers; keep provider classes.
 -keep class com.google.crypto.tink.** { *; }
@@ -23,4 +27,8 @@
 
 # Native MLS JNI boundary (raw external methods are private on this class).
 -keep class com.svaka.messenger.nativebridge.NativeMlsJni { *; }
+-keep class com.svaka.messenger.nativebridge.NativeKdfJni { *; }
+-keep class com.svaka.messenger.nativebridge.NativeMemfdJni { *; }
+-keep class org.webrtc.** { *; }
+-keep class com.svaka.messenger.ipc.** { *; }
 -keep class com.svaka.messenger.nativebridge.MlsBridgeException { *; }
