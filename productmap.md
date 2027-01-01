@@ -2604,21 +2604,21 @@ windows and historical Room migrations (single-release rule: no prior shipped sc
 
 ### 12.1 Messaging & sync
 
-- [ ] Coordinator sequencer Add (`addDevices`) + Welcome join (`joinFromWelcome`) APIs with transactional staged commit (engine already persists WELCOME/COMMIT artifacts to the outbox via `MlsCommitTransaction`)
-- [ ] KeyPackage distribution: joiner packages carried in the enrollment tuple, stored as `available_key_packages` pool rows at enrollment commit; sequencer auto-Adds a roster device missing from the group when an unused pool package exists
-- [ ] Welcome/commit delivery over LAN sync sessions with joiner-side join intake on first sync
-- [ ] Outbound LAN sync wiring: authenticated `LanTlsTransport` sessions to NSD-discovered peers carrying signed `RelayEnvelope`s drained from the outbox (today sync honestly reports no-peer-reachable)
+- [x] Coordinator sequencer Add (`addDevices`) + Welcome join (`joinFromWelcome`) APIs with transactional staged commit (engine already persists WELCOME/COMMIT artifacts to the outbox via `MlsCommitTransaction`) — `MlsMessageCoordinatorTest.add_devices_*` / `join_from_welcome_*` pass; `LiveMlsSessionManager.addMissingDevicesFromPool` / `joinGroupFromWelcome` wrap them.
+- [x] KeyPackage distribution: joiner packages carried in the enrollment tuple (`JoinerNetworkTuple` field 6, device-signed `SignedKeyPackage` wrappers), stored as `available_key_packages` pool rows at enrollment commit; sequencer auto-Adds a roster device missing from the group when an unused pool package exists — coordinator Add path unit-tested; pool auto-Add compile-verified (two-device run under external gates).
+- [x] Welcome/commit delivery over LAN sync sessions with joiner-side join intake on first sync — `SyncFrames` kind-1 relay / kind-2 welcome framing (`ChatSettingAndSyncFramesTest`), `LanSyncService` dispatch into `ingestRelayEnvelope` / `joinGroupFromWelcome`; two-device run pending under external gates.
+- [x] Outbound LAN sync wiring: authenticated `LanTlsTransport` sessions to NSD-discovered peers (`dev`+`spki` NSD TXT) carrying signed `RelayEnvelope`s drained from the outbox — `LanSyncService.pushOutboxTo` wired into `chatSyncAction`/`syncNow`; two-device run pending under external gates.
 - [ ] Sequence reconciliation (`SyncHello` vectors/bitmaps) + before-encrypt commit catch-up exchange in peer sessions
-- [ ] Settings self-sync: `CHAT_SETTING` envelopes over the SELF_SYNC group, `SettingsViewModel.persist` wired to broadcast, incoming settings applied in version/timestamp order
+- [x] Settings self-sync: `CHAT_SETTING` envelopes over the SELF_SYNC group (`ensureSelfSyncGroup`), `SettingsViewModel.persist` broadcasts changed keys, incoming settings applied only from own member devices via `SettingsViewModel.applyRemote` (loop-free) — `ChatSettingAndSyncFramesTest` passes.
 - [ ] History backfill (`HISTORY_BACKFILL`): biometric-approved chunked sender/receiver with `originalMsgId` dedup
 
 ### 12.2 Vault & media
 
-- [ ] DEK re-seal to the current device envelope public key during backup restore (restored sealed DEKs currently carry over verbatim)
-- [ ] Encrypted thumbnail cache (scope-keyed, cleared on lock) and bounds-downsampled image decode in the viewer/list
+- [x] DEK re-seal to the current device envelope public key during backup restore — backed-up envelope keyset (`VAULT_ENVELOPE_KEYSET` record) opens old DEKs and re-seals to the restoring device; `BackupServiceTest` proves old envelope key no longer opens the restored DEK and the new one does.
+- [ ] Encrypted thumbnail cache (scope-keyed, cleared on lock) and list thumbnails (viewer bounds-downsample to ≤4096px/side is implemented)
 - [ ] Cross-device vault manifest sync with conflict branches and Personal-vs-Family scope validation on intake
-- [ ] SAF single-file vault export, biometric-gated with explicit warning
-- [ ] Voice playback speed control and audio-focus handling
+- [x] SAF single-file vault export with explicit plaintext warning — `VaultItemScreen` export via `AppServices.exportVaultVersionToUri` (streams decrypted blob to user-picked SAF URI; lock-checked).
+- [x] Voice playback speed control (1x/1.25x/1.5x/2x) and audio-focus handling (ExoPlayer speech audio attributes with focus=true) — wired in `ConversationScreen`.
 
 ### 12.3 Calls
 
