@@ -1,6 +1,7 @@
 package com.svaka.messenger.enrollment
 
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.svaka.messenger.crypto.P256
 import com.svaka.messenger.data.db.DeviceEntity
 import com.svaka.messenger.data.db.InviteNonceEntity
@@ -34,19 +35,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
-import java.io.File
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@RunWith(AndroidJUnit4::class)
 class EnrollmentSessionBridgeTest {
     private lateinit var db: SvakaDatabase
     private lateinit var repo: RosterRepository
     private lateinit var genesis: FamilyGenesis
     private val wordList by lazy {
-        val f = listOf(File("src/main/assets/security/SasWordListV1.txt"), File("app/src/main/assets/security/SasWordListV1.txt")).first { it.exists() }
-        SasDerivation.parseWordList(f.readText().split('\n'))
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        ctx.assets.open("security/SasWordListV1.txt").bufferedReader().use {
+            SasDerivation.parseWordList(it.readText().split('\n'))
+        }
     }
     private val adminKp = P256.generateKeyPair()
     private val adminPub = P256.encode(adminKp.public).uncompressed

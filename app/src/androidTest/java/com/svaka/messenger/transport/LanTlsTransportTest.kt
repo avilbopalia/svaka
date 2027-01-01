@@ -1,5 +1,6 @@
 package com.svaka.messenger.transport
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.svaka.messenger.crypto.Ed25519Transport
 import com.svaka.messenger.crypto.P256
 import com.svaka.messenger.roster.ErrorCode
@@ -10,11 +11,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.runner.RunWith
 import java.security.KeyPair
 import java.security.MessageDigest
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+@RunWith(AndroidJUnit4::class)
 class LanTlsTransportTest {
     private class PeerNode(val tag: Byte) {
         val tlsKp: KeyPair = P256.generateKeyPair()
