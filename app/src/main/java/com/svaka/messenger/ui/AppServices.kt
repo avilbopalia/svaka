@@ -3,10 +3,18 @@ package com.svaka.messenger.ui
 import android.app.Activity
 import android.content.Context
 import android.os.SystemClock
+import com.svaka.messenger.crypto.Ed25519Transport
 import com.svaka.messenger.crypto.P256
+import com.svaka.messenger.data.db.DeviceEntity
+import com.svaka.messenger.data.db.MemberEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.data.db.SvakaDatabaseFactory
+import com.svaka.messenger.enrollment.BootstrapClient
+import com.svaka.messenger.enrollment.BootstrapServerSession
+import com.svaka.messenger.enrollment.EnrollmentSessionBridge
+import com.svaka.messenger.enrollment.JoinerNetworkTuple
 import com.svaka.messenger.nativebridge.NativeCore
+import com.svaka.messenger.roster.EnrollmentCommitInput
 import com.svaka.messenger.roster.FamilyGenesis
 import com.svaka.messenger.roster.FamilyPolicy
 import com.svaka.messenger.roster.Founder
@@ -64,6 +72,7 @@ class AppServices(
     private val memberRosterProvider: () -> RosterStateView,
     private val localDeviceSigner: (ByteArray) -> ByteArray,
     private val vaultPlaintextOpener: (String) -> InputStream? = { null },
+    private val joinerBootstrapStarter: (ByteArray, QrInvite) -> Unit = { _, _ -> },
     val localDeviceId: () -> ByteArray = { ByteArray(32) },
     val localMemberId: () -> ByteArray = { ByteArray(16) },
     val isFamilyInitialized: () -> Boolean = { false },
@@ -72,6 +81,7 @@ class AppServices(
         runCatching { "JNI ABI ${NativeCore.nativeAbiVersion()}" }.getOrDefault("Native bridge not loaded")
     },
 ) {
+    val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
     val mediaDataSourceRegistry: VaultDataSourceRegistry = VaultDataSourceRegistry()
 
@@ -177,6 +187,10 @@ class AppServices(
         )
     }
 
+    fun startJoinerBootstrapFromQr(exactQrBytes: ByteArray, invite: QrInvite) {
+        joinerBootstrapStarter(exactQrBytes, invite)
+    }
+
     fun repositoryOrNull(): RosterRepository? = dbProvider()?.let { RosterRepository(it) }
 
     fun databaseOrNull(): SvakaDatabase? = dbProvider()
@@ -270,6 +284,7 @@ class AppServices(
                 lc.unlockSucceeded(UnlockScope.VAULT_ONLY)
             }
 
+            val crlCache = com.svaka.messenger.security.attestation.CrlCache()
             lateinit var services: AppServices
             services = AppServices(
                 context = app,
@@ -318,9 +333,12 @@ class AppServices(
                         val kmPub = rootPublicSec1(km)
                         val deviceId = P256.deviceId(kmPub)
                         val tlsKp = P256.generateKeyPair()
+                        val tlsCert = com.svaka.messenger.transport.SelfSignedTlsCertificate.create(tlsKp, "svaka-bootstrap", validityDays = 1)
                         val nowSec = System.currentTimeMillis() / 1000L
                         val meta = db.rosterDao().familyMeta() ?: throw IllegalStateException("Family genesis not initialized")
+                        val freePort = java.net.ServerSocket(0).use { it.localPort }.let { p -> if (p in 1024..65535) p else 38555 }
                         val adminCompressed = P256.parseUncompressed(kmPub).compressed
+                        val hostHint = firstSiteLocalIpv4()
                         val inv = QrInvite.create(
                             mode = mode, familyGenesisHash = meta.genesisHash,
                             inviteId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
@@ -328,7 +346,7 @@ class AppServices(
                             targetMemberId = target, role = role,
                             adminDeviceId = deviceId, adminPublicKeySec1 = adminCompressed,
                             bootstrapTlsPubKeySec1 = P256.encode(tlsKp.public).compressed,
-                            bootstrapHostHint = null, bootstrapPort = 38765,
+                            bootstrapHostHint = hostHint, bootstrapPort = freePort,
                             issuedAtUnixSec = nowSec, expiryUnixSec = nowSec + 300,
                         ) { bytes -> km.signP1363LowS(rootAlias, bytes) }
                         db.inviteDao().insertInvite(
@@ -339,6 +357,80 @@ class AppServices(
                                 createdAtMs = System.currentTimeMillis(),
                             ),
                         )
+                        val server = BootstrapServerSession(
+                            qrInvite = inv, exactQrBytes = inv.encode(), tlsKeyPair = tlsKp, tlsCert = tlsCert,
+                            wordList = com.svaka.messenger.enrollment.SasDerivation.loadFromAssets(app),
+                            nowUnixSec = { System.currentTimeMillis() / 1000L },
+                            isInviteActive = { id -> db.inviteDao().invite(id)?.state == InviteState.ACTIVE.wire },
+                            bindJoinerKey = { id, pub -> db.inviteDao().bindInviteJoiner(id, pub) == 1 },
+                            verifyAttestation = { chain, _, challenge ->
+                                runCatching {
+                                    val roots = com.svaka.messenger.security.attestation.TrustAnchorStore.loadFromAssets(app)
+                                    val policy = com.svaka.messenger.security.attestation.AttestationPolicy(trustedRootsDer = roots)
+                                    val verifier = com.svaka.messenger.security.attestation.AttestationVerifier(
+                                        crlProvider = crlCache,
+                                    )
+                                    val res = verifier.verify(chain, challenge, System.currentTimeMillis(), policy)
+                                    when (res.securityLevel) {
+                                        com.svaka.messenger.security.attestation.AttestationSecurityLevel.STRONGBOX -> 2
+                                        com.svaka.messenger.security.attestation.AttestationSecurityLevel.TEE -> 1
+                                        else -> 0
+                                    }
+                                }.getOrDefault(0)
+                            },
+                            onNonceBurned = { id, st, _ ->
+                                db.inviteDao().transitionInvite(id, st.wire, System.currentTimeMillis())
+                            },
+                            commitEnrollment = { sess ->
+                                runCatching {
+                                    val hello = sess.hello
+                                    val ev = sess.evidence ?: throw IllegalStateException("missing joiner evidence")
+                                    val tuple = JoinerNetworkTuple.decode(ev.pushTupleBytes)
+                                    val targetMember = if (mode == InviteMode.ADD_DEVICE_FOR_MEMBER) {
+                                        target ?: throw IllegalStateException("missing target member")
+                                    } else {
+                                        ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                                    }
+                                    val memberRow = if (mode == InviteMode.NEW_MEMBER) {
+                                        MemberEntity(targetMember, role.wire, 1, tuple.displayName, null, ev.attestationChainDer.first())
+                                    } else {
+                                        null
+                                    }
+                                    val devRow = DeviceEntity(
+                                        deviceId = P256.deviceId(hello.joinerKeystorePubSec1),
+                                        memberId = targetMember, keystorePubkeySec1 = hello.joinerKeystorePubSec1,
+                                        transportPubkey = tuple.transportPubKey32, transportKeyCert = ev.attestationChainDer.first(),
+                                        securityLevel = if (sess.attestationSecurityLevel > 0) sess.attestationSecurityLevel else 1,
+                                        bootState = 0, attestedAtMs = System.currentTimeMillis(), crlCheckedAtMs = System.currentTimeMillis(),
+                                        status = 1,
+                                    )
+                                    val pushRow = if (tuple.pushEndpointUrl.isNotBlank()) {
+                                        com.svaka.messenger.data.db.PushTargetEntity(
+                                            devRow.deviceId, tuple.pushEndpointUrl, tuple.p256dhPub, tuple.authSecret, null, System.currentTimeMillis(),
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    val audit = SecurityAuditRecord.create(
+                                        eventId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                                        occurredAtMs = System.currentTimeMillis(), type = SecurityEventType.DEVICE_ADDED,
+                                        actorDeviceId = deviceId, subjectId = devRow.deviceId,
+                                    ) { m -> km.signP1363LowS(rootAlias, m) }
+                                    RosterRepository(db).commitVerifiedEnrollment(
+                                        EnrollmentCommitInput(
+                                            inviteId = inv.inviteId, member = memberRow, device = devRow,
+                                            pushTarget = pushRow, auditEvent = audit,
+                                        ),
+                                        nowUnixSec = System.currentTimeMillis() / 1000L,
+                                        nowMs = System.currentTimeMillis(),
+                                    )
+                                }
+                            },
+                            bindHost = "0.0.0.0",
+                        )
+                        val actualPort = server.startListening(freePort)
+                        if (actualPort != inv.bootstrapPort) throw IllegalStateException("listener port mismatch")
+                        services.enrollmentBridge.attachAdmin(server)
                         inv
                     }
                 },
@@ -428,6 +520,47 @@ class AppServices(
                 requestBiometric = { activity, title, cb ->
                     runLiveBiometricPrompt(activity, title, cb)
                 },
+                joinerBootstrapStarter = { exactBytes, invite ->
+                    val bridge = services.enrollmentBridge
+                    bridge.startJoinerAsync {
+                        val joinAlias = "svaka.joiner.root"
+                        val km = rootKm()
+                        if (km.containsAlias(joinAlias)) km.deleteAlias(joinAlias)
+                        val joinNonce = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                        val challenge = com.svaka.messenger.security.attestation.AttestationChallenge.derive(invite.inviteId, joinNonce)
+                        km.generateRootKey(joinAlias, challenge, allowTeeFallback = true)
+                        val info = km.readInfo(joinAlias)
+                        val pubSec1 = run {
+                            val pub = java.security.KeyFactory.getInstance("EC").generatePublic(
+                                java.security.spec.X509EncodedKeySpec(info.publicKeyX509),
+                            )
+                            P256.encode(pub).uncompressed
+                        }
+                        val transportKeys = Ed25519Transport.generate()
+                        val mlsEngine = com.svaka.messenger.nativebridge.SvakaMlsEngine()
+                        val mlsHandle = mlsEngine.createClient(P256.deviceId(pubSec1)).getOrThrow()
+                        val mlsPubBytes = mlsEngine.generateKeyPackages(mlsHandle, 2).getOrThrow().publicPackagesTls.first()
+                        val pushKp = P256.generateKeyPair()
+                        val tuple = JoinerNetworkTuple(
+                            transportPubKey32 = transportKeys.publicKey,
+                            // UnifiedPush endpoint filled asynchronously when distributor registers.
+                            pushEndpointUrl = "",
+                            p256dhPub = P256.encode(pushKp.public).uncompressed,
+                            authSecret = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                            displayName = android.os.Build.MODEL?.take(32)?.ifBlank { "Family device" } ?: "Family device",
+                        )
+                        val host = invite.bootstrapHostHint ?: firstSiteLocalIpv4()
+                            ?: throw IllegalStateException("Invite has no host hint and local IPv4 unavailable")
+                        val client = BootstrapClient(
+                            exactQrBytes = exactBytes, joinerKeystorePubSec1 = pubSec1,
+                            mlsIdentityPub = mlsPubBytes, attestationChainDer = info.attestationCertificatesDer,
+                            pushTupleBytes = tuple.encode(), wordList = com.svaka.messenger.enrollment.SasDerivation.loadFromAssets(app),
+                            signPoPDigest = { d -> km.signDigestP1363LowS(joinAlias, d) },
+                            joinClientNonceOverride = joinNonce,
+                        )
+                        Triple(client, host, invite.bootstrapPort)
+                    }
+                },
                 localDeviceSigner = { bytes ->
                     runCatching { rootKm().signP1363LowS(rootAlias, bytes) }.getOrDefault(ByteArray(64))
                 },
@@ -475,6 +608,18 @@ class AppServices(
                 .build()
             prompt.authenticate(info)
         }
+
+        private fun firstSiteLocalIpv4(): String? = runCatching {
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()
+            val list = ifaces.toList()
+            for (ni in list) {
+                val addrs = ni.inetAddresses.toList()
+                for (a in addrs) {
+                    if (!a.isLoopbackAddress && a is java.net.Inet4Address && a.isSiteLocalAddress) return a.hostAddress
+                }
+            }
+            null
+        }.getOrNull()
 
         private fun rootPublicSec1(km: DeviceRootKeyManager): ByteArray {
             val der = km.readInfo("svaka.device.root").publicKeyX509

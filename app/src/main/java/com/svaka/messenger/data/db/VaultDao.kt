@@ -23,7 +23,10 @@ interface VaultDao {
     @Query("DELETE FROM blobs WHERE blob_id = :blobId")
     fun deleteBlob(blobId: String): Int
 
-    @Query("SELECT b.* FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_references r WHERE r.blob_id = b.blob_id) AND b.committed_at_ms < :olderThanMs")
+    @Query(
+        "SELECT b.* FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_references r WHERE r.blob_id = b.blob_id) " +
+            "AND NOT EXISTS (SELECT 1 FROM partial_blobs p WHERE p.blob_id = b.blob_id) AND b.committed_at_ms < :olderThanMs",
+    )
     fun unreferencedBlobsOlderThan(olderThanMs: Long): List<BlobEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)

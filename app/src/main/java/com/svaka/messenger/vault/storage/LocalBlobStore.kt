@@ -250,12 +250,12 @@ class LocalBlobStore(
     /** Hash mismatch recovery: truncate partial bytes and clear interval rows, keeping manifest intent. */
     fun resetPartial(blobId: String) {
         val partial = dao.partialBlob(blobId) ?: return
+        database.runInTransaction {
+            database.vaultDao().deletePartialIntervals(blobId)
+        }
         val file = partialFile(partial.tempFileName)
         if (file.exists()) {
             FileOutputStream(file, false).use { syncFile(it.fd) }
-        }
-        database.runInTransaction {
-            database.vaultDao().deletePartialIntervals(blobId)
         }
     }
 
@@ -264,8 +264,11 @@ class LocalBlobStore(
         val stale = dao.stalePartialBlobs(olderThanMs)
         val removed = mutableListOf<String>()
         for (p in stale) {
+            database.runInTransaction {
+                database.vaultDao().deletePartialIntervals(p.blobId)
+                database.vaultDao().deletePartialBlob(p.blobId)
+            }
             partialFile(p.tempFileName).delete()
-            dao.deletePartialBlob(p.blobId)
             removed += p.blobId
         }
         return removed
@@ -283,7 +286,7 @@ class LocalBlobStore(
             var removedRow = false
             database.runInTransaction {
                 val vd = database.vaultDao()
-                if (vd.referenceCount(blob.blobId) == 0) {
+                if (vd.referenceCount(blob.blobId) == 0 && vd.partialBlob(blob.blobId) == null) {
                     vd.deleteSealedDek(blob.blobId)
                     vd.deleteBlob(blob.blobId)
                     removedRow = true

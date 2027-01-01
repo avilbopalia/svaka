@@ -72,6 +72,15 @@ fun AppNavHost(
     val unlockVm = remember { services.unlockVm() }
     val settingsVm = remember { services.settingsVm() }
     val familyVm = remember { services.familyVm() }
+    val bridge = services.enrollmentBridge
+    val bridgeStatus by bridge.statusText.collectAsState()
+
+    LaunchedEffect(bridge) {
+        bridge.sasWords.collect { words -> inviteVm.onBridgeSasWords(words) }
+    }
+    LaunchedEffect(bridge) {
+        bridge.completion.collect { outcome -> inviteVm.onBridgeCompletion(outcome) }
+    }
 
     fun activityBiometric(title: String, cb: (Boolean) -> Unit) {
         val act = navController.context.findActivity()
@@ -166,6 +175,12 @@ fun AppNavHost(
             InviteSasScreen(
                 vm = inviteVm,
                 onFinished = { navController.navigate(NavRoutes.CHATS) { popUpTo(NavRoutes.CHATS) { inclusive = true } } },
+                onConfirmMatch = { bridge.confirmMatch() },
+                onCancelOrMismatch = {
+                    bridge.cancelAndBurnLocally()
+                    inviteVm.cancelAndBurn()
+                },
+                bridgeStatusText = bridgeStatus,
             )
         }
 
@@ -178,7 +193,8 @@ fun AppNavHost(
                         val map = decodeCanonicalMap(bytes)
                         val genesisHash = map.bytes(3)
                         QrInvite.decodeAndVerify(bytes, genesisHash, System.currentTimeMillis() / 1000L)
-                    }.onSuccess {
+                    }.onSuccess { invite ->
+                        services.startJoinerBootstrapFromQr(bytes, invite)
                         navController.navigate(NavRoutes.INVITE_SAS)
                     }
                 },

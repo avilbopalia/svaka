@@ -153,6 +153,10 @@ object SequenceReconciler {
         require(startSeq >= 1 && maxCount in 1..MAX_GET_COUNT)
         val page = ArrayList<ByteArray>()
         var total = 0L
+        if (frames.isNotEmpty() && frames.first().size + 4L > MAX_PAGE_BYTES) {
+            // Never return an empty page for available data (would stall peer sync silently).
+            throw ProtocolException(ErrorCode.FRAME_TOO_LARGE, "single envelope exceeds 2 MB page budget")
+        }
         for (f in frames.take(maxCount)) {
             if (total + f.size + 4 > MAX_PAGE_BYTES) break
             page.add(f)

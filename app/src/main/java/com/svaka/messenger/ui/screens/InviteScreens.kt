@@ -181,6 +181,9 @@ private fun InviteCountdownLabel(vm: InviteViewModel, modifier: Modifier = Modif
 fun InviteSasScreen(
     vm: InviteViewModel,
     onFinished: () -> Unit,
+    onConfirmMatch: (() -> Unit)? = null,
+    onCancelOrMismatch: (() -> Unit)? = null,
+    bridgeStatusText: String = "",
 ) {
     val state by vm.uiState.collectAsState()
     var showBurnConfirm by remember { mutableStateOf(false) }
@@ -199,7 +202,7 @@ fun InviteSasScreen(
             confirmButton = {
                 SquareButton("Cancel & burn nonce", onClick = {
                     showBurnConfirm = false
-                    vm.confirmSasMismatchOrBack()
+                    (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke()
                 }, style = SquareButtonStyle.Destructive)
             },
             dismissButton = {
@@ -220,6 +223,10 @@ fun InviteSasScreen(
             }
         )
         Spacer(Modifier.height(16.dp))
+        if (bridgeStatusText.isNotEmpty()) {
+            Text(bridgeStatusText, color = GraphiteColors.TextSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+        }
         Text("Both phones must show these exact words and numbers in the same order:", color = GraphiteColors.TextPrimary)
         Spacer(Modifier.height(12.dp))
         FlatPanel(borderColor = GraphiteColors.InteractiveBorder) {
@@ -236,9 +243,20 @@ fun InviteSasScreen(
         }
         Spacer(Modifier.height(16.dp))
         if (isActive) {
-            SquareButton("Codes match — commit enrollment", onClick = vm::confirmSasMatch, enabled = state.sasWords.size == 6, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
+            SquareButton(
+                "Codes match — commit enrollment",
+                onClick = { (onConfirmMatch ?: vm::confirmSasMatch).invoke() },
+                enabled = state.sasWords.size == 6,
+                style = SquareButtonStyle.Accent,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(10.dp))
-            SquareButton("Codes mismatch / cancel (burn nonce)", onClick = vm::confirmSasMismatchOrBack, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
+            SquareButton(
+                "Codes mismatch / cancel (burn nonce)",
+                onClick = { (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke() },
+                style = SquareButtonStyle.Destructive,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             Spacer(Modifier.height(8.dp))
             SquareButton("Done", onClick = onFinished, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())

@@ -135,4 +135,18 @@ mod tests {
         assert!(derive_argon2id(b"x", &salt, p, 15).is_err());
         assert!(derive_argon2id(b"x", &salt, p, 65).is_err());
     }
+
+    #[test]
+    fn argon2id_matches_c_reference_argon2_cffi_vector() {
+        // Vector computed by C reference libargon2 via argon2-cffi:
+        // password=b"svaka-kdf-test-vector", salt=0x00..0x0f, m=16384 KiB, t=3, p=1, out=32B.
+        let salt: Vec<u8> = (0u8..16u8).collect();
+        let params = Argon2Params::new(16_384, 3, 1).unwrap();
+        let out = derive_argon2id(b"svaka-kdf-test-vector", &salt, params, 32).unwrap();
+        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "86d1364c3b4fc25e64732c0531c1214b653118043f6e0264a36e21196b57bf26"
+        );
+    }
 }

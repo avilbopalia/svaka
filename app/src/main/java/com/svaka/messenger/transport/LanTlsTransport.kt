@@ -96,7 +96,7 @@ class LanPeerSession(
     }
 }
 
-private class StaticTlsKeyManager(
+internal class StaticTlsKeyManager(
     private val keyPair: KeyPair,
     private val cert: X509Certificate,
 ) : X509ExtendedKeyManager() {

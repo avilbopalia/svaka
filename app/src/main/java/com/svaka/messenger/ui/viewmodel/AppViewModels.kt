@@ -9,6 +9,7 @@ import com.svaka.messenger.data.db.SecurityEventEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.data.db.VaultDao
 import com.svaka.messenger.data.db.VaultManifestEntity
+import com.svaka.messenger.enrollment.SasCompletionOutcome
 import com.svaka.messenger.enrollment.SasDerivation
 import com.svaka.messenger.notify.NotificationPrivacyLevel
 import com.svaka.messenger.roster.AuthorityVerdict
@@ -363,6 +364,22 @@ class InviteViewModel(
                     notice = "Cancelled or mismatch — invite nonce burned (E-2008)",
                 )
             }
+        }
+    }
+
+    fun onBridgeSasWords(words: List<String>) {
+        if (words.size == SasDerivation.WORD_COUNT) setSasWords(words)
+    }
+
+    fun onBridgeCompletion(outcome: SasCompletionOutcome) {
+        when (outcome) {
+            is SasCompletionOutcome.Committed -> _uiState.update {
+                it.copy(nonceState = InviteState.CONSUMED, sasConfirmed = true, inviteReady = false, notice = "Enrollment committed to roster")
+            }
+            is SasCompletionOutcome.Burned -> _uiState.update {
+                it.copy(nonceState = InviteState.BURNED, inviteReady = false, qrContent = null, sasConfirmed = false, remainingSec = 0, notice = "Invite burned — request a fresh QR")
+            }
+            is SasCompletionOutcome.Rejected -> _uiState.update { it.copy(notice = outcome.detail.ifBlank { "Enrollment rejected" }) }
         }
     }
 

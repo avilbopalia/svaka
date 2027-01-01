@@ -169,6 +169,28 @@ class DeviceRootKeyManager(
         }
     }
 
+    /** Signs a pre-hashed 32-byte digest (NONEwithECDSA) and returns low-S raw 64-byte P1363. */
+    fun signDigestP1363LowS(alias: String, digest32: ByteArray): ByteArray {
+        validateAlias(alias)
+        require(digest32.size == 32) { "digest must be 32 bytes" }
+        val key = keyStore.getKey(alias, null) as? PrivateKey
+            ?: throw KeystoreException("missing private key for alias $alias")
+        val der = try {
+            Signature.getInstance("NONEwithECDSA").run {
+                initSign(key)
+                update(digest32)
+                sign()
+            }
+        } catch (e: Exception) {
+            throw KeystoreException("device root digest signing failed", e)
+        }
+        return try {
+            EcdsaP1363.normalizeLowS(EcdsaP1363.derToP1363Strict(der))
+        } catch (e: Exception) {
+            throw KeystoreException("device root digest signature encoding failed", e)
+        }
+    }
+
     fun containsAlias(alias: String): Boolean = keyStore.containsAlias(alias)
 
     fun deleteAlias(alias: String) {
