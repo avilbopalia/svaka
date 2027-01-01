@@ -1,13 +1,16 @@
 package com.svaka.messenger.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,67 +18,112 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.svaka.messenger.ui.theme.GraphiteColors
 
-/** Flat 0-elevation panel with 1 dp border and 2 dp radius. */
+/** Shared input styling: filled tonal surface, softly rounded, no harsh outline. */
+@Composable
+fun svakaTextFieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+    unfocusedIndicatorColor = Color.Transparent,
+    disabledIndicatorColor = Color.Transparent,
+    cursorColor = MaterialTheme.colorScheme.primary,
+)
+
+/** Rounded low-elevation surface card used for content groups. */
 @Composable
 fun FlatPanel(
     modifier: Modifier = Modifier,
-    borderColor: Color = GraphiteColors.Border,
-    contentPadding: Dp = 12.dp,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    contentPadding: Dp = 16.dp,
     backgroundColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
-            .background(backgroundColor, RoundedCornerShape(2.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(2.dp))
+            .background(backgroundColor, RoundedCornerShape(14.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(contentPadding),
         content = content,
     )
 }
 
-/** Hairline-separated row with ≥56 dp touch height and bottom 1 dp subtle divider. */
+/** List row with ≥56 dp touch height and an inset hairline divider. */
 @Composable
 fun HairlineRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    verticalPadding: Dp = 14.dp,
+    verticalPadding: Dp = 12.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+    Column(modifier = modifier.fillMaxWidth()) {
         val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .then(clickMod)
-                .padding(horizontal = 12.dp, vertical = verticalPadding),
+                .padding(horizontal = 16.dp, vertical = verticalPadding),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
-        HorizontalDivider(thickness = 1.dp, color = GraphiteColors.BorderSubtle)
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 16.dp),
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+    }
+}
+
+/** 48 dp icon button for top-bar and inline actions (accessible content description). */
+@Composable
+fun GraphiteIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(24.dp))
     }
 }
 
 enum class SquareButtonStyle { Accent, Plain, Destructive }
 
-/** Outlined 2 dp corner button, min 48 dp height, InteractiveBorder when Plain (sole boundary ≥3:1). */
+/**
+ * Standard action button: filled for the primary action, outlined for secondary, error
+ * outline for destructive. Always icon (optional) + label, min 48 dp height, 12 dp corners.
+ */
 @Composable
 fun SquareButton(
     text: String,
@@ -83,30 +131,52 @@ fun SquareButton(
     modifier: Modifier = Modifier,
     style: SquareButtonStyle = SquareButtonStyle.Plain,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
 ) {
+    val container = when (style) {
+        SquareButtonStyle.Accent -> MaterialTheme.colorScheme.primary
+        SquareButtonStyle.Plain -> Color.Transparent
+        SquareButtonStyle.Destructive -> Color.Transparent
+    }
+    val contentColor = when (style) {
+        SquareButtonStyle.Accent -> MaterialTheme.colorScheme.onPrimary
+        SquareButtonStyle.Plain -> MaterialTheme.colorScheme.onSurface
+        SquareButtonStyle.Destructive -> MaterialTheme.colorScheme.error
+    }
     val borderColor = when (style) {
         SquareButtonStyle.Accent -> MaterialTheme.colorScheme.primary
         SquareButtonStyle.Plain -> MaterialTheme.colorScheme.outline
-        SquareButtonStyle.Destructive -> GraphiteColors.Danger
-    }
-    val textColor = when (style) {
-        SquareButtonStyle.Accent -> MaterialTheme.colorScheme.primary
-        SquareButtonStyle.Plain -> MaterialTheme.colorScheme.onSurface
-        SquareButtonStyle.Destructive -> GraphiteColors.Danger
+        SquareButtonStyle.Destructive -> MaterialTheme.colorScheme.error
     }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(2.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
-        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.Transparent,
-            contentColor = textColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (enabled) borderColor else MaterialTheme.colorScheme.outlineVariant),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = container,
+            contentColor = contentColor,
+            disabledContainerColor = if (style == SquareButtonStyle.Accent) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                Color.Transparent
+            },
             disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
     ) {
-        Text(text = text, fontSize = 14.sp, color = textColor)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (enabled) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -123,11 +193,11 @@ fun StatusChip(label: String, level: StatusLevel, modifier: Modifier = Modifier)
     }
     Box(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.dp))
-            .border(1.dp, c, RoundedCornerShape(2.dp))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+            .border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Text(text = label, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c)
+        Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c, maxLines = 1)
     }
 }
 
@@ -136,11 +206,12 @@ fun MonospaceText(
     text: String,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier,
-    style: TextStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+    style: TextStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
 ) {
     Text(text = text, color = color, style = style, modifier = modifier)
 }
 
+/** Material 3 style top app bar: leading back icon button, title, trailing actions. */
 @Composable
 fun GraphiteTopBar(
     title: String,
@@ -158,22 +229,30 @@ fun GraphiteTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Start,
         ) {
             if (onBack != null) {
-                SquareButton(text = "Back", onClick = onBack)
+                GraphiteIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBack,
+                )
+            } else {
+                Spacer(Modifier.width(12.dp))
             }
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 18.sp,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = if (onBack != null) 12.dp else 0.dp),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
             actions()
+            Spacer(Modifier.width(4.dp))
         }
-        HorizontalDivider(thickness = 1.dp, color = GraphiteColors.BorderSubtle)
     }
 }

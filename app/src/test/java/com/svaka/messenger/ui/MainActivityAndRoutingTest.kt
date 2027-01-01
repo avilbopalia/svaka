@@ -3,6 +3,7 @@ package com.svaka.messenger.ui
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -49,17 +50,17 @@ class MainActivityAndRoutingTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Create family").assertIsDisplayed()
-        composeRule.onNodeWithText("Scan invite").assertIsDisplayed()
-        composeRule.onNodeWithText("Restore backup").assertIsDisplayed()
-        composeRule.onNodeWithText("Admin recovery").assertIsDisplayed()
+        composeRule.onNodeWithText("Scan invite").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Restore backup").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Admin recovery").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("Restore backup").performClick()
+        composeRule.onNodeWithText("Restore backup").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Backup & restore (.svbackup)").assertIsDisplayed()
+        composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Back").performClick()
+        composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Admin recovery").performClick()
+        composeRule.onNodeWithText("Admin recovery").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Verify Family Recovery Kit & start succession", substring = true).assertIsDisplayed()
 
@@ -126,6 +127,8 @@ class MainActivityAndRoutingTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithContentDescription("More options").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Settings").performClick()
         composeRule.waitForIdle()
 
@@ -137,9 +140,9 @@ class MainActivityAndRoutingTest {
         composeRule.onNodeWithText("OLED black: ON").assertIsDisplayed()
         composeRule.onNodeWithText("Amber accent: ON").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Offline Sync / USB .svsync bundles").performScrollTo().performClick()
+        composeRule.onNodeWithText("Offline sync (USB)").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Export .svsync bundle").assertIsDisplayed()
+        composeRule.onNodeWithText("Export offline bundle").assertIsDisplayed()
 
         controller.pause().stop().destroy()
         db.close()

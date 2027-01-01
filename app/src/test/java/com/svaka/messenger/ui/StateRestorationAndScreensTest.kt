@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, androidx.compose.ui.test.ExperimentalTestApi::class)
 
 package com.svaka.messenger.ui
 
@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -53,7 +55,6 @@ import com.svaka.messenger.ui.theme.GraphiteTheme
 import com.svaka.messenger.ui.viewmodel.InviteViewModel
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,7 +70,7 @@ import java.io.ByteArrayOutputStream
 @Config(sdk = [34])
 class StateRestorationAndScreensTest {
     @get:Rule
-    val composeRule = createComposeRule(StandardTestDispatcher())
+    val composeRule = createComposeRule()
 
     @Test
     fun stateRestorationTesterRestoresNavRouteAndLazyListScrollPosition() {
@@ -105,7 +106,7 @@ class StateRestorationAndScreensTest {
 
         // Drive to non-default values before capture
         composeRule.onNodeWithTag("restore_list").performScrollToIndex(6)
-        composeRule.onNodeWithText("Restore backup").performClick()
+        composeRule.onNodeWithText("Restore backup").performScrollTo().performClick()
         composeRule.runOnIdle { savedFlag!!.value = "restored-value" }
         composeRule.waitForIdle()
 
@@ -174,14 +175,18 @@ class StateRestorationAndScreensTest {
             }
         }
         composeRule.onNodeWithText("Confirm with biometrics & show QR").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Expires in 300 s", substring = true).assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Expires in 300 s", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Expires in 300 s", substring = true).performScrollTo().assertIsDisplayed()
 
         // Advance monotonic clock + Compose mainClock so InviteCountdownLabel ticks
         nowMonotonic += 5_000L
         composeRule.mainClock.advanceTimeBy(1_200L)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Expires in 295 s", substring = true).assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Expires in 295 s", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Expires in 295 s", substring = true).performScrollTo().assertIsDisplayed()
         assertFalse(services.isFamilyInitialized())
     }
 

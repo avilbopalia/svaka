@@ -125,7 +125,7 @@ fun InviteCreateScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Additional device for an existing member requires entering their 16-byte member ID (hex):",
+                    "Adding another phone for someone already in your family? Enter their member code:",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                 )
@@ -133,7 +133,7 @@ fun InviteCreateScreen(
                 OutlinedTextField(
                     value = memberHex,
                     onValueChange = { memberHex = it.take(32) },
-                    label = { Text("Target memberId hex (32 chars)") },
+                    label = { Text("Member code (32 characters)") },
                     singleLine = true,
                     colors = inviteFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -260,10 +260,10 @@ fun InviteSasScreen(
         AlertDialog(
             onDismissRequest = { showBurnConfirm = false },
             title = { Text("Cancel SAS verification?") },
-            text = { Text("Leaving or mismatching burns this invite immediately. No roster entry is written. Ask admin for a new QR next time.") },
+            text = { Text("Leaving or choosing Mismatch cancels this invite. Ask the admin for a new QR code.") },
             confirmButton = {
                 SquareButton(
-                    "Cancel & burn nonce",
+                    "Cancel invite",
                     onClick = {
                         showBurnConfirm = false
                         (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke()
@@ -296,7 +296,7 @@ fun InviteSasScreen(
                 .padding(16.dp),
         ) {
             StatusChip(
-                "STATE: ${state.nonceState?.name ?: "NOT STARTED"}",
+                "Invite code — single use",
                 when (state.nonceState) {
                     InviteState.CONSUMED -> StatusLevel.VERIFIED
                     InviteState.BURNED, InviteState.EXPIRED -> StatusLevel.DANGER
@@ -336,7 +336,7 @@ fun InviteSasScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 SquareButton(
-                    "Codes mismatch / cancel (burn nonce)",
+                    "Codes don't match",
                     onClick = { (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke() },
                     style = SquareButtonStyle.Destructive,
                     modifier = Modifier.fillMaxWidth(),

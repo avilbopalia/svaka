@@ -88,8 +88,12 @@ class DeviceRootKeyManager(
         }
         val info = readInfoOrDelete(alias)
         if (info.securityLevel == AttestationSecurityLevel.SOFTWARE) {
-            deleteAlias(alias)
-            throw KeystoreException("generated key attestation reports software security level; refused")
+            if (!com.svaka.messenger.BuildConfig.DEBUG) {
+                deleteAlias(alias)
+                throw KeystoreException("generated key attestation reports software security level; refused")
+            }
+            // Debug (.dev, synthetic data only): emulators/software keystores are allowed so
+            // UI flows can be exercised. Release/qa builds enforce hardware attestation.
         }
         return info
     }

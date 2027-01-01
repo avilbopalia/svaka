@@ -96,7 +96,7 @@ class OnboardingViewModel(
                 val g = r.getOrThrow()
                 _uiState.update { it.copy(busy = false, genesisFingerprint = g.fingerprint()) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(busy = false, error = e.message?.take(120) ?: "Genesis creation failed") }
+                _uiState.update { it.copy(busy = false, error = e.message?.take(120) ?: "Could not create the family") }
             } finally {
                 passCopy.fill(0)
             }
@@ -159,7 +159,7 @@ class UnlockViewModel(
                     lockController.unlockSucceeded(UnlockScope.FULL)
                     _uiState.update { it.copy(busy = false, passphraseInput = "") }
                 } else {
-                    _uiState.update { it.copy(busy = false, error = "Wrong passphrase or corrupted key envelope") }
+                    _uiState.update { it.copy(busy = false, error = "Wrong passphrase. Please try again.") }
                 }
             } finally {
                 passCopy.fill(0)
@@ -264,6 +264,7 @@ class InviteViewModel(
     private val _uiState = MutableStateFlow(InviteUiState())
     val uiState: StateFlow<InviteUiState> = _uiState.asStateFlow()
     private var issuedAtMonotonicMs: Long? = null
+    private var issuedAtWallUnixSec: Long = 0L
     private var currentInvite: QrInvite? = null
 
     fun chooseMode(mode: InviteMode, targetMemberId: ByteArray?) {
@@ -296,6 +297,7 @@ class InviteViewModel(
             r.fold(
                 onSuccess = { inv ->
                     issuedAtMonotonicMs = monotonicMs()
+                    issuedAtWallUnixSec = System.currentTimeMillis() / 1000L
                     currentInvite = inv
                     _uiState.update {
                         it.copy(
@@ -317,9 +319,14 @@ class InviteViewModel(
         val inv = currentInvite ?: return
         if (_uiState.value.nonceState != InviteState.ACTIVE) return
         val elapsedSec = ((monotonicMs() - start) / 1000L).coerceAtLeast(0)
-        val remaining = ((inv.expiryUnixSec - inv.issuedAtUnixSec) - elapsedSec).coerceAtLeast(0)
+        val windowSec = (inv.expiryUnixSec - inv.issuedAtUnixSec).coerceAtLeast(0)
+        val remaining = (windowSec - elapsedSec).coerceAtLeast(0)
         _uiState.update { it.copy(remainingSec = remaining) }
-        if (remaining == 0L || nowUnixSec > inv.expiryUnixSec + 60L) {
+        // Wall-clock backstop uses elapsed wall time since issue, not the invite's absolute
+        // issuedAt/expiry values: device clock offset must not extend or instantly kill the
+        // invite (monotonic elapsed is authoritative; wall elapsed only bounds long pauses).
+        val wallElapsedSec = (nowUnixSec - issuedAtWallUnixSec).coerceAtLeast(0)
+        if (remaining == 0L || wallElapsedSec > windowSec + 60L) {
             viewModelScope.launch(ioDispatcher) {
                 val step = InviteNonceMachine.apply(InviteState.ACTIVE, com.svaka.messenger.roster.InviteEvent.TimerExpired, inv.expiryUnixSec)
                 burnInviteInDb(inv.inviteId, step.state)
@@ -371,7 +378,7 @@ class InviteViewModel(
                 it.copy(
                     nonceState = InviteState.BURNED, inviteReady = false, qrContent = null,
                     sasConfirmed = false, remainingSec = 0,
-                    notice = "Cancelled or mismatch — invite nonce burned (E-2008)",
+                    notice = "Cancelled or codes didn't match. Ask the admin for a new QR code.",
                 )
             }
         }

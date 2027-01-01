@@ -173,12 +173,14 @@ fun AppNavHost(
             LaunchedEffect(Unit) { vm.refresh() }
             ChatsScreen(
                 vm = vm,
-                syncLabel = lockState.name.take(8),
                 onOpenConversation = { hex -> navController.navigate(NavRoutes.conversation(hex)) },
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
                 onInvite = { navController.navigate(NavRoutes.INVITE_CREATE) },
                 onScan = { navController.navigate(NavRoutes.INVITE_SCAN) },
-                onPanicLock = { services.lockController.panicLock() },
+                onPanicLock = {
+                    services.lockController.panicLock()
+                    navController.navigate(NavRoutes.UNLOCK) { launchSingleTop = true }
+                },
                 onSettings = { navController.navigate(NavRoutes.SETTINGS) },
             )
         }
@@ -292,7 +294,9 @@ fun AppNavHost(
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
                 onUnlockVault = {
                     activityBiometric("Unlock vault") { ok ->
-                        if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.VAULT_ONLY)
+                        // Unlocking the vault is the full Standard-mode unlock (VAULT_ONLY maps
+                        // back to VAULT_LOCKED, which VaultScreen correctly renders as locked).
+                        if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.FULL)
                     }
                 },
                 loadThumbnail = { blobId -> services.thumbnailCache.get("vault", blobId) },
@@ -399,8 +403,8 @@ fun AppNavHost(
                 onOfflineHelp = { navController.navigate("doc/HELP") },
                 onLicenses = { navController.navigate("doc/NOTICES") },
                 onBack = { navController.popBackStack() },
-                storageInfo = "Storage: encrypted SQLCipher DB + .svblob blobs",
-                nativeInfo = services.nativeSummary(),
+                storageInfo = "Files and messages are stored encrypted on this phone",
+                nativeInfo = "Protected by this phone's secure hardware",
             )
         }
 

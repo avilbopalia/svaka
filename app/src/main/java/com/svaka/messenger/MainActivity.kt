@@ -83,6 +83,74 @@ class MainActivity : FragmentActivity() {
         queueExternalRouteFromIntent(intent, resolveAppServices())
     }
 
+    // androidx.activity 1.9.x generates 31-bit ActivityResult request codes for Compose
+    // launchers, while FragmentActivity (needed for BiometricPrompt) rejects anything above
+    // 0xFFFF ("Can only use lower 16 bits for requestCode"). Remap high request codes to a
+    // bounded 16-bit slot before FragmentActivity sees them and translate back on result.
+    private val requestCodeLock = Any()
+    private val fullToMasked = HashMap<Int, Int>()
+    private val maskedToFull = HashMap<Int, Int>()
+    private var nextMaskedCode = 0x1000
+
+    private fun maskRequestCode(requestCode: Int): Int {
+        if ((requestCode and 0xffff0000.toInt()) == 0) return requestCode
+        synchronized(requestCodeLock) {
+            fullToMasked[requestCode]?.let { return it }
+            while (maskedToFull.containsKey(nextMaskedCode)) {
+                nextMaskedCode = if (nextMaskedCode >= 0x7ffe) 0x1000 else nextMaskedCode + 1
+            }
+            val masked = nextMaskedCode
+            maskedToFull[masked] = requestCode
+            fullToMasked[requestCode] = masked
+            return masked
+        }
+    }
+
+    private fun unmaskRequestCode(requestCode: Int): Int = synchronized(requestCodeLock) {
+        val original = maskedToFull.remove(requestCode) ?: requestCode
+        fullToMasked.remove(original)
+        original
+    }
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int) {
+        super.startActivityForResult(intent, maskRequestCode(requestCode))
+    }
+
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, maskRequestCode(requestCode), options)
+    }
+
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender,
+        requestCode: Int,
+        fillInIntent: Intent?,
+        flagsMask: Int,
+        flagsValues: Int,
+        extraFlags: Int,
+    ) {
+        super.startIntentSenderForResult(intent, maskRequestCode(requestCode), fillInIntent, flagsMask, flagsValues, extraFlags)
+    }
+
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender,
+        requestCode: Int,
+        fillInIntent: Intent?,
+        flagsMask: Int,
+        flagsValues: Int,
+        extraFlags: Int,
+        options: Bundle?,
+    ) {
+        super.startIntentSenderForResult(intent, maskRequestCode(requestCode), fillInIntent, flagsMask, flagsValues, extraFlags, options)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(unmaskRequestCode(requestCode), resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(unmaskRequestCode(requestCode), permissions, grantResults)
+    }
+
     override fun onStart() {
         super.onStart()
         resolveAppServices().lockController.onAppForegrounded()

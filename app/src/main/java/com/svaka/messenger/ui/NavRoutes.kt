@@ -62,11 +62,17 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * `FLAG_SECURE` is enforced in every non-debug build. Debug builds (`.dev`, synthetic data
+ * only) skip it so emulator screenshots / screen recordings work for UI review.
+ */
+val secureFlagsEnabled: Boolean = !com.svaka.messenger.BuildConfig.DEBUG
+
 /** Applies or clears `WindowManager.LayoutParams.FLAG_SECURE` on route changes (§8.9 route guards). */
 @Composable
 fun SecureFlagEffect(currentRoute: String?) {
     val activity = LocalContext.current.findActivity()
-    val secure = NavRoutes.isSecureRoute(currentRoute)
+    val secure = secureFlagsEnabled && NavRoutes.isSecureRoute(currentRoute)
     LaunchedEffect(currentRoute, secure) {
         activity?.window?.let { w ->
             if (secure) {

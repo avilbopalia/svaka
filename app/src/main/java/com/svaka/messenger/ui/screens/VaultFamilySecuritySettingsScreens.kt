@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,14 +27,26 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,7 +69,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +88,7 @@ import com.svaka.messenger.ui.components.SquareButtonStyle
 import com.svaka.messenger.ui.components.StatusChip
 import com.svaka.messenger.ui.components.StatusLevel
 import com.svaka.messenger.ui.findActivity
+import com.svaka.messenger.ui.secureFlagsEnabled
 import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.ui.viewmodel.FamilyViewModel
 import com.svaka.messenger.ui.viewmodel.SecurityCenterViewModel
@@ -121,7 +137,7 @@ fun GroupInfoScreen(
             }
             Spacer(Modifier.height(16.dp))
             SquareButton(
-                "Verify peer safety QR (flag secure)",
+                "Verify safety code by QR",
                 onClick = onScanSafetyQr,
                 style = SquareButtonStyle.Accent,
                 modifier = Modifier.fillMaxWidth(),
@@ -141,7 +157,6 @@ fun VaultScreen(
     loadThumbnail: (String) -> ByteArray? = { null },
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    val layoutDirection = LocalLayoutDirection.current
     val safLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importFromSaf(uri.toString())
     }
@@ -150,56 +165,84 @@ fun VaultScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { GraphiteTopBar("Vault") },
-        bottomBar = {
-            MainBottomTabs(
-                current = "vault",
-                onSelect = onNavigateTab,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ),
-            )
-        },
+        bottomBar = { MainBottomTabs(current = "vault", onSelect = onNavigateTab) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    top = innerPadding.calculateTopPadding(),
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                ),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding),
         ) {
-            Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SquareButton(
-                    "Shared (Family)",
-                    onClick = { vm.switchScope(VaultUiState.SCOPE_FAMILY) },
-                    style = if (state.scopeType == VaultUiState.SCOPE_FAMILY) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
-                    modifier = Modifier.weight(1f),
-                )
-                SquareButton(
-                    "Personal",
-                    onClick = { vm.switchScope(VaultUiState.SCOPE_PERSONAL) },
-                    style = if (state.scopeType == VaultUiState.SCOPE_PERSONAL) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
-                    modifier = Modifier.weight(1f),
-                )
-            }
             if (state.vaultLocked) {
-                FlatPanel(borderColor = GraphiteColors.Warning, modifier = Modifier.padding(12.dp).fillMaxWidth()) {
-                    Text("Vault is locked — file keys are not in RAM.", color = GraphiteColors.Warning)
-                    Spacer(Modifier.height(8.dp))
-                    SquareButton("Unlock vault (biometrics)", onClick = onUnlockVault, style = SquareButtonStyle.Accent)
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        modifier = Modifier.size(84.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Vault is locked", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Unlock to see your files.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    SquareButton(
+                        "Unlock",
+                        onClick = onUnlockVault,
+                        style = SquareButtonStyle.Accent,
+                        icon = Icons.Filled.LockOpen,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                Spacer(Modifier.weight(1f))
             } else {
-                Text(
-                    "Folder: ${state.folderPath.ifEmpty { "/" }} (tap to open)",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp).clickable { onOpenFolder(state.scopeType, state.folderPath) },
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SquareButton(
+                        "Family",
+                        onClick = { vm.switchScope(VaultUiState.SCOPE_FAMILY) },
+                        style = if (state.scopeType == VaultUiState.SCOPE_FAMILY) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                        icon = Icons.Filled.Group,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SquareButton(
+                        "Personal",
+                        onClick = { vm.switchScope(VaultUiState.SCOPE_PERSONAL) },
+                        style = if (state.scopeType == VaultUiState.SCOPE_PERSONAL) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                        icon = Icons.Filled.Person,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenFolder(state.scopeType, state.folderPath) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        state.folderPath.ifBlank { "All files" },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 8.dp),
@@ -227,55 +270,98 @@ fun VaultScreen(
                                     bitmap = bmp,
                                     contentDescription = "Encrypted thumbnail",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.padding(end = 8.dp).width(44.dp).height(44.dp),
+                                    modifier = Modifier.padding(end = 12.dp).size(44.dp),
                                 )
+                            } else {
+                                Box(
+                                    modifier = Modifier.padding(end = 12.dp).size(44.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        if (item.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.filename, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
-                                Text("${item.mimeType} · ${item.plainSizeBytes} B", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text(
+                                    item.filename,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    "${formatFileSize(item.plainSizeBytes)} · ${friendlyType(item.mimeType)}",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
                             }
-                            SquareButton("Versions", onClick = { onOpenItem(idHex) })
-                            Spacer(Modifier.width(4.dp))
-                            SquareButton("View", onClick = { onOpenViewer(item.blobId) })
+                            if (item.mimeType.startsWith("image/")) {
+                                SquareButton("View", onClick = { onOpenViewer(item.blobId) })
+                            }
                         }
                     }
                     if (state.items.isEmpty()) {
                         item {
-                            Text(
-                                "No items in this folder yet. Import a file to encrypt it into `.svblob` storage.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp),
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(
+                                    Icons.Filled.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(48.dp),
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text("No files yet", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Files you add stay encrypted on your phone.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                 }
+                SquareButton(
+                    "Import file",
+                    onClick = { safLauncher.launch(arrayOf("*/*")) },
+                    style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.FileUpload,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
-            if (!state.vaultLocked || state.statusMessage != null) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = innerPadding.calculateBottomPadding() + 8.dp),
-                ) {
-                    if (!state.vaultLocked) {
-                        SquareButton(
-                            "Import via SAF",
-                            onClick = { safLauncher.launch(arrayOf("*/*")) },
-                            style = SquareButtonStyle.Accent,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    state.statusMessage?.let {
-                        if (!state.vaultLocked) Spacer(Modifier.height(6.dp))
-                        Text(
-                            it,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
+            state.statusMessage?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
         }
     }
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1024L -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun friendlyType(mime: String): String = when {
+    mime.startsWith("image/") -> "Photo"
+    mime.startsWith("video/") -> "Video"
+    mime.startsWith("audio/") -> "Audio"
+    mime == "application/pdf" -> "PDF"
+    mime.startsWith("text/") -> "Text"
+    else -> "File"
 }
 
 @Composable
@@ -283,7 +369,7 @@ fun VaultFolderScreen(scope: Int, folderId: String, onBack: () -> Unit) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("Folder $folderId", onBack = onBack) },
+        topBar = { GraphiteTopBar(if (folderId.isBlank() || folderId == "/") "Files" else folderId, onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -293,7 +379,7 @@ fun VaultFolderScreen(scope: Int, folderId: String, onBack: () -> Unit) {
                 .padding(16.dp),
         ) {
             Text(
-                "Scope ${if (scope == 1) "Shared Family" else "Personal"}. Folder contents sync only inside allowed MLS scope.",
+                if (scope == 1) "Files in this folder are shared with your family." else "Only you can see files in this folder.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -345,20 +431,20 @@ fun VaultItemScreen(
             )
             Spacer(Modifier.height(16.dp))
             SquareButton(
-                "Open in secure viewer (flag secure)",
+                "Open",
                 onClick = { onOpenViewer(versionIdHex) },
                 style = SquareButtonStyle.Accent,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
-            SquareButton("Export copy via SAF…", onClick = { exportLauncher.launch("vault-export") }, modifier = Modifier.fillMaxWidth())
+            SquareButton("Export a copy…", onClick = { exportLauncher.launch("vault-export") }, modifier = Modifier.fillMaxWidth())
             exportStatus?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "SAF export decrypts to a user-picked location and warns: exported plaintext leaves vault protection and chat timers do not apply.",
+                "Exported copies are no longer protected by SVAKA or affected by disappearing-message timers.",
                 color = GraphiteColors.Warning,
                 fontSize = 12.sp,
             )
@@ -517,7 +603,7 @@ fun ViewerScreen(
                 .padding(vertical = 8.dp),
         ) {
             Text(
-                "Blob: $blobId",
+                "File: ${blobId.take(12)}…",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -558,7 +644,7 @@ fun ViewerScreen(
                 FlatPanel(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
                     Text(
                         if (loadFailed) {
-                            "Could not render this blob (image/PDF unavailable or vault locked)."
+                            "Can't open this file. It may be unsupported, or the vault is locked."
                         } else {
                             "Decrypting…"
                         },
@@ -656,7 +742,7 @@ fun BackupScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("Backup & restore (.svbackup)", onBack = onBack) },
+        topBar = { GraphiteTopBar("Backup & restore", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -739,7 +825,7 @@ fun UsbSyncScreen(
     ) { uri ->
         if (uri != null) {
             busy = true
-            status = "Exporting queued envelopes to .svsync…"
+            status = "Exporting offline bundle…"
             scope.launch {
                 val r = onExportBundle(uri)
                 busy = false
@@ -761,7 +847,7 @@ fun UsbSyncScreen(
                 val r = onImportBundle(uri)
                 busy = false
                 status = r.fold(
-                    onSuccess = { "Imported $it authenticated envelope(s) from .svsync bundle." },
+                    onSuccess = { "Imported $it item(s)." },
                     onFailure = { "USB import failed: ${it.message?.take(120)}" },
                 )
             }
@@ -782,13 +868,13 @@ fun UsbSyncScreen(
                 .padding(16.dp),
         ) {
             Text(
-                "Exchange encrypted MLS outbox envelopes offline via USB drive or local storage using signed .svsync bundles.",
+                "Share messages and files offline with a USB drive or local storage.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
             Spacer(Modifier.height(16.dp))
             SquareButton(
-                text = if (busy) "Working…" else "Export .svsync bundle",
+                text = if (busy) "Working…" else "Export offline bundle",
                 onClick = { exportLauncher.launch("svaka-sync.svsync") },
                 enabled = !busy,
                 style = SquareButtonStyle.Accent,
@@ -822,7 +908,7 @@ fun AdminRecoveryScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     DisposableEffect(activity) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (secureFlagsEnabled) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 
@@ -836,7 +922,7 @@ fun AdminRecoveryScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         val pass = kitPassphrase.toByteArray(Charsets.UTF_8)
         if (pass.size < 12) {
-            status = "Enter the Recovery Kit passphrase (min 12 chars) before picking a .svkrec file."
+            status = "Enter the Recovery Kit passphrase (12+ characters) first."
             pass.fill(0)
             return@rememberLauncherForActivityResult
         }
@@ -870,7 +956,7 @@ fun AdminRecoveryScreen(
                 .padding(16.dp),
         ) {
             Text(
-                "Recover admin authority if all admin phones were lost. A Recovery Kit (SVAKA-KIT1 or .svkrec) must be verified against your Family Genesis anchor.",
+                "Recover admin access if all admin phones were lost. You need your Recovery Kit file and its passphrase.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
@@ -879,7 +965,7 @@ fun AdminRecoveryScreen(
                 Text("Step 1 — Anchor Family Genesis on this phone (if fresh install)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
-                    "Restore encrypted backup (.svbackup)",
+                    "Restore from a backup",
                     onClick = onOpenBackup,
                     style = SquareButtonStyle.Accent,
                     modifier = Modifier.fillMaxWidth(),
@@ -944,7 +1030,7 @@ fun AdminRecoveryScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
-                    text = if (busy) "Verifying…" else "Pick .svkrec Recovery Kit file…",
+                    text = if (busy) "Verifying…" else "Choose Recovery Kit file…",
                     onClick = { openKitLauncher.launch(arrayOf("*/*")) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
@@ -1020,13 +1106,13 @@ fun FamilyScreen(
                         val hex = dev.deviceId.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
                         HairlineRow(onClick = { onOpenDevice(hex) }) {
                             Column(modifier = Modifier.weight(1f)) {
-                                MonospaceText("device ${hex.take(16)}…")
+                                MonospaceText("Phone ${hex.take(8)}…")
                                 val levelLabel = when (dev.securityLevel) {
                                     2 -> "StrongBox"
                                     1 -> "TEE"
                                     else -> "other"
                                 }
-                                Text("level $levelLabel · boot state ${dev.bootState}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text("Security: $levelLabel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
                             StatusChip(if (dev.status == 1) "ACTIVE" else "REVOKED", if (dev.status == 1) StatusLevel.VERIFIED else StatusLevel.DANGER)
                         }
@@ -1061,7 +1147,7 @@ fun DeviceDetailScreen(
             text = {
                 Text(
                     "Revokes ONLY this phone/tablet. The person's other devices keep working. " +
-                        "A sequencer removes this leaf from Family, 1:1 and Self-Sync groups, and its push target is deleted. " +
+                        "This phone is removed from your family chats and stops receiving messages and calls. " +
                         "Data already decrypted on that phone cannot be wiped remotely.",
                 )
             },
@@ -1146,7 +1232,7 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
             contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
         ) {
             item {
-                Text("Security posture (read-only until you tap an action)", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
+                Text("Security overview", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
                 for (line in state.postureLines) {
                     Text(
                         "• $line",
@@ -1159,7 +1245,7 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
             item {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Unacknowledged alerts: ${state.unacknowledged.size}",
+                        "New alerts: ${state.unacknowledged.size}",
                         color = if (state.unacknowledged.isNotEmpty()) GraphiteColors.Warning else GraphiteColors.Verified,
                         modifier = Modifier.weight(1f),
                     )
@@ -1176,7 +1262,7 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
                 }
             }
             item {
-                Text("Append-only audit log", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
+                Text("Activity history", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
             }
             items(state.recent, key = { "ev_" + it.eventId.joinToString("") { b -> "%02x".format(b) } }) { ev ->
                 HairlineRow {
@@ -1193,7 +1279,10 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
     }
 }
 
-private fun eventLabel(type: Int): String = SecurityEventType.entries.firstOrNull { it.wire == type }?.name ?: "EVENT_$type"
+private fun eventLabel(type: Int): String =
+    SecurityEventType.entries.firstOrNull { it.wire == type }?.name
+        ?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercase() }
+        ?: "Security event"
 
 @Composable
 fun SettingsScreen(
@@ -1244,13 +1333,13 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Typing throttle ≤1 per ${vm.typingThrottleMs / 1000}s · auto-expire ≤${vm.typingAutoExpireMs / 1000}s",
+                "Typing status updates at most every ${vm.typingThrottleMs / 1000} s",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
             )
 
             Spacer(Modifier.height(16.dp))
-            Text("App Lock & mode (biometric required to change)", color = MaterialTheme.colorScheme.primary)
+            Text("App lock", color = MaterialTheme.colorScheme.primary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SquareButton(
                     "Standard",
@@ -1259,48 +1348,48 @@ fun SettingsScreen(
                 )
                 SquareButton(
                     "Strict",
-                    onClick = { onRequestBiometric("Switch to Strict lock mode") { ok -> vm.setLockMode(LockMode.STRICT, ok) } },
+                    onClick = { onRequestBiometric("Switch to Strict lock") { ok -> vm.setLockMode(LockMode.STRICT, ok) } },
                     style = if (state.lockMode == LockMode.STRICT) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
                 )
             }
             Text(
-                "Strict closes SQLCipher + Rust caches on lock and stages incoming ciphertext un-acknowledged past 50 MB cap.",
+                "When locked, SVAKA closes the encrypted database and keeps new messages encrypted until you unlock.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
             )
 
             Spacer(Modifier.height(16.dp))
             Text("Backup, offline sync & storage", color = MaterialTheme.colorScheme.primary)
-            SquareButton("Backup & Restore (.svbackup)", onClick = onBackup, modifier = Modifier.fillMaxWidth())
+            SquareButton("Backup & restore", onClick = onBackup, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            SquareButton("Offline Sync / USB .svsync bundles", onClick = onOfflineSync, modifier = Modifier.fillMaxWidth())
+            SquareButton("Offline sync (USB)", onClick = onOfflineSync, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
             Text(storageInfo, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
 
             Spacer(Modifier.height(16.dp))
-            Text("Network (STUN / ntfy push distributor)", color = MaterialTheme.colorScheme.primary)
+            Text("Notifications & connection", color = MaterialTheme.colorScheme.primary)
             OutlinedTextField(
                 value = ntfyInput,
                 onValueChange = { ntfyInput = it },
-                label = { Text("ntfy / UnifiedPush distributor https URL") },
+                label = { Text("Notification service address (https://…)") },
                 singleLine = true,
                 colors = settingsFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(6.dp))
             SquareButton(
-                "Save network URL (biometric)",
+                "Save address",
                 onClick = { onRequestBiometric("Change network settings") { ok -> vm.setNtfyUrl(ntfyInput, ok) } },
                 modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(Modifier.height(16.dp))
-            Text("About, offline help & notices", color = MaterialTheme.colorScheme.primary)
+            Text("About & help", color = MaterialTheme.colorScheme.primary)
             Text(nativeInfo, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             Spacer(Modifier.height(6.dp))
             SquareButton("Offline plain-language help guide", onClick = onOfflineHelp, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(6.dp))
-            SquareButton("About & open-source licenses (THIRD_PARTY_NOTICES)", onClick = onLicenses, modifier = Modifier.fillMaxWidth())
+            SquareButton("About & licenses", onClick = onLicenses, modifier = Modifier.fillMaxWidth())
             state.message?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = GraphiteColors.Warning, fontSize = 12.sp)

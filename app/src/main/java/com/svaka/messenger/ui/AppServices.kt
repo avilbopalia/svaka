@@ -270,7 +270,12 @@ class AppServices(
         val cid = hexToBytes(conversationIdHex) ?: return null
         return ConversationViewModel(
             conversationId = cid,
-            conversationTitle = "Conversation",
+            conversationTitle = when (db.mlsDao().conversation(cid)?.kind) {
+                1 -> "Family chat"
+                2 -> "Direct chat"
+                3 -> "My devices"
+                else -> "Chat"
+            },
             messagingDao = db.messagingDao(),
             backend = conversationBackend,
             readReceiptsInitially = sharedSettingsVm.uiState.value.readReceiptsDefault,
@@ -864,9 +869,9 @@ class AppServices(
                 },
                 postureLinesProvider = {
                     listOf(
-                        "Lock mode: ${lc.modeState.value.name} / state: ${lc.state.value.name}",
-                        "Key storage: Android Keystore (StrongBox preferred, TEE attested)",
-                        "E2EE: OpenMLS 0.10 · RFC 8291 push tickets · Tink StreamingAead",
+                        "Lock: ${if (lc.modeState.value.name == "STRICT") "Strict" else "Standard"}",
+                        "Keys: protected by this phone's secure hardware",
+                        "Encryption: messages and calls are end-to-end encrypted",
                     )
                 },
                 conversationBackend = object : ConversationBackend {
@@ -1514,7 +1519,7 @@ class AppServices(
                                 val sealed = recoveryWrapper.decode(kitBytes.copyOfRange(magic.size, kitBytes.size))
                                 val opened = recoveryWrapper.open(sealed, pass)
                                 opened.fill(0)
-                                return@runCatching "Recovery Kit verified. Restore your .svbackup or scan an invite QR to anchor Genesis first."
+                                return@runCatching "Recovery Kit verified. Restore a backup or scan an invite to finish."
                             }
                             val genesis = FamilyGenesis.decode(meta.genesisCbor)
                             val opened = RecoveryKitManager().import(genesis, kitBytes, pass)

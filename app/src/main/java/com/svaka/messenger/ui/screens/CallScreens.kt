@@ -309,7 +309,7 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SquareButton("Audio only", onClick = { vm.switchToAudioOnly() }, modifier = Modifier.weight(1f))
                         SquareButton("Switch cam", onClick = { vm.switchCamera() }, modifier = Modifier.weight(1f))
-                        SquareButton("Restart ICE", onClick = { vm.restartIce() }, modifier = Modifier.weight(1f))
+                        SquareButton("Reconnect", onClick = { vm.restartIce() }, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(12.dp))
                     SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
@@ -347,21 +347,21 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                             val maxVideo = minOf(allPeerHexes.size, 3) // 4 total incl. host
                             FlatPanel(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Group (mesh) call — up to 4 video / 6 audio devices",
+                                    "Group call — up to 4 phones on video or 6 on voice",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     SquareButton(
-                                        "Mesh voice (${maxVoice + 1})",
+                                        "Group voice (${maxVoice + 1})",
                                         onClick = {
                                             requestPermissionsAndStart(PendingCallRequest.Mesh(allPeerHexes.take(maxVoice), false))
                                         },
                                         modifier = Modifier.weight(1f),
                                     )
                                     SquareButton(
-                                        "Mesh video (${maxVideo + 1})",
+                                        "Group video (${maxVideo + 1})",
                                         onClick = {
                                             requestPermissionsAndStart(PendingCallRequest.Mesh(allPeerHexes.take(maxVideo), true))
                                         },
