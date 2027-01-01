@@ -4,6 +4,10 @@ import com.svaka.messenger.ipc.CallProcessEngine
 import com.svaka.messenger.messaging.AppEnvelopeKind
 import com.svaka.messenger.roster.AuthorityVerdict
 import com.svaka.messenger.roster.RosterStateView
+import com.svaka.messenger.wire.CanonicalCbor
+import com.svaka.messenger.wire.UnsignedBytes
+import com.svaka.messenger.wire.asMap
+import com.svaka.messenger.wire.uint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +18,10 @@ import java.security.SecureRandom
  * `CALL_SESSION`/`CALL_SIGNAL` envelopes, and forwards SDP/ICE to the isolated `:calls`
  * engine over Binder. Media never touches this process. All entry points are synchronized:
  * engine callbacks arrive on Binder threads, MLS signals on the MLS dispatcher.
+ *
+ * Supports 1:1 calls (P2P_AUDIO/P2P_VIDEO) and small mesh calls (MESH_AUDIO <=6, MESH_VIDEO <=4
+ * total participants incl. host). In mesh mode every pair negotiates directly: the device with
+ * the smaller unsigned deviceId creates the offer, the other answers.
  *
  * Engine `:calls` state codes (WebRtcCallProcessEngine): 2=connected, 3=disconnected,
  * 4=failed, 5=closed.
@@ -28,6 +36,8 @@ class CallController(
     private val onIncomingRing: (callSessionId: ByteArray, peerDeviceId: ByteArray, isVideo: Boolean) -> Unit = { _, _, _ -> },
     /** Invoked when an outgoing call starts (Telecom outgoing connection). */
     private val onOutgoing: (callSessionId: ByteArray, peerDeviceId: ByteArray, isVideo: Boolean) -> Unit = { _, _, _ -> },
+    /** Urgent push ring tickets to invited devices (UnifiedPush CALL_INVITE, TTL 30s, high). */
+    private val onSendCallPush: (callSessionId: ByteArray, targetDeviceIds: List<ByteArray>) -> Unit = { _, _ -> },
     private val clockSec: () -> Long = { System.currentTimeMillis() / 1000 },
     private val random: SecureRandom = SecureRandom(),
     private val iceServersConfig: ByteArray = ByteArray(0),
@@ -35,12 +45,26 @@ class CallController(
     private val _machine = MutableStateFlow(CallMachineState())
     val machine: StateFlow<CallMachineState> = _machine.asStateFlow()
 
+    private val _quality = MutableStateFlow("")
+
+    /** Quality label from WebRTC stats: Good / Fair / Poor (empty until first report). */
+    val quality: StateFlow<String> = _quality.asStateFlow()
+
+    private val _audioRoute = MutableStateFlow(AudioRoute.EARPIECE)
+    val audioRoute: StateFlow<AudioRoute> = _audioRoute.asStateFlow()
+
     private var activeConversationId: ByteArray? = null
-    private var activePeerId: ByteArray? = null
-    private var pendingOffer: CallSignalPayload? = null
-    private val bufferedIce = ArrayList<String>()
+    private var activePeers = ArrayList<ByteArray>()
+    private val pendingOffers = HashMap<String, CallSignalPayload>()
+    private val bufferedIce = HashMap<String, ArrayList<String>>()
+    private val pushRungSessions = HashSet<String>()
     private var muted = false
     private var cameraEnabled = true
+    private var held = false
+
+    private fun peerKey(deviceId: ByteArray): String = deviceId.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun isMesh(): Boolean = _machine.value.session?.mode?.isMesh == true
 
     private fun apply(event: CallEvent): List<CallSideEffect> {
         val result = CallStateMachine.reduce(_machine.value, event)
@@ -48,7 +72,15 @@ class CallController(
         return result.effects
     }
 
-    private fun sendSignal(type: CallSignalType, sessionId: ByteArray, peerId: ByteArray, sdp: String? = null, sdpType: String? = null, candidateJson: String? = null, reason: String? = null) {
+    private fun sendSignal(
+        type: CallSignalType,
+        sessionId: ByteArray,
+        peerId: ByteArray,
+        sdp: String? = null,
+        sdpType: String? = null,
+        candidateJson: String? = null,
+        reason: String? = null,
+    ) {
         val conv = activeConversationId ?: return
         val payload = CallSignalPayload(sessionId, peerId, type, sdp, sdpType, candidateJson, reason)
         sendControl(conv, AppEnvelopeKind.CALL_SIGNAL, payload.encode())
@@ -64,30 +96,55 @@ class CallController(
 
     /** Starts a 1:1 outgoing call: signed session descriptor + offer via the `:calls` engine. */
     @Synchronized
-    fun startOutgoing(conversationId: ByteArray, peerDeviceId: ByteArray, isVideo: Boolean): Boolean {
+    fun startOutgoing(conversationId: ByteArray, peerDeviceId: ByteArray, isVideo: Boolean): Boolean =
+        startCallInternal(conversationId, listOf(peerDeviceId), mesh = false, isVideo = isVideo)
+
+    /** Starts a small mesh call to up to 3 video / 5 audio other devices (4/6 total incl. host). */
+    @Synchronized
+    fun startMeshOutgoing(conversationId: ByteArray, peerDeviceIds: List<ByteArray>, isVideo: Boolean): Boolean =
+        startCallInternal(conversationId, peerDeviceIds, mesh = true, isVideo = isVideo)
+
+    private fun startCallInternal(conversationId: ByteArray, peerDeviceIds: List<ByteArray>, mesh: Boolean, isVideo: Boolean): Boolean {
         val local = localDeviceIdProvider()
-        require(peerDeviceId.size == 32 && !peerDeviceId.contentEquals(local)) { "invalid peer device" }
+        val peers = peerDeviceIds.distinctBy { peerKey(it) }
+        require(peers.isNotEmpty() && peers.all { it.size == 32 && !it.contentEquals(local) }) { "invalid peer device list" }
         if (_machine.value.state.isActiveUi) return false
+        val mode = when {
+            mesh && isVideo -> CallMode.MESH_VIDEO
+            mesh -> CallMode.MESH_AUDIO
+            isVideo -> CallMode.P2P_VIDEO
+            else -> CallMode.P2P_AUDIO
+        }
+        val participants = (peers + local).sortedWith(UnsignedBytes.COMPARATOR)
+        CallMediaPolicy.checkMeshInviteSize(mode, participants.size)
         val sessionId = ByteArray(16).also { random.nextBytes(it) }
-        val mode = if (isVideo) CallMode.P2P_VIDEO else CallMode.P2P_AUDIO
         val descriptor = CallSessionDescriptor.createSigned(
             callSessionId = sessionId,
             hostDeviceId = local,
             mode = mode,
-            participantDeviceIds = listOf(local, peerDeviceId),
+            participantDeviceIds = participants,
             nowUnixSec = clockSec(),
             signByHostKeystore = signByHost,
         )
         activeConversationId = conversationId.copyOf()
-        activePeerId = peerDeviceId.copyOf()
+        activePeers = ArrayList(peers)
         _machine.value = _machine.value.copy(session = descriptor)
+        _quality.value = ""
         val effects = apply(CallEvent.StartOutgoing)
-        runEffects(effects, sessionId, peerDeviceId)
+        runEffects(effects, sessionId, peers.first())
         sendControl(conversationId, AppEnvelopeKind.CALL_SESSION, descriptor.encode())
+        // Urgent UnifiedPush CALL_INVITE tickets wake locked/background devices to ring.
+        runCatching { onSendCallPush(sessionId, peers) }
         val engine = engineProvider() ?: return true
         engine.startPeerSession(sessionId, local, isVideo, iceServersConfig)
-        engine.createOffer(sessionId, peerDeviceId)
-        onOutgoing(sessionId, peerDeviceId, isVideo)
+        for (peer in peers) {
+            if (mesh && UnsignedBytes.COMPARATOR.compare(local, peer) > 0) {
+                // Pair offerer is the smaller deviceId; wait for its OFFER.
+                continue
+            }
+            engine.createOffer(sessionId, peer)
+        }
+        onOutgoing(sessionId, peers.first(), isVideo)
         return true
     }
 
@@ -99,26 +156,42 @@ class CallController(
     fun onEngineReady() {
         val engine = engineProvider() ?: return
         val session = _machine.value.session ?: return
-        val peer = activePeerId ?: return
+        val local = localDeviceIdProvider()
         when (_machine.value.state) {
             CallState.RINGING_OUT -> {
-                engine.startPeerSession(session.callSessionId, localDeviceIdProvider(), session.mode.isVideo, iceServersConfig)
-                engine.createOffer(session.callSessionId, peer)
-                onOutgoing(session.callSessionId, peer, session.mode.isVideo)
+                engine.startPeerSession(session.callSessionId, local, session.mode.isVideo, iceServersConfig)
+                for (peer in activePeers) {
+                    if (isMesh() && UnsignedBytes.COMPARATOR.compare(local, peer) > 0) continue
+                    engine.createOffer(session.callSessionId, peer)
+                }
+                onOutgoing(session.callSessionId, activePeers.firstOrNull() ?: return, session.mode.isVideo)
             }
 
-            CallState.CONNECTING -> {
-                val offer = pendingOffer ?: return
-                engine.startPeerSession(session.callSessionId, localDeviceIdProvider(), session.mode.isVideo, iceServersConfig)
-                engine.applyRemoteSdp(session.callSessionId, peer, offer.sdpType ?: "offer", offer.sdp ?: "")
-                for (candidate in bufferedIce) engine.addRemoteIceCandidate(session.callSessionId, peer, candidate)
-                bufferedIce.clear()
-                engine.createAnswer(session.callSessionId, peer)
-                pendingOffer = null
-            }
+            CallState.CONNECTING -> negotiateAsAnswererOrOfferer(engine, session, local)
 
             else -> Unit
         }
+    }
+
+    private fun negotiateAsAnswererOrOfferer(engine: CallProcessEngine, session: CallSessionDescriptor, local: ByteArray) {
+        engine.startPeerSession(session.callSessionId, local, session.mode.isVideo, iceServersConfig)
+        for (peer in activePeers) {
+            val key = peerKey(peer)
+            val offer = pendingOffers[key]
+            if (offer != null) {
+                applyOfferAndAnswer(engine, session.callSessionId, peer, offer)
+            } else if (isMesh() && UnsignedBytes.COMPARATOR.compare(local, peer) < 0) {
+                engine.createOffer(session.callSessionId, peer)
+            }
+        }
+    }
+
+    private fun applyOfferAndAnswer(engine: CallProcessEngine, sessionId: ByteArray, peer: ByteArray, offer: CallSignalPayload) {
+        val key = peerKey(peer)
+        engine.applyRemoteSdp(sessionId, peer, offer.sdpType ?: "offer", offer.sdp ?: "")
+        bufferedIce.remove(key)?.forEach { engine.addRemoteIceCandidate(sessionId, peer, it) }
+        engine.createAnswer(sessionId, peer)
+        pendingOffers.remove(key)
     }
 
     /** Accepts a ringing incoming call (UI button or Telecom answer). */
@@ -126,24 +199,18 @@ class CallController(
     fun acceptIncoming(): Boolean {
         if (_machine.value.state != CallState.INCOMING_OFFER_RECEIVED) return false
         val session = _machine.value.session ?: return false
-        val peer = activePeerId ?: return false
-        val offer = pendingOffer ?: return false
+        val primary = activePeers.firstOrNull() ?: return false
         val effects = apply(CallEvent.Accept)
-        runEffects(effects, session.callSessionId, peer)
+        runEffects(effects, session.callSessionId, primary)
         val engine = engineProvider() ?: return true
-        engine.startPeerSession(session.callSessionId, localDeviceIdProvider(), session.mode.isVideo, iceServersConfig)
-        engine.applyRemoteSdp(session.callSessionId, peer, offer.sdpType ?: "offer", offer.sdp ?: "")
-        for (candidate in bufferedIce) engine.addRemoteIceCandidate(session.callSessionId, peer, candidate)
-        bufferedIce.clear()
-        engine.createAnswer(session.callSessionId, peer)
-        pendingOffer = null
+        negotiateAsAnswererOrOfferer(engine, session, localDeviceIdProvider())
         return true
     }
 
     @Synchronized
     fun declineIncoming() {
         val session = _machine.value.session
-        val peer = activePeerId
+        val peer = activePeers.firstOrNull()
         val effects = apply(CallEvent.Decline)
         if (session != null && peer != null) runEffects(effects, session.callSessionId, peer)
         teardown()
@@ -152,12 +219,14 @@ class CallController(
     @Synchronized
     fun hangup() {
         val session = _machine.value.session
-        val peer = activePeerId
         val effects = apply(CallEvent.Hangup)
-        if (session != null && peer != null) {
-            runEffects(effects, session.callSessionId, peer)
-            engineProvider()?.closePeer(session.callSessionId, peer)
-            engineProvider()?.shutdownCallSession(session.callSessionId)
+        if (session != null) {
+            runEffects(effects, session.callSessionId, activePeers.firstOrNull() ?: ByteArray(32))
+            val engine = engineProvider()
+            for (peer in activePeers) {
+                engine?.closePeer(session.callSessionId, peer)
+            }
+            engine?.shutdownCallSession(session.callSessionId)
         }
         teardown()
     }
@@ -166,7 +235,7 @@ class CallController(
     fun setMuted(value: Boolean) {
         muted = value
         val session = _machine.value.session ?: return
-        engineProvider()?.setMicrophoneMuted(session.callSessionId, value)
+        engineProvider()?.setMicrophoneMuted(session.callSessionId, value || held)
     }
 
     @Synchronized
@@ -176,9 +245,67 @@ class CallController(
         engineProvider()?.setCameraEnabled(session.callSessionId, value)
     }
 
+    /** Mid-call switch to audio-only: stops capture/releases camera in the `:calls` engine. */
+    @Synchronized
+    fun switchToAudioOnly() = setCameraEnabled(false)
+
+    @Synchronized
+    fun switchCamera() {
+        val session = _machine.value.session ?: return
+        engineProvider()?.switchCamera(session.callSessionId)
+    }
+
+    @Synchronized
+    fun setAudioRoute(route: AudioRoute) {
+        _audioRoute.value = route
+        val session = _machine.value.session ?: return
+        engineProvider()?.setAudioRoute(route)
+    }
+
+    @Synchronized
+    fun hold() {
+        if (_machine.value.state != CallState.ACTIVE) return
+        apply(CallEvent.Hold)
+        held = true
+        val session = _machine.value.session ?: return
+        engineProvider()?.setMicrophoneMuted(session.callSessionId, true)
+    }
+
+    @Synchronized
+    fun resume() {
+        if (_machine.value.state != CallState.ON_HOLD) return
+        apply(CallEvent.Resume)
+        held = false
+        val session = _machine.value.session ?: return
+        engineProvider()?.setMicrophoneMuted(session.callSessionId, muted)
+    }
+
+    /** Manual ICE restart: re-offer to every active peer (bounded by the state machine grace). */
+    @Synchronized
+    fun restartIce() {
+        val session = _machine.value.session ?: return
+        val engine = engineProvider() ?: return
+        for (peer in activePeers) engine.createOffer(session.callSessionId, peer)
+    }
+
     fun isMuted(): Boolean = muted
 
     fun isCameraEnabled(): Boolean = cameraEnabled
+
+    fun isHeld(): Boolean = held
+
+    fun activePeerIds(): List<ByteArray> = synchronized(this) { activePeers.map { it.copyOf() } }
+
+    /** Push-driven ring: remember the session so the later MLS CALL_SESSION does not ring twice. */
+    @Synchronized
+    fun onPushCallWake(callSessionId: ByteArray, originDeviceId: ByteArray) {
+        pushRungSessions += peerKey(callSessionId)
+        // The push ticket has no descriptor; ring now with audio default. MLS CALL_SESSION
+        // fills in descriptor/mode when the woken sync delivers it.
+        if (_machine.value.state == CallState.IDLE) {
+            onIncomingRing(callSessionId, originDeviceId, false)
+        }
+    }
 
     /** MLS entry point: admitted CALL_SESSION/CALL_SIGNAL envelopes for this device. */
     @Synchronized
@@ -189,9 +316,14 @@ class CallController(
                 val descriptor = runCatching { CallSessionDescriptor.decode(bodyBytes) }.getOrNull() ?: return
                 val verdict = descriptor.admitReceiver(local, senderDeviceId, rosterProvider(), clockSec())
                 if (verdict is AuthorityVerdict.Denied) return
+                if (_machine.value.state.isActiveUi) return
                 activeConversationId = conversationId.copyOf()
-                activePeerId = senderDeviceId.copyOf()
+                activePeers = ArrayList(descriptor.participantDeviceIds.filter { !it.contentEquals(local) })
+                _machine.value = _machine.value.copy(session = descriptor)
                 apply(CallEvent.IncomingOfferAdmitted(descriptor))
+                if (pushRungSessions.remove(peerKey(descriptor.callSessionId)) == null) {
+                    onIncomingRing(descriptor.callSessionId, senderDeviceId, descriptor.mode.isVideo)
+                }
             }
 
             AppEnvelopeKind.CALL_SIGNAL -> {
@@ -200,15 +332,19 @@ class CallController(
                 if (!payload.callSessionId.contentEquals(descriptor.callSessionId)) return
                 val verdict = descriptor.checkSignalDelivery(senderDeviceId, payload.recipientDeviceId, local, clockSec())
                 if (verdict is AuthorityVerdict.Denied) return
+                val key = peerKey(senderDeviceId)
                 when (payload.type) {
                     CallSignalType.OFFER -> {
-                        pendingOffer = payload
-                        activePeerId = senderDeviceId.copyOf()
-                        onIncomingRing(descriptor.callSessionId, senderDeviceId, descriptor.mode.isVideo)
+                        pendingOffers[key] = payload
+                        if (!isMesh() && _machine.value.state == CallState.INCOMING_OFFER_RECEIVED) {
+                            // 1:1 legacy flow: descriptor already rang; offer kept until accept.
+                        } else if (_machine.value.state == CallState.CONNECTING || _machine.value.state == CallState.ACTIVE) {
+                            // Mesh/simultaneous answer: answer any peer that offers to us.
+                            negotiateOnePeer(senderDeviceId, payload)
+                        }
                     }
 
                     CallSignalType.ANSWER -> {
-                        // Outgoing ringing -> connecting (reducer has no RINGING_OUT->CONNECTING event).
                         if (_machine.value.state == CallState.RINGING_OUT) {
                             _machine.value = _machine.value.copy(state = CallState.CONNECTING)
                         }
@@ -218,14 +354,15 @@ class CallController(
                     CallSignalType.ICE_CANDIDATE -> {
                         val engine = engineProvider()
                         val candidate = payload.candidateJson ?: return
-                        if (engine == null || _machine.value.state == CallState.INCOMING_OFFER_RECEIVED) {
-                            bufferedIce += candidate
+                        val peerConnected = _machine.value.state == CallState.CONNECTING || _machine.value.state == CallState.ACTIVE
+                        if (engine == null || !peerConnected || pendingOffers.containsKey(key)) {
+                            bufferedIce.getOrPut(key) { ArrayList() } += candidate
                         } else {
                             engine.addRemoteIceCandidate(payload.callSessionId, senderDeviceId, candidate)
                         }
                     }
 
-                    CallSignalType.ACCEPT -> Unit // answer SDP follows in ANSWER; ringing stops via CONNECTING
+                    CallSignalType.ACCEPT -> Unit
 
                     CallSignalType.DECLINE -> {
                         apply(CallEvent.PeerDecline(payload.reason ?: "declined"))
@@ -233,8 +370,17 @@ class CallController(
                     }
 
                     CallSignalType.HANGUP -> {
-                        apply(CallEvent.RemoteEnd)
-                        teardown()
+                        if (isMesh() && activePeers.size > 1) {
+                            // Peer left the mesh call; close only that peer's connection.
+                            val peer = activePeers.firstOrNull { it.contentEquals(senderDeviceId) }
+                            if (peer != null) {
+                                engineProvider()?.closePeer(descriptor.callSessionId, peer)
+                                activePeers.remove(peer)
+                            }
+                        } else {
+                            apply(CallEvent.RemoteEnd)
+                            teardown()
+                        }
                     }
                 }
             }
@@ -243,12 +389,19 @@ class CallController(
         }
     }
 
+    private fun negotiateOnePeer(peer: ByteArray, offer: CallSignalPayload) {
+        val session = _machine.value.session ?: return
+        val engine = engineProvider() ?: return
+        engine.startPeerSession(session.callSessionId, localDeviceIdProvider(), session.mode.isVideo, iceServersConfig)
+        applyOfferAndAnswer(engine, session.callSessionId, peer, offer)
+    }
+
     // ---- `:calls` engine callback entry points (Binder threads) ----
 
     @Synchronized
     fun onLocalDescription(callSessionId: ByteArray, peerDeviceId: ByteArray, sdpType: String, sdp: String) {
         if (_machine.value.session?.callSessionId?.contentEquals(callSessionId) != true) return
-        if (!peerDeviceId.contentEquals(activePeerId)) return
+        if (activePeers.none { it.contentEquals(peerDeviceId) }) return
         val type = when (sdpType) {
             "offer" -> CallSignalType.OFFER
             "answer" -> CallSignalType.ANSWER
@@ -266,8 +419,7 @@ class CallController(
     @Synchronized
     fun onPeerConnectionState(callSessionId: ByteArray, peerDeviceId: ByteArray, state: Int, detail: String) {
         if (_machine.value.session?.callSessionId?.contentEquals(callSessionId) != true) return
-        val active = activePeerId
-        if (active != null && !peerDeviceId.contentEquals(active)) return
+        if (activePeers.none { it.contentEquals(peerDeviceId) }) return
         when (state) {
             2 -> {
                 val verified = detail == "connected"
@@ -280,10 +432,25 @@ class CallController(
 
             3 -> apply(CallEvent.IceDisconnected)
             4 -> apply(CallEvent.IceFailed)
-            5 -> apply(CallEvent.RemoteEnd)
+            5 -> if (!isMesh()) apply(CallEvent.RemoteEnd) else Unit
             else -> Unit
         }
         if (!_machine.value.state.isActiveUi) teardown()
+    }
+
+    /** Quality label from `:calls` WebRTC stats CBOR `{1: rttMs, 2: lossPct, 3: jitterMs}`. */
+    @Synchronized
+    fun onQualityStats(callSessionId: ByteArray, peerDeviceId: ByteArray, statsCbor: ByteArray) {
+        if (_machine.value.session?.callSessionId?.contentEquals(callSessionId) != true) return
+        if (activePeers.none { it.contentEquals(peerDeviceId) }) return
+        val map = runCatching { CanonicalCbor.decodeCanonical(statsCbor).asMap() }.getOrNull() ?: return
+        val rtt = runCatching { map.uint(1).toLong() }.getOrDefault(0L)
+        val loss = runCatching { map.uint(2).toLong() }.getOrDefault(0L)
+        _quality.value = when {
+            rtt <= 150 && loss <= 2 -> "Good"
+            rtt <= 400 && loss <= 5 -> "Fair"
+            else -> "Poor"
+        }
     }
 
     @Synchronized
@@ -293,14 +460,16 @@ class CallController(
     }
 
     private fun teardown() {
-        pendingOffer = null
+        pendingOffers.clear()
         bufferedIce.clear()
-        activePeerId = null
+        activePeers.clear()
         activeConversationId = null
+        held = false
         if (_machine.value.state == CallState.ENDED || _machine.value.state == CallState.MISSED) {
             val effects = apply(CallEvent.CleanupComplete)
             runEffects(effects, ByteArray(16), ByteArray(32))
             _machine.value = CallMachineState()
         }
+        _quality.value = ""
     }
 }

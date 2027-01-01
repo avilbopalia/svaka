@@ -9,6 +9,7 @@ import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.roster.ProtocolException
 import com.svaka.messenger.roster.RosterStateView
 import com.svaka.messenger.roster.SafetyNumbers
+import com.svaka.messenger.sync.SequenceVector
 import com.svaka.messenger.transport.RelayAdmission
 import com.svaka.messenger.transport.RelayCacheStore
 import com.svaka.messenger.transport.RelayEnvelope
@@ -49,6 +50,18 @@ class LiveMlsSessionManager(
     @Volatile
     var onChatSetting: ((senderDeviceId: ByteArray, body: ChatSettingBody, conversationId: ByteArray) -> Unit)? = null
 
+    /** Set by the vault layer; invoked for incoming VAULT_MANIFEST / VAULT_FILE_KEY envelopes. */
+    @Volatile
+    var onVaultSync: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null
+
+    /**
+     * Before-encrypt commit catch-up: invoked (bounded, non-throwing) before sending new
+     * application ciphertext so a peer that is behind on commits pulls them first. Wired by
+     * the sync layer (throttled LAN SyncHello exchange); must never block the MLS thread long.
+     */
+    @Volatile
+    var beforeEncryptCatchUp: (() -> Unit)? = null
+
     @Synchronized
     fun ensureHandle(): MlsClientHandle {
         handle?.let { return it }
@@ -77,6 +90,12 @@ class LiveMlsSessionManager(
             },
             onChatSetting = { sender, body, conv ->
                 onChatSetting?.invoke(sender, body, conv)
+            },
+            onVaultSync = { sender, kind, body, conv ->
+                onVaultSync?.invoke(sender, kind, body, conv)
+            },
+            onHistoryBackfill = { sender, conv, body ->
+                runCatching { receiveHistoryBackfill(sender, conv, body) }
             },
         )
         coordinatorRef = c
@@ -200,6 +219,139 @@ class LiveMlsSessionManager(
         return descriptor.conversationId.copyOf()
     }
 
+    /**
+     * Opt-in history backfill sender: pages local visible messages of [conversationId]
+     * (optionally only older than [beforeMs]) and sends them as chunked HISTORY_BACKFILL envelopes.
+     */
+    @Synchronized
+    fun sendHistoryBackfill(conversationId: ByteArray, beforeMs: Long = Long.MAX_VALUE, chunkSize: Int = 20): Int {
+        val db = databaseProvider()
+        val groupId = ensureGroupForConversation(conversationId)
+        val records = ArrayList<com.svaka.messenger.data.db.MessageEntity>()
+        var offset = 0
+        val page = 200
+        while (records.size < MAX_BACKFILL_RECORDS) {
+            val rows = db.messagingDao().messagesPage(conversationId, page, offset)
+            if (rows.isEmpty()) break
+            records += rows.filter { it.localReceivedAtMs <= beforeMs && it.deletedMarker == 0 }
+            if (rows.size < page) break
+            offset += page
+        }
+        return coordinator().sendHistoryBackfill(groupId, conversationId, records, chunkSize)
+    }
+
+    /**
+     * History backfill receiver: inserts missing messages by original `msgId` (existing rows are
+     * never overwritten; conflicting content for the same id is ignored as forged duplicate).
+     */
+    @Synchronized
+    internal fun receiveHistoryBackfill(senderDeviceId: ByteArray, conversationId: ByteArray, bodyBytes: ByteArray): Int {
+        val body = HistoryBackfillBody.decode(bodyBytes)
+        val db = databaseProvider()
+        val msgDao = db.messagingDao()
+        var applied = 0
+        for (rec in body.records) {
+            if (msgDao.message(rec.msgId) != null) continue
+            db.runInTransaction {
+                msgDao.insertMessageIfAbsent(
+                    com.svaka.messenger.data.db.MessageEntity(
+                        msgId = rec.msgId.copyOf(),
+                        conversationId = conversationId.copyOf(),
+                        senderDeviceId = senderDeviceId.copyOf(),
+                        senderMemberId = ByteArray(16),
+                        lamport = rec.lamport,
+                        localReceivedAtMs = rec.localReceivedAtMs,
+                        kind = rec.kind,
+                        textBody = rec.textBody,
+                        payloadCbor = rec.payloadCbor?.copyOf(),
+                        deliveryState = DeliveryState.DELIVERED.wire,
+                        isOutgoing = 0,
+                        deletedMarker = 0,
+                    ),
+                )
+                if (rec.kind == AppEnvelopeKind.TEXT.wire && rec.textBody != null) {
+                    val hex = rec.msgId.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    msgDao.insertFts(hex, rec.textBody)
+                }
+            }
+            applied++
+        }
+        return applied
+    }
+
+    private companion object {
+        const val MAX_BACKFILL_RECORDS = 5_000
+    }
+
+    /** Builds this device's sync hello: origin sequence vectors + group commit heads. */
+    @Synchronized
+    fun buildSyncHello(): com.svaka.messenger.sync.SyncHello {
+        val db = databaseProvider()
+        val local = localDeviceIdProvider()
+        val origins = ArrayList<com.svaka.messenger.sync.SyncOriginState>()
+        val commits = ArrayList<com.svaka.messenger.sync.SyncGroupCommit>()
+        for (conv in db.mlsDao().allConversations()) {
+            val gs = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
+            commits += com.svaka.messenger.sync.SyncGroupCommit(gs.groupId, gs.lastCommitSeq, gs.lastCommitHash.copyOf())
+            val counter = db.messagingDao().activeSendCounter(gs.groupId) ?: continue
+            val seqs = db.messagingDao().originSeqsFor(counter.groupTag, local).toSet()
+            if (seqs.isNotEmpty()) {
+                val floor = maxOf(1L, relayCache.floorFor(local))
+                origins += com.svaka.messenger.sync.SyncOriginState(
+                    counter.groupTag, local, com.svaka.messenger.sync.SequenceVector.build(floor, seqs),
+                )
+            }
+        }
+        return com.svaka.messenger.sync.SyncHello(origins, commits)
+    }
+
+    /**
+     * Handles a peer's sync hello (Algorithm E + before-encrypt commit catch-up): returns
+     * `(frameKind, bodyBytes)` frames — our own hello, missing commit_log envelopes for groups
+     * where the peer is behind, and relay envelopes the peer lacks per its sequence vectors.
+     */
+    @Synchronized
+    fun handleSyncHello(senderDeviceId: ByteArray, hello: com.svaka.messenger.sync.SyncHello): List<Pair<Byte, ByteArray>> {
+        val db = databaseProvider()
+        val frames = ArrayList<Pair<Byte, ByteArray>>()
+        // Only an ACTIVE roster device gets catch-up data.
+        if (db.rosterDao().device(senderDeviceId)?.status != 1) return emptyList()
+        frames += SyncFrames.KIND_HELLO to buildSyncHello().encode()
+        for (conv in db.mlsDao().allConversations()) {
+            val gs = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
+            val peer = hello.commitFor(gs.groupId)
+            val peerSeq = peer?.lastCommitSeq ?: 0L
+            for (entry in db.mlsDao().commitLog(gs.groupId)) {
+                if (entry.commitSeq > peerSeq) {
+                    frames += SyncFrames.KIND_COMMIT_CATCHUP to entry.envelopeBytes.copyOf()
+                }
+            }
+        }
+        for (o in hello.origins) {
+            val ourSeqs = db.messagingDao().originSeqsFor(o.groupTag, o.originDeviceId).toSet()
+            for (seq in ourSeqs) {
+                if (o.vector.peerHas(seq)) continue
+                val rows = db.messagingDao().relayEnvelopesBySeq(o.groupTag, o.originDeviceId, seq, seq)
+                for (row in rows) frames += SyncFrames.KIND_RELAY to row.outerWireBytes.copyOf()
+            }
+        }
+        return frames
+    }
+
+    /** Applies a catch-up MLS commit from [senderDeviceId] to whichever local group it belongs. */
+    @Synchronized
+    fun applyCommitCatchUp(senderDeviceId: ByteArray, commitBytes: ByteArray): Boolean {
+        val db = databaseProvider()
+        for (conv in db.mlsDao().allConversations()) {
+            val gs = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
+            val result = runCatching {
+                coordinator().receiveMlsBytes(gs.groupId, conv.conversationId, commitBytes, senderDeviceId)
+            }.getOrNull() ?: continue
+            if (result is MlsReceiveResult.Applied) return true
+        }
+        return false
+    }
+
     /** Signed descriptor bytes for the conversation whose group is [groupId] (sync welcome frames). */
     @Synchronized
     fun descriptorBytesForGroup(groupId: ByteArray): ByteArray? {
@@ -279,6 +431,7 @@ class LiveMlsSessionManager(
     @Synchronized
     fun sendText(conversationId: ByteArray, text: String, nowMs: Long = clock()): AppEnvelope {
         val groupId = ensureGroupForConversation(conversationId)
+        runCatching { beforeEncryptCatchUp?.invoke() }
         return coordinator().sendText(groupId, conversationId, text, nowMs)
     }
 

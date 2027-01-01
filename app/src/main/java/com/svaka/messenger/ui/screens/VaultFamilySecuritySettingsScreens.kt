@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -88,6 +89,7 @@ fun VaultScreen(
     onOpenViewer: (String) -> Unit,
     onNavigateTab: (String) -> Unit,
     onUnlockVault: () -> Unit,
+    loadThumbnail: (String) -> ByteArray? = { null },
 ) {
     val state by vm.uiState.collectAsState()
     val safLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -126,6 +128,20 @@ fun VaultScreen(
                 items(state.items, key = { it.fileVersionId.joinToString("") { b -> "%02x".format(b) } }) { item ->
                     val idHex = item.fileVersionId.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
                     HairlineRow(onClick = { onOpenItem(idHex) }) {
+                        val thumbBytes = remember(item.blobId, state.vaultLocked) {
+                            if (state.vaultLocked) null else runCatching { loadThumbnail(item.blobId) }.getOrNull()
+                        }
+                        val thumbBitmap = remember(thumbBytes) {
+                            thumbBytes?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+                        }
+                        if (thumbBitmap != null) {
+                            Image(
+                                bitmap = thumbBitmap.asImageBitmap(),
+                                contentDescription = "Encrypted thumbnail",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.padding(end = 8.dp).width(44.dp).height(44.dp),
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.filename, color = GraphiteColors.TextPrimary, fontSize = 15.sp)
                             Text("${item.mimeType} · ${item.plainSizeBytes} B", color = GraphiteColors.TextSecondary, fontSize = 12.sp)
@@ -206,6 +222,7 @@ fun ViewerScreen(
     lockState: AppLockState,
     onClose: () -> Unit,
     openPlaintextForBlob: (String) -> java.io.InputStream? = { null },
+    thumbnailCache: com.svaka.messenger.vault.media.EncryptedThumbnailCache? = null,
 ) {
     var bitmap by remember(blobId) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var loadFailed by remember(blobId) { mutableStateOf(false) }
@@ -255,6 +272,26 @@ fun ViewerScreen(
         }
         bitmap = decoded
         loadFailed = decoded == null
+        // Cache a small encrypted thumbnail (RAM-keyed, cleared on lock) for list previews.
+        if (decoded != null && thumbnailCache != null) {
+            runCatching {
+                val thumb = android.graphics.Bitmap.createScaledBitmap(
+                    decoded,
+                    minOf(decoded.width, 128),
+                    if (decoded.width > 0) {
+                        (decoded.height * minOf(decoded.width, 128) / decoded.width).coerceAtLeast(1)
+                    } else {
+                        128
+                    },
+                    true,
+                )
+                val jpg = java.io.ByteArrayOutputStream()
+                thumb.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, jpg)
+                val ok = thumbnailCache.put("vault", blobId, jpg.toByteArray())
+                if (thumb != decoded) thumb.recycle()
+                if (!ok) jpg.reset()
+            }
+        }
     }
     DisposableEffect(blobId) {
         onDispose {

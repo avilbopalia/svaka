@@ -66,6 +66,8 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
 
     private var callback: ICallProcessCallback? = null
     private val statsLimiter = StatsRateLimiter(250L)
+    private val statsHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val statsTasks = HashMap<String, Runnable>()
     private val released = AtomicBoolean(false)
     private var cameraEnabled = true
     private var currentRoute = AudioRoute.EARPIECE
@@ -191,8 +193,60 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
         routeAudioManager(route)
     }
 
+    private fun stopStatsPolling(key: String) {
+        synchronized(lock) {
+            statsTasks.remove(key)?.let { statsHandler.removeCallbacks(it) }
+        }
+    }
+
+    /** Polls WebRTC stats at ~0.5 Hz per connected peer and emits `{1: rttMs, 2: lossPct, 3: jitterMs}`. */
+    private fun startStatsPolling(callSessionId: ByteArray, peerDeviceId: ByteArray, pc: PeerConnection, key: String) {
+        stopStatsPolling(key)
+        val task = object : Runnable {
+            override fun run() {
+                if (released.get()) return
+                runCatching {
+                    pc.getStats { report ->
+                        var rttMs = 0L
+                        var lossPct = 0L
+                        var jitterMs = 0L
+                        for (s in report.statsMap.values) {
+                            when (s.type) {
+                                "candidate-pair" -> {
+                                    val rtt = s.members["currentRoundTripTime"] as? Number
+                                    if (rtt != null) rttMs = (rtt.toDouble() * 1000).toLong()
+                                }
+                                "inbound-rtp" -> {
+                                    val jitter = s.members["jitter"] as? Number
+                                    if (jitter != null) jitterMs = maxOf(jitterMs, (jitter.toDouble() * 1000).toLong())
+                                    val lost = (s.members["packetsLost"] as? Number)?.toLong() ?: 0L
+                                    val recv = (s.members["packetsReceived"] as? Number)?.toLong() ?: 0L
+                                    if (recv + lost > 0) lossPct = maxOf(lossPct, (lost * 100) / (recv + lost))
+                                }
+                            }
+                        }
+                        val cbor = com.svaka.messenger.wire.CanonicalCbor.encode(
+                            com.svaka.messenger.wire.CborMapBuilder()
+                                .put(1, rttMs)
+                                .put(2, lossPct)
+                                .put(3, jitterMs)
+                                .build(),
+                        )
+                        emitQualityStats(callSessionId, peerDeviceId, cbor)
+                    }
+                }
+                if (synchronized(lock) { statsTasks.containsKey(key) }) {
+                    statsHandler.postDelayed(this, STATS_POLL_MS)
+                }
+            }
+        }
+        synchronized(lock) { statsTasks[key] = task }
+        statsHandler.postDelayed(task, STATS_POLL_MS)
+    }
+
     override fun closePeer(callSessionId: ByteArray, peerDeviceId: ByteArray) {
         val key = hex(callSessionId) + hex(peerDeviceId)
+        stopStatsPolling(key)
         val pc = synchronized(lock) { peers.remove(key) } ?: return
         runCatching { pc.close() }
         runCatching { pc.dispose() }
@@ -201,6 +255,11 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
 
     override fun shutdownCallSession(callSessionId: ByteArray) {
         val prefix = hex(callSessionId)
+        synchronized(lock) {
+            statsTasks.keys.filter { it.startsWith(prefix) }.forEach { key ->
+                statsTasks.remove(key)?.let { statsHandler.removeCallbacks(it) }
+            }
+        }
         val toClose = synchronized(lock) {
             val entries = peers.filterKeys { it.startsWith(prefix) }.values.toList()
             peers.keys.removeAll { it.startsWith(prefix) }
@@ -326,10 +385,19 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
 
                 override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
                     when (state) {
-                        PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> emitState(callSessionId, peerDeviceId, 2, "connected")
+                        PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
+                            emitState(callSessionId, peerDeviceId, 2, "connected")
+                            peers[key]?.let { startStatsPolling(callSessionId, peerDeviceId, it, key) }
+                        }
                         PeerConnection.IceConnectionState.DISCONNECTED -> emitState(callSessionId, peerDeviceId, 3, "disconnected")
-                        PeerConnection.IceConnectionState.FAILED -> emitState(callSessionId, peerDeviceId, 4, "ice_failed")
-                        PeerConnection.IceConnectionState.CLOSED -> emitState(callSessionId, peerDeviceId, 5, "closed")
+                        PeerConnection.IceConnectionState.FAILED -> {
+                            stopStatsPolling(hex(callSessionId) + hex(peerDeviceId))
+                            emitState(callSessionId, peerDeviceId, 4, "ice_failed")
+                        }
+                        PeerConnection.IceConnectionState.CLOSED -> {
+                            stopStatsPolling(hex(callSessionId) + hex(peerDeviceId))
+                            emitState(callSessionId, peerDeviceId, 5, "closed")
+                        }
                         else -> Unit
                     }
                 }
@@ -439,4 +507,8 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
     }
 
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private companion object {
+        const val STATS_POLL_MS = 2_000L
+    }
 }

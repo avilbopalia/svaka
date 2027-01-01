@@ -111,9 +111,12 @@ class AppServices(
         Result.failure(IllegalStateException("Recovery Kit export is not configured"))
     },
     private val settingsPersist: (com.svaka.messenger.ui.viewmodel.SettingsUiState) -> Unit = {},
+    private val historyBackfillHandler: (ByteArray) -> Int = { 0 },
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
+    val thumbnailCache: com.svaka.messenger.vault.media.EncryptedThumbnailCache =
+        com.svaka.messenger.vault.media.EncryptedThumbnailCache(context.applicationContext.cacheDir)
 
     fun hasOpenDatabase(): Boolean = dbProvider() != null
 
@@ -265,6 +268,13 @@ class AppServices(
 
     fun openPlaintextForBlob(blobId: String): InputStream? = vaultPlaintextOpener(blobId)
 
+    /** Opt-in history backfill (biometric approval enforced by caller): returns envelopes sent. */
+    fun backfillHistory(conversationIdHex: String): Int {
+        if (lockController.state.value != AppLockState.FULLY_UNLOCKED) return 0
+        val cid = hexToBytes(conversationIdHex) ?: return 0
+        return runCatching { historyBackfillHandler(cid) }.getOrDefault(0)
+    }
+
     /** Resolves a vault manifest version id (hex) to its blob id, for viewer/export routing. */
     fun blobIdForVersionHex(versionIdHex: String): String? {
         val db = databaseOrNull() ?: return null
@@ -375,12 +385,15 @@ class AppServices(
             val rootAlias = "svaka.device.root"
 
             val liveMediaRegistry = VaultDataSourceRegistry()
+            lateinit var services: AppServices
             var liveVaultSession: com.svaka.messenger.vault.crypto.UnlockedVaultSession? = null
+            var thumbnailCacheClear: (() -> Unit)? = null
             val effects = object : LockSideEffects {
                 override fun wipeRamKeysAndCloseViewers() {
                     liveVaultSession?.close()
                     liveVaultSession = null
                     liveMediaRegistry.closeAllOnLock()
+                    thumbnailCacheClear?.invoke()
                 }
 
                 override fun closeDatabaseAndRustCaches() {
@@ -523,6 +536,7 @@ class AppServices(
                 }
             }
 
+            thumbnailCacheClear = { runCatching { services.thumbnailCache.clear() } }
             val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
             // Never let Keystore persistence block startup: fall back to an ephemeral
             // process-lifetime transport seed if wrapping is unavailable (e.g. no AndroidKeyStore
@@ -540,7 +554,6 @@ class AppServices(
             lateinit var callController: com.svaka.messenger.calls.CallController
             lateinit var liveSession: LiveMlsSessionManager
             var lanSyncAttempt: (suspend () -> Boolean)? = null
-            lateinit var services: AppServices
             services = AppServices(
                 context = app,
                 lockController = lc,
@@ -1023,6 +1036,7 @@ class AppServices(
                         }
                     }
                 },
+                historyBackfillHandler = { cid -> liveSession.sendHistoryBackfill(cid) },
                 settingsPersist = { _ ->
                     runCatching {
                         if (lc.state.value == AppLockState.FULLY_UNLOCKED) {
@@ -1105,6 +1119,24 @@ class AppServices(
                                     },
                                     folderPath = folderPath,
                                 )
+                                // Distribute manifest + sealed DEK on the scope's MLS group
+                                // (Family -> FAMILY group; Personal -> SELF_SYNC group).
+                                runCatching {
+                                    val manifest = db.vaultDao().manifest(imported.fileVersionId) ?: return@runCatching
+                                    val target = if (scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY) {
+                                        val cid = liveSession.ensureFamilyConversation()
+                                        liveSession.ensureGroupForConversation(cid) to cid
+                                    } else {
+                                        val (cid, gid) = liveSession.ensureSelfSyncGroup()
+                                        gid to cid
+                                    }
+                                    liveSession.coordinator().sendVaultManifest(target.first, target.second, manifest.manifestCbor)
+                                    db.vaultDao().sealedDek(imported.blobId)?.let { sealed ->
+                                        liveSession.coordinator().sendVaultFileKey(
+                                            target.first, target.second, imported.blobId, sealed.sealedDek, sealed.aadBytes,
+                                        )
+                                    }
+                                }
                                 imported.filename
                             } ?: throw IllegalStateException("Could not open picked file")
                         }
@@ -1272,7 +1304,11 @@ class AppServices(
                     }
                 }
 
-                override fun onQualityStats(callSessionId: ByteArray?, peerDeviceId: ByteArray?, statsCbor: ByteArray?) = Unit
+                override fun onQualityStats(callSessionId: ByteArray?, peerDeviceId: ByteArray?, statsCbor: ByteArray?) {
+                    if (callSessionId != null && peerDeviceId != null && statsCbor != null) {
+                        runCatching { callController.onQualityStats(callSessionId, peerDeviceId, statsCbor) }
+                    }
+                }
 
                 override fun onForegroundServiceStateChanged(active: Boolean, isCamera: Boolean) = Unit
             }
@@ -1335,9 +1371,49 @@ class AppServices(
                 onOutgoing = { sessionId, peerId, isVideo ->
                     com.svaka.messenger.calls.SvakaConnectionService.placeOutgoing(app, sessionId, peerId, isVideo)
                 },
+                onSendCallPush = { sessionId, targets ->
+                    val seed = transportSeed.copyOf()
+                    val localDev = services.localDeviceId()
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    Thread {
+                        try {
+                            for (target in targets) {
+                                runCatching {
+                                    val pt = ensureDbOpen().rosterDao().pushTarget(target) ?: return@runCatching
+                                    if (pt.endpointUrl.isBlank()) return@runCatching
+                                    val cap = com.svaka.messenger.push.PushCapability(pt.endpointUrl, pt.p256dhPub, pt.authSecret)
+                                    val ticketId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                                    val ticket = com.svaka.messenger.push.PushTicketCodec.createSigned(
+                                        ticketId = ticketId,
+                                        kind = com.svaka.messenger.push.PushTicket.Kind.CALL_INVITE,
+                                        originDeviceId = localDev,
+                                        callSessionId = sessionId,
+                                        createdAtUnixSec = nowSec,
+                                        endpointHints = ByteArray(0),
+                                        privateSeed32 = seed,
+                                    )
+                                    // TTL: 30s, Urgency: high (PushHttpHeaders.forKind(CALL_INVITE)).
+                                    com.svaka.messenger.push.OkHttpPushSender().sendSync(
+                                        cap, ticket.encode(), com.svaka.messenger.push.PushTicket.Kind.CALL_INVITE,
+                                    )
+                                }
+                            }
+                        } finally {
+                            seed.fill(0)
+                        }
+                    }.apply { isDaemon = true }.start()
+                },
             )
             liveSession.onCallControl = { sender, kind, body, conv ->
                 runCatching { callController.handleControl(sender, kind, body, conv) }
+            }
+            liveSession.onVaultSync = { sender, kind, body, conv ->
+                runCatching {
+                    com.svaka.messenger.vault.media.VaultManifestSync(
+                        database = ensureDbOpen(),
+                        localMemberId = { services.localMemberId() },
+                    ).handleIncoming(sender, kind, body, conv)
+                }
             }
             liveSession.onChatSetting = { sender, body, _ ->
                 runCatching {
@@ -1389,6 +1465,32 @@ class AppServices(
                 lanSyncService = svc
                 return svc
             }
+            // UnifiedPush intake + call ring path (wired lazily so locked/strict states stay safe).
+            com.svaka.messenger.push.PushRuntimeHooks.intakeProvider = {
+                runCatching {
+                    if (lc.state.value == AppLockState.STRICT_LOCKED || lc.state.value == AppLockState.STARTUP_LOCKED) {
+                        return@runCatching null
+                    }
+                    val db = ensureDbOpen()
+                    val roster = buildRosterStateFromDb(db)
+                    com.svaka.messenger.push.PushIntakeCoordinator(
+                        store = com.svaka.messenger.push.KeystorePushKeyStore(app),
+                        database = db,
+                        isActiveRosterDevice = { id -> runCatching { roster.isActiveDevice(id) }.getOrDefault(false) },
+                        originTransportPubKey = { id ->
+                            runCatching { db.rosterDao().device(id)?.transportPubkey }.getOrNull()
+                        },
+                    )
+                }.getOrNull()
+            }
+            com.svaka.messenger.push.PushRuntimeHooks.callRingHandler = { wake ->
+                runCatching { callController.onPushCallWake(wake.callSessionId, wake.originDeviceId) }
+            }
+            com.svaka.messenger.push.PushRuntimeHooks.syncRunner = {
+                runCatching {
+                    kotlinx.coroutines.runBlocking { lanSyncAttempt?.invoke() ?: false }
+                }.getOrDefault(false)
+            }
             lanSyncAttempt = {
                 withContext(Dispatchers.IO) {
                     runCatching {
@@ -1410,6 +1512,16 @@ class AppServices(
                         )
                         svc.pushOutboxTo(descriptor) > 0
                     }.getOrDefault(false)
+                }
+            }
+            // Before-encrypt commit catch-up: throttled LAN SyncHello exchange before new
+            // application ciphertext is encrypted (skipped when locked or within 45s of last).
+            val lastCatchUpAt = java.util.concurrent.atomic.AtomicLong(0L)
+            liveSession.beforeEncryptCatchUp = {
+                val now = System.currentTimeMillis()
+                if (lc.state.value == AppLockState.FULLY_UNLOCKED && now - lastCatchUpAt.get() > 45_000L) {
+                    lastCatchUpAt.set(now)
+                    runCatching { kotlinx.coroutines.runBlocking { lanSyncAttempt?.invoke() ?: false } }
                 }
             }
             return services

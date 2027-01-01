@@ -155,6 +155,11 @@ fun AppNavHost(
                         convScope.launch { services.importVoiceNoteFile(hex, file, durationMs) }
                     },
                     onCall = { navController.navigate(NavRoutes.call(hex)) },
+                    onBackfill = {
+                        activityBiometric("Approve history backfill") { ok ->
+                            if (ok) convScope.launch { services.backfillHistory(hex) }
+                        }
+                    },
                     openPlaintextForBlob = { blobId -> services.openPlaintextForBlob(blobId) },
                     mediaRegistry = services.mediaDataSourceRegistry,
                     onOpenImage = { blobId -> navController.navigate(NavRoutes.viewer(blobId)) },
@@ -224,6 +229,7 @@ fun AppNavHost(
                 onOpenViewer = { blob -> navController.navigate(NavRoutes.viewer(blob)) },
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
                 onUnlockVault = { activityBiometric("Unlock vault") { ok -> if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.VAULT_ONLY) } },
+                loadThumbnail = { blobId -> services.thumbnailCache.get("vault", blobId) },
             )
         }
 
@@ -266,6 +272,7 @@ fun AppNavHost(
                 blobId = blobId, lockState = lockState,
                 onClose = { navController.popBackStack() },
                 openPlaintextForBlob = { services.openPlaintextForBlob(it) },
+                thumbnailCache = services.thumbnailCache,
             )
         }
 

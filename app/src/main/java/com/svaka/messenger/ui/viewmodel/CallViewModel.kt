@@ -2,6 +2,7 @@ package com.svaka.messenger.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.svaka.messenger.calls.AudioRoute
 import com.svaka.messenger.calls.CallController
 import com.svaka.messenger.calls.CallState
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,6 +21,9 @@ data class CallUiState(
     val peers: List<CallPeerRef> = emptyList(),
     val muted: Boolean = false,
     val cameraOn: Boolean = true,
+    val held: Boolean = false,
+    val quality: String = "",
+    val audioRoute: AudioRoute = AudioRoute.EARPIECE,
     val error: String? = null,
     val notConfigured: Boolean = false,
 )
@@ -48,10 +52,17 @@ class CallViewModel(
                             callState = machine.state,
                             muted = c.isMuted(),
                             cameraOn = c.isCameraEnabled(),
+                            held = c.isHeld(),
                             error = machine.endReason,
                         )
                     }
                 }
+            }
+            viewModelScope.launch {
+                c.quality.collect { q -> _uiState.update { it.copy(quality = q) } }
+            }
+            viewModelScope.launch {
+                c.audioRoute.collect { r -> _uiState.update { it.copy(audioRoute = r) } }
             }
         }
     }
@@ -61,6 +72,17 @@ class CallViewModel(
         val peer = hexToBytes(peerDeviceIdHex) ?: return
         viewModelScope.launch(ioDispatcher) {
             runCatching { withContext(ioDispatcher) { c.startOutgoing(conversationId, peer, isVideo) } }
+                .onFailure { _uiState.update { s -> s.copy(error = it.message?.take(100)) } }
+        }
+    }
+
+    /** Small mesh call to all currently listed family peers (caps enforced by CallSessionDescriptor). */
+    fun startMeshCall(peerDeviceIdHexes: List<String>, isVideo: Boolean) {
+        val c = controller ?: return
+        val peers = peerDeviceIdHexes.mapNotNull { hexToBytes(it) }
+        if (peers.isEmpty()) return
+        viewModelScope.launch(ioDispatcher) {
+            runCatching { withContext(ioDispatcher) { c.startMeshOutgoing(conversationId, peers, isVideo) } }
                 .onFailure { _uiState.update { s -> s.copy(error = it.message?.take(100)) } }
         }
     }
@@ -85,6 +107,32 @@ class CallViewModel(
     fun toggleCamera() {
         val next = !_uiState.value.cameraOn
         viewModelScope.launch(ioDispatcher) { controller?.setCameraEnabled(next) }
+    }
+
+    fun switchCamera() {
+        viewModelScope.launch(ioDispatcher) { controller?.switchCamera() }
+    }
+
+    fun switchToAudioOnly() {
+        viewModelScope.launch(ioDispatcher) { controller?.switchToAudioOnly() }
+    }
+
+    fun cycleAudioRoute() {
+        val order = listOf(AudioRoute.EARPIECE, AudioRoute.SPEAKER, AudioRoute.BLUETOOTH, AudioRoute.WIRED)
+        val cur = _uiState.value.audioRoute
+        val next = order[(order.indexOf(cur) + 1) % order.size]
+        viewModelScope.launch(ioDispatcher) { controller?.setAudioRoute(next) }
+    }
+
+    fun toggleHold() {
+        val c = controller ?: return
+        viewModelScope.launch(ioDispatcher) {
+            if (_uiState.value.held) c.resume() else c.hold()
+        }
+    }
+
+    fun restartIce() {
+        viewModelScope.launch(ioDispatcher) { controller?.restartIce() }
     }
 
     fun refreshPeers() {

@@ -16,7 +16,19 @@ import com.svaka.messenger.wire.bytes
 object SyncFrames {
     const val KIND_RELAY: Byte = 1
     const val KIND_WELCOME: Byte = 2
+    const val KIND_HELLO: Byte = 3
+    const val KIND_COMMIT_CATCHUP: Byte = 4
     const val MAX_FRAME_BYTES = 4 * 1024 * 1024
+
+    fun helloFrame(helloBytes: ByteArray): ByteArray {
+        require(helloBytes.isNotEmpty() && helloBytes.size <= MAX_FRAME_BYTES)
+        return byteArrayOf(KIND_HELLO) + helloBytes
+    }
+
+    fun commitCatchUpFrame(mlsCommitBytes: ByteArray): ByteArray {
+        require(mlsCommitBytes.isNotEmpty() && mlsCommitBytes.size <= MAX_FRAME_BYTES)
+        return byteArrayOf(KIND_COMMIT_CATCHUP) + mlsCommitBytes
+    }
 
     data class Parsed(val kind: Byte, val payload: ByteArray, val descriptorBytes: ByteArray? = null)
 
@@ -37,7 +49,7 @@ object SyncFrames {
         val kind = frame[0]
         val body = frame.copyOfRange(1, frame.size)
         return when (kind) {
-            KIND_RELAY -> Parsed(kind, body)
+            KIND_RELAY, KIND_HELLO, KIND_COMMIT_CATCHUP -> Parsed(kind, body)
             KIND_WELCOME -> {
                 val map = runCatching { CanonicalCbor.decodeCanonical(body).asMap() }.getOrNull() ?: return null
                 val descriptor = runCatching { map.bytes(1) }.getOrNull() ?: return null

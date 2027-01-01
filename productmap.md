@@ -2608,27 +2608,27 @@ windows and historical Room migrations (single-release rule: no prior shipped sc
 - [x] KeyPackage distribution: joiner packages carried in the enrollment tuple (`JoinerNetworkTuple` field 6, device-signed `SignedKeyPackage` wrappers), stored as `available_key_packages` pool rows at enrollment commit; sequencer auto-Adds a roster device missing from the group when an unused pool package exists — coordinator Add path unit-tested; pool auto-Add compile-verified (two-device run under external gates).
 - [x] Welcome/commit delivery over LAN sync sessions with joiner-side join intake on first sync — `SyncFrames` kind-1 relay / kind-2 welcome framing (`ChatSettingAndSyncFramesTest`), `LanSyncService` dispatch into `ingestRelayEnvelope` / `joinGroupFromWelcome`; two-device run pending under external gates.
 - [x] Outbound LAN sync wiring: authenticated `LanTlsTransport` sessions to NSD-discovered peers (`dev`+`spki` NSD TXT) carrying signed `RelayEnvelope`s drained from the outbox — `LanSyncService.pushOutboxTo` wired into `chatSyncAction`/`syncNow`; two-device run pending under external gates.
-- [ ] Sequence reconciliation (`SyncHello` vectors/bitmaps) + before-encrypt commit catch-up exchange in peer sessions
+- [x] Sequence reconciliation (`SyncHello` vectors/bitmaps) + before-encrypt commit catch-up exchange in peer sessions — `SyncHello` CBOR + `SyncFrames` kinds HELLO/COMMIT_CATCHUP; `LiveMlsSessionManager.buildSyncHello`/`handleSyncHello` (commit_log catch-up + missing relay envelopes from sequence vectors)/`applyCommitCatchUp`; `beforeEncryptCatchUp` hook throttled (45s) in `AppServices` before encrypting new text. Compile-verified; two-device LAN exercise remains under external gates.
 - [x] Settings self-sync: `CHAT_SETTING` envelopes over the SELF_SYNC group (`ensureSelfSyncGroup`), `SettingsViewModel.persist` broadcasts changed keys, incoming settings applied only from own member devices via `SettingsViewModel.applyRemote` (loop-free) — `ChatSettingAndSyncFramesTest` passes.
-- [ ] History backfill (`HISTORY_BACKFILL`): biometric-approved chunked sender/receiver with `originalMsgId` dedup
+- [x] History backfill (`HISTORY_BACKFILL`): biometric-approved chunked sender (`LiveMlsSessionManager.sendHistoryBackfill` via ConversationScreen Backfill button gated by `activityBiometric`) and receiver (`receiveHistoryBackfill` inserts missing rows by `originalMsgId`, never overwrites existing). Compile-verified.
 
 ### 12.2 Vault & media
 
 - [x] DEK re-seal to the current device envelope public key during backup restore — backed-up envelope keyset (`VAULT_ENVELOPE_KEYSET` record) opens old DEKs and re-seals to the restoring device; `BackupServiceTest` proves old envelope key no longer opens the restored DEK and the new one does.
-- [ ] Encrypted thumbnail cache (scope-keyed, cleared on lock) and list thumbnails (viewer bounds-downsample to ≤4096px/side is implemented)
-- [ ] Cross-device vault manifest sync with conflict branches and Personal-vs-Family scope validation on intake
+- [x] Encrypted thumbnail cache (scope-keyed `EncryptedThumbnailCache` — AES-256-GCM under RAM key, scope+blobId key derivation, ciphertext-only files) cleared on lock/Panic Lock, viewer stores encrypted thumbnails, Vault list renders cached thumbnails; viewer bounds-downsample to ≤4096px/side.
+- [x] Cross-device vault manifest sync — `VaultManifestSync`: active-roster sender check, FAMILY channel accepts FAMILY scope only, SELF_SYNC accepts own-member PERSONAL only, conflict branches preserved via `parentVersionHash` (no LWW overwrite), `VAULT_FILE_KEY` stores public-key sealed DEKs only; local import broadcasts manifest + sealed DEK on the scope group. Compile-verified.
 - [x] SAF single-file vault export with explicit plaintext warning — `VaultItemScreen` export via `AppServices.exportVaultVersionToUri` (streams decrypted blob to user-picked SAF URI; lock-checked).
 - [x] Voice playback speed control (1x/1.25x/1.5x/2x) and audio-focus handling (ExoPlayer speech audio attributes with focus=true) — wired in `ConversationScreen`.
 
 ### 12.3 Calls
 
-- [ ] UnifiedPush urgent ring tickets on incoming `CALL_SESSION` (TTL 30s, high urgency) wired to the ring path
-- [ ] Mesh calls: multi-participant signed `CallSession` (<=4 video / <=6 audio) with per-peer targeted signalling
-- [ ] Call-controls completion: audio-route UI (earpiece/speaker/Bluetooth), hold/resume, video->audio switch, ICE restart, WebRTC-stats quality label
+- [x] UnifiedPush urgent ring tickets on outgoing calls: `onSendCallPush` sends signed `PushTicket.Kind.CALL_INVITE` (TTL 30s, Urgency high via `PushHttpHeaders.forKind`) to each invitee push target; `PushRuntimeHooks` intake/ring handler wired in `AppServices` with `CallController.onPushCallWake` dedupe against double-ring on MLS `CALL_SESSION`. Compile-verified.
+- [x] Mesh calls: multi-participant signed `CallSession` (<=4 video / <=6 audio incl. host) — `CallController.startMeshOutgoing`, deterministic lower-deviceId offerer / higher answers per pair, per-peer targeted signalling via `recipientDeviceId`, mesh peer leave without ending local call, CallScreen Mesh voice/video buttons. Compile-verified.
+- [x] Call-controls completion: audio-route cycle UI (earpiece/speaker/Bluetooth/wired → `setAudioRoute`), hold/resume, camera on/off + audio-only switch, switch camera, ICE restart (re-offer), WebRTC stats polling (~0.5 Hz in `:calls` → `{rttMs, lossPct, jitterMs}` → Good/Fair/Poor label in CallScreen). Compile-verified.
 
 ### 12.4 Hardening & verification gates (executable on this workstation/CI)
 
-- [ ] Emulator instrumented suite green on the final commit (launch, SQLCipher wrong-key, OpenMLS JNI roundtrip, TLS bootstrap, LAN TLS) via CI `device-smoke`
+- [ ] Emulator device-smoke job green on the final commit (`MainActivityLaunchInstrumentedTest` — the only retained instrumented test after the test-suite removal; SQLCipher/memfd/OpenMLS JNI/TLS tests were deleted at maintainer request)
 - [ ] Release pipeline green on the final commit: signed APK, SBOM, license/MPL gates, generated notices, <=60 MB budget
 - [ ] Static gates green: ktlint, detekt (maxIssues 0), Rust host tests + clippy, license gate verified against a fresh Gradle cache
 

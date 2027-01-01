@@ -57,17 +57,38 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
         }
     }
 
+    fun requiredPermissions(isVideo: Boolean): List<String> =
+        if (isVideo) listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA) else listOf(Manifest.permission.RECORD_AUDIO)
+
     fun beginStart(peerHex: String, isVideo: Boolean) {
-        val needed = if (isVideo) {
-            listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-        } else {
-            listOf(Manifest.permission.RECORD_AUDIO)
-        }
+        val needed = requiredPermissions(isVideo)
         if (needed.all { hasPermission(it) }) {
             vm.startCall(peerHex, isVideo)
         } else {
             pendingStart = peerHex to isVideo
             permissionLauncher.launch(needed.filter { !hasPermission(it) }.toTypedArray())
+        }
+    }
+
+    // Mesh call pending state: list of peers waiting for permission grant.
+    var pendingMesh by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    val meshPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        val pending = pendingMesh
+        pendingMesh = null
+        if (pending != null && results.values.all { it }) {
+            vm.startMeshCall(pending.first, pending.second)
+        } else {
+            permissionError = "Microphone/camera permission denied — mesh calls unavailable"
+        }
+    }
+
+    fun beginMeshStart(peerHexes: List<String>, isVideo: Boolean) {
+        val needed = requiredPermissions(isVideo)
+        if (needed.all { hasPermission(it) }) {
+            vm.startMeshCall(peerHexes, isVideo)
+        } else {
+            pendingMesh = peerHexes to isVideo
+            meshPermissionLauncher.launch(needed.filter { !hasPermission(it) }.toTypedArray())
         }
     }
 
@@ -78,7 +99,7 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
         CallState.INCOMING_OFFER_RECEIVED -> "Incoming call…"
         CallState.RINGING_OUT -> "Calling…"
         CallState.CONNECTING -> "Connecting…"
-        CallState.ACTIVE -> "Call active (end-to-end encrypted)"
+        CallState.ACTIVE -> "Call active (end-to-end encrypted)" + if (state.quality.isNotBlank()) " — quality: ${state.quality}" else ""
         CallState.ON_HOLD -> "On hold"
         CallState.RECONNECTING -> "Reconnecting…"
         CallState.ENDED -> "Call ended"
@@ -118,10 +139,29 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                             modifier = Modifier.weight(1f),
                         )
                         SquareButton(
+                            if (state.held) "Resume" else "Hold",
+                            onClick = { vm.toggleHold() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        SquareButton(
+                            "Route: ${state.audioRoute.name.lowercase()}",
+                            onClick = { vm.cycleAudioRoute() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SquareButton(
                             if (state.cameraOn) "Camera off" else "Camera on",
                             onClick = { vm.toggleCamera() },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        SquareButton("Audio only", onClick = { vm.switchToAudioOnly() }, modifier = Modifier.weight(1f))
+                        SquareButton("Switch cam", onClick = { vm.switchCamera() }, modifier = Modifier.weight(1f))
+                        SquareButton("Restart ICE", onClick = { vm.restartIce() }, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(12.dp))
                     SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
@@ -140,6 +180,28 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
                                     SquareButton("Voice call", onClick = { beginStart(peer.deviceIdHex, false) }, style = SquareButtonStyle.Accent, modifier = Modifier.weight(1f))
                                     SquareButton("Video call", onClick = { beginStart(peer.deviceIdHex, true) }, modifier = Modifier.weight(1f))
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        if (state.peers.size >= 2) {
+                            val allPeerHexes = state.peers.map { it.deviceIdHex }
+                            val maxVoice = minOf(allPeerHexes.size, 5) // 6 total incl. host
+                            val maxVideo = minOf(allPeerHexes.size, 3) // 4 total incl. host
+                            FlatPanel(modifier = Modifier.fillMaxWidth()) {
+                                Text("Group (mesh) call — up to 4 video / 6 audio devices", color = GraphiteColors.TextSecondary, fontSize = 12.sp)
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                                    SquareButton(
+                                        "Mesh voice (${maxVoice + 1})",
+                                        onClick = { beginMeshStart(allPeerHexes.take(maxVoice), false) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SquareButton(
+                                        "Mesh video (${maxVideo + 1})",
+                                        onClick = { beginMeshStart(allPeerHexes.take(maxVideo), true) },
+                                        modifier = Modifier.weight(1f),
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(10.dp))

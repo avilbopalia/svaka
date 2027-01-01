@@ -277,6 +277,7 @@ fun ConversationScreen(
     onAttachUri: (Uri) -> Unit = {},
     onVoiceRecorded: (java.io.File, Long) -> Unit = { _, _ -> },
     onCall: () -> Unit = {},
+    onBackfill: () -> Unit = {},
     openPlaintextForBlob: (String) -> java.io.InputStream? = { null },
     mediaRegistry: VaultDataSourceRegistry? = null,
     onOpenImage: (String) -> Unit = {},
@@ -376,6 +377,7 @@ fun ConversationScreen(
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
         GraphiteTopBar(title = state.title, onBack = onBack) {
             SquareButton("Call", onClick = onCall)
+            SquareButton("Backfill", onClick = onBackfill)
             SquareButton("Info", onClick = onGroupInfo)
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

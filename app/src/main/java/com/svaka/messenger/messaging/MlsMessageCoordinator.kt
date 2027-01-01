@@ -118,6 +118,10 @@ class MlsMessageCoordinator(
     private val onCallControl: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null,
     /** Sink for incoming `CHAT_SETTING` bodies (settings self-sync); see [ChatSettingBody]. */
     private val onChatSetting: ((senderDeviceId: ByteArray, body: ChatSettingBody, conversationId: ByteArray) -> Unit)? = null,
+    /** Sink for incoming vault sync envelopes (`VAULT_MANIFEST`/`VAULT_FILE_KEY`). */
+    private val onVaultSync: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null,
+    /** Sink for authenticated incoming `HISTORY_BACKFILL` envelopes (sender device, conversation, body). */
+    private val onHistoryBackfill: ((senderDeviceId: ByteArray, conversationId: ByteArray, bodyBytes: ByteArray) -> Unit)? = null,
 ) {
     /** Bounded LRU quarantine for deterministic auth-failed ciphertext hashes (E-3001). */
     private val rejectedQuarantine = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
@@ -275,6 +279,89 @@ class MlsMessageCoordinator(
         )
         return sendEnvelope(groupId, conversationId, env, nowMs)
     }
+
+    /** Sends a vault manifest (canonical `manifestCbor`) over the scope's MLS group. */
+    fun sendVaultManifest(groupId: ByteArray, conversationId: ByteArray, manifestCbor: ByteArray, nowMs: Long = clock()): AppEnvelope {
+        require(manifestCbor.isNotEmpty() && manifestCbor.size <= AppEnvelopeKind.VAULT_MANIFEST.maxBodyBytes) {
+            "manifest size invalid"
+        }
+        val env = AppEnvelope(
+            msgId = ByteArray(16).also { random.nextBytes(it) },
+            conversationId = conversationId,
+            senderDeviceId = localDeviceId,
+            senderMemberId = localMemberId,
+            lamportClock = nextLamport(conversationId),
+            replyToMsgId = null,
+            expiresAtUnixMs = null,
+            kind = AppEnvelopeKind.VAULT_MANIFEST,
+            bodyBytes = manifestCbor.copyOf(),
+        )
+        return sendEnvelope(groupId, conversationId, env, nowMs)
+    }
+
+    /** Sends a public-key sealed vault DEK (`VaultFileKeyBody`) over the scope's MLS group. */
+    fun sendVaultFileKey(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        blobId: String,
+        sealedDek: ByteArray,
+        aadBytes: ByteArray,
+        nowMs: Long = clock(),
+    ): AppEnvelope {
+        val body = VaultFileKeyBody(blobId, sealedDek, aadBytes).encode()
+        val env = AppEnvelope(
+            msgId = ByteArray(16).also { random.nextBytes(it) },
+            conversationId = conversationId,
+            senderDeviceId = localDeviceId,
+            senderMemberId = localMemberId,
+            lamportClock = nextLamport(conversationId),
+            replyToMsgId = null,
+            expiresAtUnixMs = null,
+            kind = AppEnvelopeKind.VAULT_FILE_KEY,
+            bodyBytes = body,
+        )
+        return sendEnvelope(groupId, conversationId, env, nowMs)
+    }
+
+    /**
+     * Opt-in history backfill sender: chunks [records] into `HISTORY_BACKFILL` envelopes
+     * (<=50 records each) carrying original `msgId` metadata. Returns envelope count sent.
+     */
+    fun sendHistoryBackfill(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        records: List<MessageEntity>,
+        chunkSize: Int = 20,
+        nowMs: Long = clock(),
+    ): Int {
+        if (records.isEmpty()) return 0
+        val requestId = ByteArray(16).also { random.nextBytes(it) }
+        val bodies = HistoryBackfillBody.chunk(requestId, records.map { recordForBackfill(it) }, chunkSize)
+        for (body in bodies) {
+            val env = AppEnvelope(
+                msgId = ByteArray(16).also { random.nextBytes(it) },
+                conversationId = conversationId,
+                senderDeviceId = localDeviceId,
+                senderMemberId = localMemberId,
+                lamportClock = nextLamport(conversationId),
+                replyToMsgId = null,
+                expiresAtUnixMs = null,
+                kind = AppEnvelopeKind.HISTORY_BACKFILL,
+                bodyBytes = body.encode(),
+            )
+            sendEnvelope(groupId, conversationId, env, nowMs)
+        }
+        return bodies.size
+    }
+
+    private fun recordForBackfill(m: MessageEntity) = HistoryRecord(
+        msgId = m.msgId,
+        kind = m.kind,
+        lamport = m.lamport,
+        localReceivedAtMs = m.localReceivedAtMs,
+        textBody = m.textBody,
+        payloadCbor = m.payloadCbor,
+    )
 
     /** Sends a best-effort `DELETE_TOMBSTONE` (FF-09) for [targetMsgId] in its own conversation. */
     fun sendTombstone(
@@ -648,6 +735,14 @@ class MlsMessageCoordinator(
                     if (setting != null) {
                         onChatSetting?.invoke(env.senderDeviceId, setting, env.conversationId)
                     }
+                }
+
+                AppEnvelopeKind.VAULT_MANIFEST, AppEnvelopeKind.VAULT_FILE_KEY -> {
+                    onVaultSync?.invoke(env.senderDeviceId, env.kind, env.bodyBytes.copyOf(), env.conversationId)
+                }
+
+                AppEnvelopeKind.HISTORY_BACKFILL -> {
+                    onHistoryBackfill?.invoke(env.senderDeviceId, env.conversationId, env.bodyBytes.copyOf())
                 }
 
                 else -> Unit
