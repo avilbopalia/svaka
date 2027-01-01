@@ -51,12 +51,14 @@ import com.svaka.messenger.ui.viewmodel.SettingsViewModel
 import com.svaka.messenger.ui.viewmodel.UnlockViewModel
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
 import com.svaka.messenger.vault.crypto.VaultCrypto
+import com.svaka.messenger.vault.keys.RecoveryPassphraseWrapper
 import com.svaka.messenger.vault.media.AttachmentImportService
 import com.svaka.messenger.vault.media.VaultDataSourceRegistry
 import com.svaka.messenger.vault.pdf.VaultFdRegistry
 import com.svaka.messenger.vault.storage.LocalBlobStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.InputStream
 
 /**
@@ -338,6 +340,42 @@ class AppServices(
                 serialized.fill(0)
                 return generated
             }
+
+            // Passphrase-wrapped copy of the vault envelope private keyset (Argon2id KEK +
+            // AES-GCM, canonical CBOR). The file holds ciphertext only; it is created at
+            // genesis from the passphrase the founder typed on the onboarding screen.
+            val recoveryEnvelopeFile = File(app.filesDir, "recovery_envelope.cbor")
+            val recoveryWrapper = RecoveryPassphraseWrapper()
+
+            fun storeRecoveryPassphrase(passphrase: ByteArray) {
+                val serialized = java.io.ByteArrayOutputStream().also { baos ->
+                    CleartextKeysetHandle.write(
+                        envelopePrivateHandle(),
+                        com.google.crypto.tink.BinaryKeysetWriter.withOutputStream(baos),
+                    )
+                }.toByteArray()
+                try {
+                    val sealed = recoveryWrapper.seal(serialized, passphrase)
+                    recoveryEnvelopeFile.writeBytes(recoveryWrapper.encode(sealed))
+                } finally {
+                    serialized.fill(0)
+                }
+            }
+
+            fun verifyRecoveryPassphrase(passphrase: ByteArray): Result<Unit> = runCatching {
+                require(recoveryEnvelopeFile.isFile) { "Recovery passphrase not set on this device" }
+                val sealed = recoveryWrapper.decode(recoveryEnvelopeFile.readBytes())
+                val opened = recoveryWrapper.open(sealed, passphrase)
+                try {
+                    // AEAD tag validity already proves the passphrase; parsing the keyset
+                    // additionally proves the plaintext is a usable envelope key.
+                    CleartextKeysetHandle.parseFrom(opened)
+                } finally {
+                    opened.fill(0)
+                }
+                Unit
+            }
+
             lateinit var liveSession: LiveMlsSessionManager
             lateinit var services: AppServices
             services = AppServices(
@@ -639,6 +677,9 @@ class AppServices(
                                 founders = listOf(founder), policy = policy, recoveryAuthorityPubSec1 = null,
                             ),
                         ) { _, bytes -> km.signP1363LowS(rootAlias, bytes) }
+                        // Seal the vault envelope keyset under the founder passphrase BEFORE
+                        // committing genesis, so a sealing failure aborts cleanly for retry.
+                        storeRecoveryPassphrase(pass)
                         RosterRepository(db).initializeGenesis(
                             g,
                             mapOf(
@@ -666,7 +707,7 @@ class AppServices(
                 },
                 // / UI triggers BiometricPrompt CryptoObject; callback invoked only onAuthenticationSucceeded.
                 biometricUnlocker = { Result.success(Unit) },
-                passphraseUnlocker = { pass -> Result.failure(IllegalStateException("Passphrase envelope not configured on fresh profile")) },
+                passphraseUnlocker = { pass -> withContext(Dispatchers.IO) { verifyRecoveryPassphrase(pass) } },
                 vaultImporter = { _, _, _ -> Result.failure(IllegalStateException("Vault biometric session locked — unlock vault to import")) },
                 chatSearchBackend = search@{ q ->
                     val db = services.databaseOrNull() ?: return@search emptyList()
@@ -682,8 +723,20 @@ class AppServices(
                         )
                     }
                 },
-                // / Until LAN/WebRTC sync plane started, honest "no peer reachable" state.
-                chatSyncAction = { false },
+                // Drain the live outbox through the same honest transport as the conversation
+                // backend: success only when nothing is queued or a peer acked an item.
+                chatSyncAction = {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val report = liveSession.syncNow {
+                                com.svaka.messenger.messaging.OutboxSendOutcome.Failed(
+                                    com.svaka.messenger.roster.ErrorCode.PEER_UNREACHABLE, retryable = true,
+                                )
+                            }
+                            report.targetAcked > 0 || report.attempted == 0
+                        }.getOrDefault(false)
+                    }
+                },
                 memberRosterProvider = {
                     val db = services.databaseOrNull()
                     if (db == null) {
