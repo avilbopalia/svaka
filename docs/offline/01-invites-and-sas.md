@@ -12,5 +12,3 @@ SVAKA has no account server. A person can join your family only with a short-liv
    - Tap **Codes match** only if every word and its number matches.
    - Tap **Mismatch** — or press Back or Cancel — and the invite is **burned immediately**. Ask the admin for a fresh QR next time. A mismatch never adds a member or device to the roster.
 6. **Hardware checks on the admin phone**: before confirming, the admin phone checks that the joining phone's key lives in hardware (StrongBox preferred, TEE allowed by policy — never software-only), the certificate chain reaches a trusted Google hardware root and is not revoked, the challenge matches this invite, and the bootloader state meets your policy. A stale offline revocation list (CRL) shows a warning with its age.
-
-Source pointers: `productmap.md` §8.3.2–8.3.4, UC-02, TC-ENR-01..14.

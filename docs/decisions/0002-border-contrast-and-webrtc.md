@@ -20,8 +20,8 @@
 
 ## Decision
 
-- Keep exact `GraphiteColors.Border = #3D4560` for decorative/non-sole-interactive panel borders per the color table, and introduce **`GraphiteColors.InteractiveBorder = #626B8C`** for any boundary that is the *sole* visual affordance of an interactive control (buttons, interactive panels, focus outlines). Measured ratios of `#626B8C`: **3.50:1 on `#12141C`**, **3.20:1 on `#1A1D29`** — exceeds WCAG 1.4.11 3:1. CI unit test (`GraphiteThemeTest`) asserts these exact ratios mathematically so future token edits cannot regress accessibility.
-- WebRTC AAR is enabled in `:app` with `ndk.abiFilters = ["arm64-v8a"]`. Measured release APK size = **20.41 MB** (budget ≤60 MB). All 7 bundled `.so` files — including `libjingle_peerconnection_so.so` and `libsqlcipher.so` — pass `scripts/ci_gates.py elf16k` (all `PT_LOAD` segments `0x4000` aligned). APK size ceiling (≤60 MB) is enforced in `scripts/release_pipeline.py` Stage R5.
+- Keep exact `GraphiteColors.Border = #3D4560` for decorative/non-sole-interactive panel borders per the color table, and introduce **`GraphiteColors.InteractiveBorder = #626B8C`** for any boundary that is the *sole* visual affordance of an interactive control (buttons, interactive panels, focus outlines). Measured ratios of `#626B8C`: **3.50:1 on `#12141C`**, **3.20:1 on `#1A1D29`** — exceeds WCAG 1.4.11 3:1. CI unit test (`GraphiteThemeAndQrTest`) asserts these exact ratios mathematically so future token edits cannot regress accessibility.
+- WebRTC AAR is enabled in `:app` with `ndk.abiFilters = ["arm64-v8a"]`. Measured release APK size = **22.74 MB** (2027-01-01 checkpoint) (budget ≤60 MB). All 7 bundled `.so` files — including `libjingle_peerconnection_so.so` and `libsqlcipher.so` — pass `scripts/ci_gates.py elf16k` (all `PT_LOAD` segments `0x4000` aligned). APK size ceiling (≤60 MB) is enforced in `scripts/release_pipeline.py` Stage R5.
 - `_normalize_pom_license` in `scripts/ci_gates.py` normalizes POM name `"The 3-Clause BSD License"` to SPDX `BSD-3-Clause` (verified from POM `<url>https://opensource.org/license/bsd-3-clause/</url>`).
 
 ## Consequences

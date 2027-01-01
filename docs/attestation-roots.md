@@ -2,7 +2,7 @@
 
 ## Trust anchors (fail closed)
 
-`TrustAnchorStore` (`security/attestation/TrustAnchorStore.kt`) loads Google hardware attestation root certificates from `app/src/main/assets/security/attestation/*.der`.
+`TrustAnchorStore` (`app/src/main/java/com/svaka/messenger/security/attestation/TrustAnchorStore.kt`) loads Google hardware attestation root certificates from `app/src/main/assets/security/attestation/*.der`.
 If that directory contains no `.der` files, loading throws `TrustAnchorException` (`E-2006`) — SVAKA never falls back to an empty or built-in test root list in production.
 
 ### Maintainer release step (required before physical release builds)
@@ -14,7 +14,7 @@ If that directory contains no `.der` files, loading throws `TrustAnchorException
 
 ## Chain verification performed
 
-`KeyAttestation.kt` (`AttestationVerifier` + `KeyDescriptionParser` + `Asn1Der.kt`) enforces:
+`KeyAttestation.kt` (`AttestationVerifier`, `KeyDescriptionParser`, `Asn1Der.kt`) enforces:
 - Strict ASN.1 DER (rejects indefinite lengths, non-minimal lengths/integers, constructed OCTET STRINGs, non-canonical booleans, non-context authorization tags, duplicate tags, trailing bytes, excessive nesting/element sizes before allocation).
 - Challenge equality via constant-time comparison: `SHA-256("SVAKA/v1/attest-challenge\0" || inviteId || joinNonce)`.
 - Chain certificate signatures, leaf validity window, pinned trusted root anchor, security level TEE/STRONGBOX policy (software rejected), exact `RootOfTrust` parsing, `VerifiedBootState` policy (default VERIFIED only) and `deviceLocked` (default required).

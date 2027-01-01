@@ -24,5 +24,3 @@ The Recovery Kit protects the family against losing **all** admin phones permane
 - After guided export, the phone keeps only the public key and verification metadata, not the plaintext private key.
 - When a successor imports the kit with the correct passphrase, SVAKA signs a successor admin delegation for that phone's hardware key and broadcasts a signed `ADMIN_RECOVERY_SUCCESSION` event to every active device.
 - Every other device verifies the Recovery Authority signature against Genesis and shows a **persistent, unacknowledged security alert** until a person explicitly reviews and acknowledges it.
-
-Source pointers: FF-05, FF-16, UC-14, `RecoveryKit.kt`, `RecoveryPassphraseWrapper.kt`.

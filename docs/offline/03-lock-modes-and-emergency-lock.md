@@ -18,5 +18,3 @@ SVAKA always keeps three lock states: Fully unlocked, Vault locked, and Strict l
 ## Fingerprint or face changes
 
 Biometric vault keys are invalidated by Android when new biometrics are enrolled. When this happens (`E-5002`), use your **recovery passphrase** to unwrap a copy of your Vault Envelope key and bind a new biometric key. Your messages and files are not lost if you know the passphrase.
-
-Source pointers: FF-03, FF-18, `LockController.kt`, `StrictStagingStore.kt`.

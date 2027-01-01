@@ -1,4 +1,4 @@
-# W1 Proof A — OpenMLS JNI, staged storage, lifecycle and host measurements
+# W1 Proofs A–B — OpenMLS JNI, staged storage, atomic Room commit and host measurements
 
 Date: 2027-01-01. Status: host measurements and lifecycle tests PASS; on-device PSS/worker-thread idle measurement pending (no Android device or emulator attached to this workstation).
 
@@ -16,7 +16,7 @@ The persisted per-group payload is the **full canonical KV snapshot** sorted by 
 
 ## Lifecycle tests (`cargo test --release -p svaka-core --locked`)
 
-Five host tests pass:
+Proof A host tests pass:
 
 - `two_leaf_group_lifecycle_and_snapshot`: create, add, Welcome join, encrypted application round-trip, export/restore, abort/rollback, tamper rejection.
 - `forty_leaf_group_add_join_remove_and_broadcast`: 40 leaves, single Add commit + Welcome, join on 39 members, broadcast from last leaf to first, Remove commit, authenticator equality.
@@ -48,3 +48,32 @@ Five host tests pass:
 ## Pending on-device evidence
 
 PSS after a 40-leaf lifecycle and `svaka-mls` dispatcher idle CPU/state must be measured on the Pixel/Samsung/OEM reference devices before the Proof A checkbox can be marked complete. The workstation has no attached device and no system image installed.
+
+## Proof B — staged overlay ↔ Room atomic commit
+
+`MlsCommitTransaction` (`app/src/main/java/com/svaka/messenger/data/db/MlsCommitTransaction.kt`) implements `TX_CommitStagedMls`: `group_states` CAS on `storage_version`, `commit_log`, `processed_mls_ciphertext_hashes`, and `outbox` enqueue commit in one Room transaction. On SQL failure the staged token is aborted; on cancellation or simulated process death after SQL commit it is not aborted. After SQL commit it calls native `commitStaged`; if that publish fails, the committed DB payload is authoritative and `reloadGroupFromStorage` rehydrates the native cache. `SvakaDatabaseFactory.openEncrypted` opens Room through SQLCipher `SupportOpenHelperFactory` with a 32-byte raw key and clears its passphrase copy.
+
+`commit_log` inserts require a serialized commit envelope; incoming commits pass the exact wire bytes to `commitStagedMls(..., inputWireBytes = mlsWire)`. Signed sequenced-commit outer wrapping remains production integration work beyond this proof.
+
+### Fault-cycle test
+
+`MlsCommitTransactionFaultTest` uses Robolectric + an in-memory Room database with the same generated DAO/schema and a deterministic model of the Rust staged overlay (the Rust overlay itself is covered by the host tests above).
+
+```
+JAVA_HOME=/opt/homebrew/opt/openjdk@17 ./gradlew :app:testDebugUnitTest --tests 'com.svaka.messenger.data.db.MlsCommitTransactionFaultTest' -PskipRust=true
+```
+
+Result (reproducible): 2 tests, 0 failures; the 10,000-cycle test covers, in each group of five cycles:
+
+1. SQL exception after all SQL mutations → Room rollback, staged token aborted, DB version/payload unchanged.
+2. Process death (`SimulatedProcessCrashException`) after SQL commit and before native publish → new engine instance rehydrated from SQL; DB/native version, epoch, commit sequence and hash agree.
+3. Native publish failure after SQL commit → DB authoritative, `engineResynced=true`, reload restores agreement.
+4. Stale staged token (another commit wins first) → `CasConflictException`, token aborted, both DB and engine remain at the newer state.
+5. Incoming commit with SQL exception → staged MLS ratchet/epoch advance fully rolled back.
+
+After every cycle the test asserts `storage_version`, `epoch`, `last_commit_seq` and `last_commit_hash` match between `group_states` and the engine, plus commit-log sequence contiguity, outbox rows, and processed-hash uniqueness. Total: **10,000 injected fault cycles + 2 normal final operations, zero divergence**.
+
+### Remaining device evidence
+
+- Run the same suite as an instrumented test on Android against real SQLCipher (`SupportOpenHelperFactory`) and the real Rust `.so` via JNI.
+- Add a `kill -9` subprocess/instrumentation harness for true process signals; the current proof uses injected exception/crash equivalents permitted by the Proof B wording.
