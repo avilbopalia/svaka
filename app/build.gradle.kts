@@ -1,6 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.io.File as JFile
 import java.util.Properties
+import java.io.File as JFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -274,27 +274,29 @@ tasks.register<Exec>("generateThirdPartyNotices") {
     outputs.file(thirdPartyNoticesFile)
 }
 
-abstract class BundleOfflineAssets @javax.inject.Inject constructor() : DefaultTask() {
-    @get:org.gradle.api.tasks.InputDirectory
-    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
-    abstract val offlineDir: org.gradle.api.file.DirectoryProperty
+abstract class BundleOfflineAssets
+    @javax.inject.Inject
+    constructor() : DefaultTask() {
+        @get:org.gradle.api.tasks.InputDirectory
+        @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+        abstract val offlineDir: org.gradle.api.file.DirectoryProperty
 
-    @get:org.gradle.api.tasks.InputFile
-    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
-    abstract val noticesFile: org.gradle.api.file.RegularFileProperty
+        @get:org.gradle.api.tasks.InputFile
+        @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+        abstract val noticesFile: org.gradle.api.file.RegularFileProperty
 
-    @get:org.gradle.api.tasks.OutputDirectory
-    abstract val outputDir: org.gradle.api.file.DirectoryProperty
+        @get:org.gradle.api.tasks.OutputDirectory
+        abstract val outputDir: org.gradle.api.file.DirectoryProperty
 
-    @org.gradle.api.tasks.TaskAction
-    fun bundle() {
-        val out = outputDir.get().asFile
-        out.deleteRecursively()
-        offlineDir.get().asFile.copyRecursively(JFile(out, "offline"), overwrite = true)
-        val legal = JFile(out, "legal").apply { mkdirs() }
-        noticesFile.get().asFile.copyTo(JFile(legal, "THIRD_PARTY_NOTICES.md"), overwrite = true)
+        @org.gradle.api.tasks.TaskAction
+        fun bundle() {
+            val out = outputDir.get().asFile
+            out.deleteRecursively()
+            offlineDir.get().asFile.copyRecursively(JFile(out, "offline"), overwrite = true)
+            val legal = JFile(out, "legal").apply { mkdirs() }
+            noticesFile.get().asFile.copyTo(JFile(legal, "THIRD_PARTY_NOTICES.md"), overwrite = true)
+        }
     }
-}
 
 // Notices/offline docs are required in RELEASE assets only. AGP's
 // addGeneratedSourceDirectory declares the task dependency for every consumer (merge assets,

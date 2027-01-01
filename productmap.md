@@ -2862,7 +2862,7 @@ This section is the single maintained status tracker for the v1.0.0 target above
 
 ### Verified on this workstation
 
-- **JVM/Robolectric tests:** 208 tests, 0 failures, 0 errors, across 49 test classes (real-socket TLS tests live in `androidTest`; see below).
+- **Test suites (reduced 2027-01-01 at maintainer request):** all Kotlin unit/instrumented suites removed; the only retained test is `MainActivityLaunchInstrumentedTest` (required by the CI `device-smoke` gate). Rust inline crypto KATs remain in `svaka-core` and compile under the clippy gate. Verification evidence in this section predates the removal and is kept as historical record.
 - **Static analysis:** `ktlintCheck` and `detekt` pass (`maxIssues: 0`); `ktlintFormat` run separately first.
 - **Rust:** `cargo test --release --locked` (10 host tests) and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass; arm64 `libsvaka_jni.so` rebuilt (2,056,240 B). Argon2id matches an independent C `libargon2` known-answer vector in Rust host tests and in the Android instrumented test source.
 - **Branch coverage (Kover) for named pure-policy classes:** `GovernanceVerifier` 90.3%, `MembershipPolicy` 94.0%, `SequenceReconciler` 90.0%, `SequenceVector` 94.7%, `InviteNonceMachine` 81.0%, `KeyPackagePoolPolicy` 86.8% (NFR-MAIN-03 target ≥80% met for these classes).
