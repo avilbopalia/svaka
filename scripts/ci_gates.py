@@ -20,6 +20,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Iterable
+import urllib.request
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -163,6 +164,47 @@ def _normalize_pom_license(name: str) -> str:
     return mapping.get(low, name.strip())
 
 
+_POM_REPOS = (
+    "https://maven.google.com",
+    "https://repo.maven.apache.org/maven2",
+    "https://plugins.gradle.org/m2",
+)
+
+
+def _pom_license_names(root: ET.Element) -> list[str]:
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    names = []
+    for el in root.findall(".//m:licenses/m:license", ns):
+        n = el.findtext("m:name", default="", namespaces=ns) or ""
+        if not n:
+            n = el.findtext("m:url", default="", namespaces=ns) or ""
+        if n and not n.startswith("http"):
+            names.append(_normalize_pom_license(n))
+    return names
+
+
+def _fetch_pom_license_names(group: str, name: str, version: str) -> list[str]:
+    """Fetch the POM from a public Maven repo and extract license names.
+
+    Fresh Gradle caches may contain only `.module` metadata + the artifact (no POM),
+    because Gradle does not need the POM when `.module` metadata is present. License
+    verification must therefore not depend on cache state.
+    """
+    path = f"{group.replace('.', '/')}/{name}/{version}/{name}-{version}.pom"
+    for repo in _POM_REPOS:
+        try:
+            req = urllib.request.Request(f"{repo}/{path}", headers={"User-Agent": "svaka-ci-gate/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 - fixed public repos
+                data = resp.read(2_000_000)
+            root = ET.fromstring(data)
+        except Exception:
+            continue
+        names = _pom_license_names(root)
+        if names:
+            return names
+    return []
+
+
 def check_gradle_licenses(artifacts_file: Path, fallbacks_file: Path) -> list[dict]:
     fallbacks = json.loads(fallbacks_file.read_text())
     if not artifacts_file.exists():
@@ -178,26 +220,18 @@ def check_gradle_licenses(artifacts_file: Path, fallbacks_file: Path) -> list[di
         group, name, version = parts
         fallback = fallbacks.get(f"{group}:{name}")
         poms = sorted(glob.glob(str(GRADLE_CACHE / group / name / version / "*" / "*.pom")))
-        if not poms:
-            if fallback:
-                lic = fallback
-            else:
-                fail(f"no POM in Gradle cache for {coord}")
-        else:
-            root = ET.parse(poms[0]).getroot()
-            ns = {"m": "http://maven.apache.org/POM/4.0.0"}
-            names = []
-            for el in root.findall(".//m:licenses/m:license", ns):
-                n = el.findtext("m:name", default="", namespaces=ns) or ""
-                if not n:
-                    n = el.findtext("m:url", default="", namespaces=ns) or ""
-                if n and not n.startswith("http"):
-                    names.append(_normalize_pom_license(n))
-            if not names and fallback:
-                names = [fallback]
-            if not names:
-                fail(f"missing license metadata for {coord}")
-            lic = " OR ".join(dict.fromkeys(names))
+        names: list[str] = []
+        if poms:
+            names = _pom_license_names(ET.parse(poms[0]).getroot())
+        if not names:
+            # Fresh caches often lack the POM (only .module metadata): fetch it from
+            # the public Maven repos before falling back to the curated table.
+            names = _fetch_pom_license_names(group, name, version)
+        if not names and fallback:
+            names = [fallback]
+        if not names:
+            fail(f"no POM in Gradle cache and no fetchable/license metadata for {coord}")
+        lic = " OR ".join(dict.fromkeys(names))
         if not spdx_allowed(lic, name):
             fail(f"Gradle license not allowed: {coord} license={lic!r}")
         out.append({"group": group, "name": name, "version": version, "license": lic})

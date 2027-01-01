@@ -106,6 +106,23 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
         )
     }
 
+    override fun createAnswer(callSessionId: ByteArray, peerDeviceId: ByteArray) {
+        val pc = getOrCreatePeer(callSessionId, peerDeviceId)
+        pc.createAnswer(
+            object : SimpleSdpObserver() {
+                override fun onCreateSuccess(desc: SessionDescription) {
+                    pc.setLocalDescription(SimpleSdpObserver(), desc)
+                    emitLocalDescription(callSessionId, peerDeviceId, desc)
+                }
+
+                override fun onCreateFailure(error: String?) {
+                    emitState(callSessionId, peerDeviceId, 4, "create_answer_failed")
+                }
+            },
+            mediaConstraints(),
+        )
+    }
+
     override fun applyRemoteSdp(callSessionId: ByteArray, peerDeviceId: ByteArray, sdpType: String, sdp: String) {
         val pc = getOrCreatePeer(callSessionId, peerDeviceId)
         // Record SDP DTLS fingerprint (32 bytes sha-256 hex); WebRTC SRTP stack enforces it in DTLS handshake.

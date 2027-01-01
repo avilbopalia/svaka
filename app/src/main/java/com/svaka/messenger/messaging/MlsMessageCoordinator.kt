@@ -68,6 +68,12 @@ class MlsMessageCoordinator(
     private val rosterView: () -> RosterStateView,
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
+    /**
+     * Optional sink for call-control envelopes (`CALL_SESSION`/`CALL_SIGNAL`) decoded from
+     * incoming MLS messages; invoked after SQL commit with (senderDeviceId, kind, body,
+     * conversationId). The calls layer (main process) owns admission/signalling policy.
+     */
+    private val onCallControl: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null,
 ) {
     /** Bounded LRU quarantine for deterministic auth-failed ciphertext hashes (E-3001). */
     private val rejectedQuarantine = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
@@ -519,6 +525,15 @@ class MlsMessageCoordinator(
                     if (!target.conversationId.contentEquals(env.conversationId)) continue
                     msgDao.purgeMessageContent(target.msgId, DeliveryState.PURGED.wire, TOMBSTONE_DELETED_MARKER)
                     msgDao.deleteFts(hexOf(target.msgId))
+                }
+
+                AppEnvelopeKind.CALL_SESSION, AppEnvelopeKind.CALL_SIGNAL -> {
+                    onCallControl?.invoke(
+                        env.senderDeviceId,
+                        env.kind,
+                        env.bodyBytes.copyOf(),
+                        env.conversationId,
+                    )
                 }
 
                 else -> Unit

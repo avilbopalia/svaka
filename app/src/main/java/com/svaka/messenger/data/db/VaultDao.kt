@@ -11,6 +11,18 @@ interface VaultDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertBlob(blob: BlobEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertBlobIfAbsent(blob: BlobEntity): Long
+
+    @Query("SELECT * FROM blobs ORDER BY blob_id ASC")
+    fun allBlobs(): List<BlobEntity>
+
+    @Query("SELECT * FROM sealed_dek_envelopes ORDER BY blob_id ASC")
+    fun allSealedDeks(): List<SealedDekEnvelopeEntity>
+
+    @Query("SELECT * FROM vault_manifests ORDER BY file_version_id ASC")
+    fun allManifests(): List<VaultManifestEntity>
+
     @Query("SELECT * FROM blobs WHERE blob_id = :blobId")
     fun blob(blobId: String): BlobEntity?
 
@@ -64,6 +76,9 @@ interface VaultDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertManifest(manifest: VaultManifestEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertManifestIfAbsent(manifest: VaultManifestEntity): Long
 
     @Query("SELECT * FROM vault_manifests WHERE file_version_id = :versionId")
     fun manifest(versionId: ByteArray): VaultManifestEntity?

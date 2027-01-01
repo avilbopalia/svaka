@@ -25,6 +25,10 @@ class IpcSecurityAndBinderTest {
             lastOfferPeer = peerDeviceId
         }
 
+        override fun createAnswer(callSessionId: ByteArray, peerDeviceId: ByteArray) {
+            lastOfferPeer = peerDeviceId
+        }
+
         override fun applyRemoteSdp(callSessionId: ByteArray, peerDeviceId: ByteArray, sdpType: String, sdp: String) = Unit
 
         override fun addRemoteIceCandidate(callSessionId: ByteArray, peerDeviceId: ByteArray, candidateJson: String) = Unit

@@ -99,10 +99,17 @@ class AppServices(
     val nativeSummary: () -> String = {
         runCatching { "JNI ABI ${NativeCore.nativeAbiVersion()}" }.getOrDefault("Native bridge not loaded")
     },
+    val mediaDataSourceRegistry: VaultDataSourceRegistry = VaultDataSourceRegistry(),
+    private val backupCreator: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
+        Result.failure(IllegalStateException("Backup is not configured"))
+    },
+    private val backupRestorer: suspend (java.io.InputStream, ByteArray) -> Result<Long> = { _, _ ->
+        Result.failure(IllegalStateException("Restore is not configured"))
+    },
+    private val callControllerProvider: () -> com.svaka.messenger.calls.CallController? = { null },
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
-    val mediaDataSourceRegistry: VaultDataSourceRegistry = VaultDataSourceRegistry()
 
     fun hasOpenDatabase(): Boolean = dbProvider() != null
 
@@ -227,11 +234,45 @@ class AppServices(
         return importVoiceAction(convId, file, durationMs)
     }
 
+    fun callVm(conversationIdHex: String): com.svaka.messenger.ui.viewmodel.CallViewModel {
+        val cid = hexToBytes(conversationIdHex) ?: ByteArray(16)
+        return com.svaka.messenger.ui.viewmodel.CallViewModel(
+            controller = callControllerProvider(),
+            conversationId = cid,
+            peersProvider = {
+                val local = localDeviceId()
+                memberRosterProvider().activeDevices()
+                    .filter { !it.deviceId.contentEquals(local) }
+                    .map { d ->
+                        val hexId = d.deviceId.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        com.svaka.messenger.ui.viewmodel.CallPeerRef(
+                            deviceIdHex = hexId,
+                            label = "Device ${hexId.take(8)}…",
+                        )
+                    }
+            },
+        )
+    }
+
     fun repositoryOrNull(): RosterRepository? = dbProvider()?.let { RosterRepository(it) }
 
     fun databaseOrNull(): SvakaDatabase? = dbProvider()
 
     fun openPlaintextForBlob(blobId: String): InputStream? = vaultPlaintextOpener(blobId)
+
+    /** Writes an encrypted `.svbackup` (Argon2id + StreamingAead) to a user-picked SAF destination. */
+    suspend fun createBackupToUri(uri: Uri, passphrase: ByteArray): Result<Long> {
+        val out = context.contentResolver.openOutputStream(uri, "wt")
+            ?: return Result.failure(IllegalStateException("Could not open backup destination"))
+        return out.use { backupCreator(it, passphrase) }
+    }
+
+    /** Restores from a user-picked `.svbackup`; staging-authenticated (see BackupService). */
+    suspend fun restoreBackupFromUri(uri: Uri, passphrase: ByteArray): Result<Long> {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: return Result.failure(IllegalStateException("Could not open backup file"))
+        return input.use { backupRestorer(it, passphrase) }
+    }
 
     fun postureLines(): List<String> = postureLinesProvider() + listOf(
         "FD registry open: ${fdRegistry.openCount()}",
@@ -282,9 +323,13 @@ class AppServices(
             fun rootKm(): DeviceRootKeyManager = rootManager ?: DeviceRootKeyManager.create(app).also { rootManager = it }
             val rootAlias = "svaka.device.root"
 
+            val liveMediaRegistry = VaultDataSourceRegistry()
+            var liveVaultSession: com.svaka.messenger.vault.crypto.UnlockedVaultSession? = null
             val effects = object : LockSideEffects {
                 override fun wipeRamKeysAndCloseViewers() {
-                    // Sessions and viewers are closed via registered registries on AppServices instance.
+                    liveVaultSession?.close()
+                    liveVaultSession = null
+                    liveMediaRegistry.closeAllOnLock()
                 }
 
                 override fun closeDatabaseAndRustCaches() {
@@ -321,6 +366,34 @@ class AppServices(
             }
 
             val crlCache = com.svaka.messenger.security.attestation.CrlCache()
+            // Live attestation revocation: restore the persisted snapshot, then refresh from
+            // Google's attestation status feed when due (daemon thread; enrollment verifiers
+            // keep working from the cached snapshot meanwhile, and stale/revoked semantics in
+            // AttestationVerifier apply unchanged).
+            val crlSnapshotFile = java.io.File(app.filesDir, "crl_snapshot.cbor")
+            runCatching {
+                if (crlSnapshotFile.isFile) crlCache.restoreSnapshot(crlSnapshotFile.readBytes())
+            }
+            if (com.svaka.messenger.security.attestation.CrlCache.shouldRefresh(
+                    crlCache, System.currentTimeMillis(),
+                )
+            ) {
+                Thread {
+                    runCatching {
+                        val fetcher = com.svaka.messenger.security.attestation.GoogleAttestationStatusFetcher(
+                            fetchBytes = { url ->
+                                val request = okhttp3.Request.Builder().url(url).get().build()
+                                okhttp3.OkHttpClient().newCall(request).execute().use { resp ->
+                                    check(resp.isSuccessful) { "attestation status HTTP ${resp.code}" }
+                                    resp.body!!.bytes()
+                                }
+                            },
+                        )
+                        fetcher.refreshInto(crlCache)
+                        runCatching { crlSnapshotFile.writeBytes(crlCache.encodeSnapshot()) }
+                    }
+                }.apply { isDaemon = true }.start()
+            }
             val envelopeStore = KeystoreWrappedBytesStore(app.filesDir, "vault_envelope_private.wrapped", "svaka.vault.envelope.wrap")
 
             @Suppress("DEPRECATION")
@@ -376,6 +449,37 @@ class AppServices(
                 Unit
             }
 
+            /** Opens a decrypted vault/chat blob stream via the RAM-only vault session (closed on lock). */
+            fun openVaultBlob(blobId: String): InputStream {
+                val db = ensureDbOpen()
+                val sealed = db.vaultDao().sealedDek(blobId)
+                    ?: throw IllegalStateException("No sealed DEK for blob")
+                val session = liveVaultSession
+                    ?: com.svaka.messenger.vault.crypto.UnlockedVaultSession(
+                        VaultCrypto.hybridDecrypt(envelopePrivateHandle()),
+                    ).also { liveVaultSession = it }
+                val dek = session.unwrapDek(blobId, sealed.sealedDek)
+                try {
+                    val streamingKey = AttachmentImportService.reconstructStreamingKey(dek)
+                    return LocalBlobStore(java.io.File(app.filesDir, "blobs"), db).openDecrypted(blobId, streamingKey)
+                } finally {
+                    dek.fill(0)
+                }
+            }
+
+            val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
+            // Never let Keystore persistence block startup: fall back to an ephemeral
+            // process-lifetime transport seed if wrapping is unavailable (e.g. no AndroidKeyStore
+            // provider in tests). The seed signs relay envelopes and .svbackup headers.
+            val transportSeed = runCatching {
+                transportStore.load()
+                    ?: Ed25519Transport.generate().privateSeed.also { transportStore.save(it) }
+            }.getOrElse {
+                Ed25519Transport.generate().privateSeed
+            }
+            var bootstrapAdvertiser: com.svaka.messenger.transport.NsdAdvertiser? = null
+
+            lateinit var callController: com.svaka.messenger.calls.CallController
             lateinit var liveSession: LiveMlsSessionManager
             lateinit var services: AppServices
             services = AppServices(
@@ -638,10 +742,22 @@ class AppServices(
                         val actualPort = server.startListening(freePort)
                         if (actualPort != inv.bootstrapPort) throw IllegalStateException("listener port mismatch")
                         services.enrollmentBridge.attachAdmin(server)
+                        // Advertise this bootstrap listener on the LAN (_svaka._tcp) so a
+                        // joiner without a QR host hint can discover it; unregistered on burn.
+                        bootstrapAdvertiser = com.svaka.messenger.transport.NsdAdvertiser(app).also { adv ->
+                            runCatching {
+                                adv.register(
+                                    com.svaka.messenger.transport.SvakaNsd.serviceNameFor(deviceId),
+                                    actualPort,
+                                )
+                            }
+                        }
                         inv
                     }
                 },
                 inviteBurner = { inviteId, state ->
+                    bootstrapAdvertiser?.unregister()
+                    bootstrapAdvertiser = null
                     val db = ensureDbOpen()
                     db.inviteDao().transitionInvite(inviteId, state.wire, System.currentTimeMillis())
                     Unit
@@ -708,7 +824,126 @@ class AppServices(
                 // / UI triggers BiometricPrompt CryptoObject; callback invoked only onAuthenticationSucceeded.
                 biometricUnlocker = { Result.success(Unit) },
                 passphraseUnlocker = { pass -> withContext(Dispatchers.IO) { verifyRecoveryPassphrase(pass) } },
-                vaultImporter = { _, _, _ -> Result.failure(IllegalStateException("Vault biometric session locked — unlock vault to import")) },
+                backupCreator = { sink, pass ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock to create a backup")
+                            }
+                            val db = ensureDbOpen()
+                            val svc = com.svaka.messenger.backup.BackupService(
+                                db,
+                                LocalBlobStore(java.io.File(app.filesDir, "blobs"), db),
+                            )
+                            val settings = prefs.all.entries.mapNotNull { (k, v) ->
+                                (v as? String)?.let { k to it }
+                            }.toMap()
+                            svc.writeBackup(
+                                sink = sink,
+                                passphrase = pass,
+                                settings = settings,
+                                rosterMarker = runCatching { db.rosterDao().familyMeta()?.genesisHash }.getOrNull(),
+                                transportSign = { msg ->
+                                    val seedCopy = transportSeed.copyOf()
+                                    try {
+                                        Ed25519Transport.sign(seedCopy, msg)
+                                    } finally {
+                                        seedCopy.fill(0)
+                                    }
+                                },
+                            ).bytesWritten
+                        }
+                    }
+                },
+                backupRestorer = { source, pass ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock to restore a backup")
+                            }
+                            val db = ensureDbOpen()
+                            val svc = com.svaka.messenger.backup.BackupService(
+                                db,
+                                LocalBlobStore(java.io.File(app.filesDir, "blobs"), db),
+                            )
+                            val report = svc.restoreBackup(
+                                source = source,
+                                passphrase = pass,
+                                applySettings = { restored ->
+                                    prefs.edit().apply {
+                                        for ((k, v) in restored) putString(k, v)
+                                    }.apply()
+                                },
+                            )
+                            report.recordCount
+                        }
+                    }
+                },
+                callControllerProvider = { runCatching { callController }.getOrNull() },
+                mediaDataSourceRegistry = liveMediaRegistry,
+                vaultPlaintextOpener = { blobId ->
+                    if (lc.state.value == AppLockState.FULLY_UNLOCKED) {
+                        runCatching { openVaultBlob(blobId) }.getOrNull()
+                    } else {
+                        null
+                    }
+                },
+                vaultImporter = { uriString, scopeType, folderPath ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock with biometrics to import files")
+                            }
+                            val uri = Uri.parse(uriString)
+                            var size = -1L
+                            var displayName = "vault-file"
+                            app.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                                null, null, null,
+                            )?.use { c ->
+                                if (c.moveToFirst()) {
+                                    displayName = c.getString(0) ?: displayName
+                                    size = c.getLong(1)
+                                }
+                            }
+                            if (size <= 0) throw IllegalStateException("Could not determine picked file size")
+                            val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+                            val db = ensureDbOpen()
+                            val attachmentImport = AttachmentImportService(
+                                store = LocalBlobStore(java.io.File(app.filesDir, "blobs"), db),
+                                database = db,
+                                localDeviceId = services.localDeviceId(),
+                                localPublicEncryptProvider = {
+                                    VaultCrypto.hybridEncrypt(envelopePrivateHandle().publicKeysetHandle)
+                                },
+                            )
+                            val vaultImport = com.svaka.messenger.vault.media.VaultImportService(
+                                importService = attachmentImport,
+                                database = db,
+                                writerDeviceId = services.localDeviceId(),
+                            )
+                            app.contentResolver.openInputStream(uri)?.use { input ->
+                                val imported = vaultImport.importStream(
+                                    source = input,
+                                    plainSizeBytes = size,
+                                    mimeType = mime,
+                                    filename = displayName.take(256),
+                                    scopeType = scopeType,
+                                    scopeOwnerMemberId = if (
+                                        scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
+                                    ) {
+                                        services.localMemberId()
+                                    } else {
+                                        null
+                                    },
+                                    folderPath = folderPath,
+                                )
+                                imported.filename
+                            } ?: throw IllegalStateException("Could not open picked file")
+                        }
+                    }
+                },
                 chatSearchBackend = search@{ q ->
                     val db = services.databaseOrNull() ?: return@search emptyList()
                     val match = com.svaka.messenger.messaging.MlsMessageCoordinator.ftsMatchQuery(q) ?: return@search emptyList()
@@ -777,8 +1012,15 @@ class AppServices(
                             authSecret = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
                             displayName = android.os.Build.MODEL?.take(32)?.ifBlank { "Family device" } ?: "Family device",
                         )
-                        val host = invite.bootstrapHostHint ?: firstSiteLocalIpv4()
-                            ?: throw IllegalStateException("Invite has no host hint and local IPv4 unavailable")
+                        // Joiner vault envelope: generate + persist this device's envelope
+                        // keypair (Keystore-wrapped) before bootstrap, so sealed DEKs
+                        // delivered after enrollment can be opened immediately.
+                        envelopePrivateHandle()
+                        val discovery = com.svaka.messenger.transport.NsdDiscovery(app)
+                        val hint = invite.bootstrapHostHint?.takeIf { discovery.isUsableHostHint(it) }
+                        val peer = if (hint == null) discovery.discoverFirst() else null
+                        val host = hint ?: peer?.hostAddress ?: firstSiteLocalIpv4()
+                            ?: throw IllegalStateException("Invite has no host hint and LAN discovery found no peer")
                         val client = BootstrapClient(
                             exactQrBytes = exactBytes, joinerKeystorePubSec1 = pubSec1,
                             mlsIdentityPub = mlsPubBytes, attestationChainDer = info.attestationCertificatesDer,
@@ -786,7 +1028,7 @@ class AppServices(
                             signPoPDigest = { d -> km.signDigestP1363LowS(joinAlias, d) },
                             joinClientNonceOverride = joinNonce,
                         )
-                        Triple(client, host, invite.bootstrapPort)
+                        Triple(client, host, peer?.port ?: invite.bootstrapPort)
                     }
                 },
                 localDeviceSigner = { bytes ->
@@ -803,16 +1045,6 @@ class AppServices(
                 },
                 isFamilyInitialized = { prefs.getBoolean("family_initialized", false) },
             )
-            val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
-            // Never let Keystore persistence block startup: fall back to an ephemeral
-            // process-lifetime transport seed if wrapping is unavailable (e.g. no AndroidKeyStore
-            // provider in tests). The seed is only ever used to sign relay envelopes.
-            val transportSeed = runCatching {
-                transportStore.load()
-                    ?: Ed25519Transport.generate().privateSeed.also { transportStore.save(it) }
-            }.getOrElse {
-                Ed25519Transport.generate().privateSeed
-            }
             // Lazy native MLS client: creating it here (before genesis has generated a hardware
             // key) crashed fresh installs at startup. It is only created on first real use
             // (send/ensure-group), after a deviceId exists.
@@ -842,6 +1074,100 @@ class AppServices(
                 },
                 rosterViewProvider = { buildRosterStateFromDb(ensureDbOpen()) },
             )
+            // Calls: controller in the main process, WebRTC engine in the isolated :calls
+            // process bound lazily over Binder on first use (keeps the idle main process
+            // free of WebRTC). MLS CALL_SESSION/CALL_SIGNAL envelopes route into the
+            // controller; Telecom mirrors ringing/answer/hangup into the controller.
+            var boundCallEngine: com.svaka.messenger.ipc.CallProcessEngine? = null
+            var callBindRequested = false
+            val callEngineCallback = object : com.svaka.messenger.ipc.ICallProcessCallback.Stub() {
+                override fun onLocalIceCandidate(callSessionId: ByteArray?, peerDeviceId: ByteArray?, candidateJson: String?) {
+                    if (callSessionId != null && peerDeviceId != null && candidateJson != null) {
+                        runCatching { callController.onLocalIceCandidate(callSessionId, peerDeviceId, candidateJson) }
+                    }
+                }
+
+                override fun onLocalDescriptionCreated(callSessionId: ByteArray?, peerDeviceId: ByteArray?, sdpType: String?, sdp: String?) {
+                    if (callSessionId != null && peerDeviceId != null && sdpType != null && sdp != null) {
+                        runCatching { callController.onLocalDescription(callSessionId, peerDeviceId, sdpType, sdp) }
+                    }
+                }
+
+                override fun onPeerConnectionState(callSessionId: ByteArray?, peerDeviceId: ByteArray?, state: Int, detail: String?) {
+                    if (callSessionId != null && peerDeviceId != null) {
+                        runCatching { callController.onPeerConnectionState(callSessionId, peerDeviceId, state, detail.orEmpty()) }
+                    }
+                }
+
+                override fun onQualityStats(callSessionId: ByteArray?, peerDeviceId: ByteArray?, statsCbor: ByteArray?) = Unit
+
+                override fun onForegroundServiceStateChanged(active: Boolean, isCamera: Boolean) = Unit
+            }
+            val callConnection = object : android.content.ServiceConnection {
+                override fun onServiceConnected(name: android.content.ComponentName?, binder: android.os.IBinder?) {
+                    val remote = binder?.let { com.svaka.messenger.ipc.ICallProcess.Stub.asInterface(it) }
+                        ?: return
+                    val engine = com.svaka.messenger.ipc.AidlCallProcessEngine(remote)
+                    boundCallEngine = engine
+                    runCatching { engine.registerCallback(callEngineCallback) }
+                    runCatching { callController.onEngineReady() }
+                }
+
+                override fun onServiceDisconnected(name: android.content.ComponentName?) {
+                    boundCallEngine = null
+                    runCatching { callController.onProcessDied() }
+                }
+            }
+            callController = com.svaka.messenger.calls.CallController(
+                engineProvider = {
+                    boundCallEngine ?: run {
+                        if (!callBindRequested) {
+                            callBindRequested = true
+                            runCatching {
+                                app.bindService(
+                                    android.content.Intent(app, com.svaka.messenger.calls.CallsForegroundService::class.java),
+                                    callConnection,
+                                    Context.BIND_AUTO_CREATE,
+                                )
+                            }
+                        }
+                        null
+                    }
+                },
+                sendControl = { conversationId, kind, body ->
+                    val coordinator = liveSession.coordinator()
+                    val groupId = liveSession.ensureGroupForConversation(conversationId)
+                    coordinator.sendEnvelope(
+                        groupId,
+                        conversationId,
+                        com.svaka.messenger.messaging.AppEnvelope(
+                            msgId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                            conversationId = conversationId,
+                            senderDeviceId = services.localDeviceId(),
+                            senderMemberId = services.localMemberId(),
+                            lamportClock = coordinator.nextLamport(conversationId),
+                            replyToMsgId = null,
+                            expiresAtUnixMs = null,
+                            kind = kind,
+                            bodyBytes = body,
+                        ),
+                    )
+                },
+                localDeviceIdProvider = { services.localDeviceId() },
+                rosterProvider = { buildRosterStateFromDb(ensureDbOpen()) },
+                signByHost = { bytes -> rootKm().signP1363LowS(rootAlias, bytes) },
+                onIncomingRing = { sessionId, peerId, isVideo ->
+                    com.svaka.messenger.calls.SvakaConnectionService.ringIncoming(app, sessionId, peerId, isVideo)
+                },
+                onOutgoing = { sessionId, peerId, isVideo ->
+                    com.svaka.messenger.calls.SvakaConnectionService.placeOutgoing(app, sessionId, peerId, isVideo)
+                },
+            )
+            liveSession.onCallControl = { sender, kind, body, conv ->
+                runCatching { callController.handleControl(sender, kind, body, conv) }
+            }
+            com.svaka.messenger.calls.SvakaConnectionService.controller = callController
+            com.svaka.messenger.calls.SvakaConnectionService.registerPhoneAccount(app)
             return services
         }
 

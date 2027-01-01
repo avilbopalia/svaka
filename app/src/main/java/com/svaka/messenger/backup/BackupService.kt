@@ -1,0 +1,392 @@
+package com.svaka.messenger.backup
+
+import com.svaka.messenger.data.db.BlobEntity
+import com.svaka.messenger.data.db.BlobReferenceEntity
+import com.svaka.messenger.data.db.SealedDekEnvelopeEntity
+import com.svaka.messenger.data.db.SvakaDatabase
+import com.svaka.messenger.data.db.VaultManifestEntity
+import com.svaka.messenger.roster.ErrorCode
+import com.svaka.messenger.vault.crypto.SealedDekIntake
+import com.svaka.messenger.vault.storage.LocalBlobStore
+import com.svaka.messenger.wire.CanonicalCbor
+import com.svaka.messenger.wire.CborMapBuilder
+import com.svaka.messenger.wire.array
+import com.svaka.messenger.wire.asMap
+import com.svaka.messenger.wire.bytes
+import com.svaka.messenger.wire.nullableBytes
+import com.svaka.messenger.wire.text
+import com.svaka.messenger.wire.uint
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+
+/**
+ * Live `.svbackup` wiring over the encrypted [BackupContainer]:
+ *
+ * - Write: vault manifests (personal/shared), sealed DEK envelopes, committed blob ciphertext
+ *   (8 MiB chunks behind a per-blob meta record), lock/settings preferences, and a roster
+ *   snapshot marker. Signing uses the device transport (Ed25519) seed supplied by the caller.
+ * - Restore: records stream into [StagingSink] only; the live DB is touched exclusively in
+ *   `commitRestore()` after [BackupContainer] has authenticated the whole stream (trailer,
+ *   record hashes, AEAD EOF). The roster snapshot is never applied over live revocations.
+ */
+class BackupService(
+    private val database: SvakaDatabase,
+    private val blobStore: LocalBlobStore,
+    private val container: BackupContainer = BackupContainer(),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    fun collectRecords(settings: Map<String, String>, rosterMarker: ByteArray?): List<BackupRecordSource> {
+        val dao = database.vaultDao()
+        val records = ArrayList<BackupRecordSource>()
+
+        for (manifest in dao.allManifests()) {
+            val payload = manifest.manifestCbor.copyOf()
+            val type = if (manifest.scopeType == 2) {
+                BackupRecordType.PERSONAL_VAULT_MANIFEST
+            } else {
+                BackupRecordType.SHARED_VAULT_MANIFEST
+            }
+            records += BackupRecordSource(
+                type = type,
+                itemId = manifest.manifestHash.copyOf(),
+                sizeBytes = payload.size.toLong(),
+                openPayload = { ByteArrayInputStream(payload) },
+            )
+        }
+
+        for (sealed in dao.allSealedDeks()) {
+            val payload = CanonicalCbor.encode(
+                CborMapBuilder()
+                    .put(1, sealed.blobId)
+                    .put(2, sealed.sealedDek)
+                    .put(3, sealed.aadBytes)
+                    .put(4, sealed.sealedAtMs)
+                    .build(),
+            )
+            records += BackupRecordSource(
+                type = BackupRecordType.SEALED_DEK_ENVELOPE,
+                itemId = sha256("sealed-dek:${sealed.blobId}".toByteArray(Charsets.UTF_8)),
+                sizeBytes = payload.size.toLong(),
+                openPayload = { ByteArrayInputStream(payload) },
+            )
+        }
+
+        for (blob in dao.allBlobs()) {
+            val file = File(blobStore.committedDir, "${blob.blobId}.svblob")
+            if (!file.isFile) continue
+            val chunks = (file.length() + CHUNK_BYTES - 1) / CHUNK_BYTES
+            val metaPayload = CanonicalCbor.encode(
+                CborMapBuilder()
+                    .put(1, blob.blobId)
+                    .put(2, blob.cipherSha256)
+                    .put(3, blob.sizeBytes)
+                    .put(4, chunks)
+                    .put(5, blob.committedAtMs)
+                    .build(),
+            )
+            records += BackupRecordSource(
+                type = BackupRecordType.BLOB_CHUNK,
+                itemId = sha256("blob-meta:${blob.blobId}".toByteArray(Charsets.UTF_8)),
+                sizeBytes = metaPayload.size.toLong(),
+                openPayload = { ByteArrayInputStream(metaPayload) },
+            )
+            for (index in 0 until chunks) {
+                val start = index * CHUNK_BYTES
+                val length = minOf(CHUNK_BYTES, file.length() - start)
+                records += BackupRecordSource(
+                    type = BackupRecordType.BLOB_CHUNK,
+                    itemId = sha256(chunkIdBytes(blob.blobId, index)),
+                    sizeBytes = length,
+                    openPayload = { ChunkInput(file, start, length) },
+                )
+            }
+        }
+
+        val settingsPayload = CanonicalCbor.encode(
+            CborMapBuilder()
+                .put(
+                    1,
+                    com.svaka.messenger.wire.CborValue.Arr(
+                        settings.entries.sortedBy { it.key }.map { (k, v) ->
+                            com.svaka.messenger.wire.CborValue.Arr(
+                                listOf(
+                                    com.svaka.messenger.wire.CborValue.Text(k),
+                                    com.svaka.messenger.wire.CborValue.Text(v),
+                                ),
+                            )
+                        },
+                    ),
+                )
+                .build(),
+        )
+        records += BackupRecordSource(
+            type = BackupRecordType.SETTINGS_SELF_SYNC,
+            itemId = sha256("settings:${clock()}".toByteArray(Charsets.UTF_8)),
+            sizeBytes = settingsPayload.size.toLong(),
+            openPayload = { ByteArrayInputStream(settingsPayload) },
+        )
+
+        if (rosterMarker != null) {
+            val payload = rosterMarker.copyOf()
+            records += BackupRecordSource(
+                type = BackupRecordType.ROSTER_SNAPSHOT,
+                itemId = sha256(payload),
+                sizeBytes = payload.size.toLong(),
+                openPayload = { ByteArrayInputStream(payload) },
+            )
+        }
+        return records
+    }
+
+    fun writeBackup(
+        sink: OutputStream,
+        passphrase: ByteArray,
+        settings: Map<String, String>,
+        rosterMarker: ByteArray?,
+        transportSign: (ByteArray) -> ByteArray,
+    ): BackupWriteResult {
+        val records = collectRecords(settings, rosterMarker)
+        return container.write(
+            sink,
+            records,
+            BackupContainer.WriteOptions(
+                passphrase = passphrase,
+                scopeFlags = SCOPE_ALL,
+                transportSign = transportSign,
+            ),
+        )
+    }
+
+    fun restoreBackup(
+        source: InputStream,
+        passphrase: ByteArray,
+        expectedTransportPub: ByteArray? = null,
+        allowUnknownSigner: Boolean = true,
+        applySettings: (Map<String, String>) -> Unit = {},
+    ): BackupRestoreReport {
+        val staging = StagingSink(database, blobStore, applySettings)
+        return container.verifyBackup(source, passphrase, staging, expectedTransportPub, allowUnknownSigner)
+    }
+
+    companion object {
+        const val SCOPE_ALL = 0x0003
+        const val CHUNK_BYTES = 8L * 1024 * 1024
+        const val MAX_STAGED_BYTES = 512L * 1024 * 1024
+
+        fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+
+        fun chunkIdBytes(blobId: String, index: Long): ByteArray {
+            val prefix = "blob-chunk:$blobId:".toByteArray(Charsets.UTF_8)
+            return prefix + ByteBuffer.allocate(8).putLong(index).array()
+        }
+
+        /** Rebuilds a manifest entity from the CBOR written by VaultImportService.buildManifest. */
+        fun manifestFromCbor(cbor: ByteArray): VaultManifestEntity {
+            val map = CanonicalCbor.decodeCanonical(cbor).asMap()
+            return VaultManifestEntity(
+                fileVersionId = map.bytes(3),
+                fileId = map.bytes(2),
+                parentVersionHash = null,
+                scopeType = map.uint(10).toInt(),
+                scopeOwnerMemberId = map.nullableBytes(14),
+                folderPath = map.text(11),
+                filename = map.text(5),
+                mimeType = map.text(6),
+                plainSizeBytes = map.uint(7).toLong(),
+                cipherSizeBytes = map.uint(8).toLong(),
+                cipherSha256 = map.bytes(9),
+                blobId = map.text(4),
+                writerDeviceId = map.bytes(12),
+                createdAtMs = map.uint(13).toLong(),
+                tombstone = 0,
+                purgeAfterMs = null,
+                manifestCbor = cbor.copyOf(),
+                manifestHash = sha256(cbor),
+            )
+        }
+
+        fun sealedDekFromPayload(payload: ByteArray): SealedDekEnvelopeEntity {
+            val map = CanonicalCbor.decodeCanonical(payload).asMap()
+            return SealedDekEnvelopeEntity(
+                blobId = map.text(1),
+                sealedDek = map.bytes(2),
+                aadBytes = map.bytes(3),
+                sealedAtMs = map.uint(4).toLong(),
+            )
+        }
+
+        fun settingsFromPayload(payload: ByteArray): Map<String, String> {
+            val map = CanonicalCbor.decodeCanonical(payload).asMap()
+            val arr = map.array(1)
+            val out = LinkedHashMap<String, String>()
+            for (item in arr) {
+                val pair = (item as com.svaka.messenger.wire.CborValue.Arr).items
+                require(pair.size == 2) { "settings pair must have 2 entries" }
+                val k = (pair[0] as com.svaka.messenger.wire.CborValue.Text).value
+                val v = (pair[1] as com.svaka.messenger.wire.CborValue.Text).value
+                out[k] = v
+            }
+            return out
+        }
+    }
+
+    /** Bounded file-range stream for one blob chunk record. */
+    private class ChunkInput(private val file: File, private val start: Long, private val length: Long) : InputStream() {
+        private val delegate = FileInputStream(file).also { it.channel.position(start) }
+        private var remaining = length
+
+        override fun read(): Int {
+            if (remaining <= 0) return -1
+            val b = delegate.read()
+            if (b >= 0) remaining--
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0) return -1
+            val n = delegate.read(b, off, minOf(len.toLong(), remaining).toInt())
+            if (n > 0) remaining -= n
+            return n
+        }
+
+        override fun close() = delegate.close()
+    }
+
+    /**
+     * Restore staging sink: nothing reaches the live DB until [commitRestore], which first
+     * writes + hash-verifies blob files, then applies rows in one SQL transaction.
+     * ROSTER_SNAPSHOT records are counted but deliberately never applied (live revocations win).
+     */
+    class StagingSink(
+        private val database: SvakaDatabase,
+        private val blobStore: LocalBlobStore,
+        private val applySettings: (Map<String, String>) -> Unit,
+    ) : BackupRestoreSink {
+        private val manifests = ArrayList<VaultManifestEntity>()
+        private val sealedDeks = ArrayList<SealedDekEnvelopeEntity>()
+        private val blobMetas = LinkedHashMap<String, BlobEntity>()
+        private val blobChunks = HashMap<String, MutableMap<Long, ByteArray>>()
+        private var settings: Map<String, String> = emptyMap()
+        private var stagedBytes = 0L
+        private var rosterSnapshotsSeen = 0
+
+        override fun beginRestore(header: BackupHeader) = Unit
+
+        override fun writeRecord(type: BackupRecordType, itemId: ByteArray, payload: ByteArray, recordIndex: Long) {
+            stagedBytes += payload.size
+            check(stagedBytes <= MAX_STAGED_BYTES) { "backup staging exceeds ${MAX_STAGED_BYTES} bytes" }
+            when (type) {
+                BackupRecordType.PERSONAL_VAULT_MANIFEST, BackupRecordType.SHARED_VAULT_MANIFEST ->
+                    manifests += manifestFromCbor(payload)
+
+                BackupRecordType.SEALED_DEK_ENVELOPE -> sealedDeks += sealedDekFromPayload(payload)
+
+                BackupRecordType.SETTINGS_SELF_SYNC -> settings = settingsFromPayload(payload)
+
+                BackupRecordType.BLOB_CHUNK -> {
+                    val meta = runCatching {
+                        val map = CanonicalCbor.decodeCanonical(payload).asMap()
+                        val blobId = map.text(1)
+                        require(itemIdMatchesMeta(itemId, blobId)) { "blob meta itemId mismatch" }
+                        BlobEntity(
+                            blobId = blobId,
+                            cipherSha256 = map.bytes(2),
+                            sizeBytes = map.uint(3).toLong(),
+                            committedAtMs = map.uint(5).toLong(),
+                        )
+                    }.getOrNull()
+                    if (meta != null) {
+                        blobMetas[meta.blobId] = meta
+                        blobChunks.getOrPut(meta.blobId) { HashMap() }
+                    } else {
+                        // Data chunk: find owning blob meta by chunk item id.
+                        val owner = blobMetas.keys.firstOrNull { blobId ->
+                            sha256(chunkIdBytes(blobId, recordIndexHint(itemId, blobId))).contentEquals(itemId)
+                        } ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob chunk without meta")
+                        val chunks = blobChunks.getOrPut(owner) { HashMap() }
+                        val index = chunks.size.toLong()
+                        check(sha256(chunkIdBytes(owner, index)).contentEquals(itemId)) {
+                            "blob chunk index mismatch"
+                        }
+                        chunks[index] = payload.copyOf()
+                    }
+                }
+
+                BackupRecordType.ROSTER_SNAPSHOT -> rosterSnapshotsSeen++
+
+                BackupRecordType.MESSAGE_HISTORY -> Unit // authenticated/staged; not applied by this sink
+            }
+        }
+
+        private fun itemIdMatchesMeta(itemId: ByteArray, blobId: String): Boolean =
+            sha256("blob-meta:$blobId".toByteArray(Charsets.UTF_8)).contentEquals(itemId)
+
+        private fun recordIndexHint(itemId: ByteArray, blobId: String): Long {
+            var index = 0L
+            while (!sha256(chunkIdBytes(blobId, index)).contentEquals(itemId) && index < 1_000_000L) index++
+            return index
+        }
+
+        override fun commitRestore() {
+            // 1) Write + verify blob files before any DB mutation.
+            val written = ArrayList<File>()
+            try {
+                for ((blobId, entity) in blobMetas) {
+                    val chunks = blobChunks[blobId] ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob $blobId has no chunks")
+                    val ordered = chunks.entries.sortedBy { it.key }
+                    require(ordered.map { it.key } == (0 until ordered.size).map { it.toLong() }) { "blob $blobId chunk gap" }
+                    val target = File(blobStore.committedDir, "$blobId.svblob")
+                    if (!target.isFile) {
+                        target.createNewFile()
+                    }
+                    written += target
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var total = 0L
+                    target.outputStream().use { out ->
+                        for ((_, bytes) in ordered) {
+                            out.write(bytes)
+                            digest.update(bytes)
+                            total += bytes.size
+                        }
+                    }
+                    require(total == entity.sizeBytes) { "blob $blobId size mismatch" }
+                    require(digest.digest().contentEquals(entity.cipherSha256)) { "blob $blobId SHA-256 mismatch" }
+                }
+            } catch (e: Exception) {
+                written.forEach { runCatching { it.delete() } }
+                throw e
+            }
+            // 2) One SQL transaction for all rows.
+            database.runInTransaction {
+                val dao = database.vaultDao()
+                for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
+                for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
+                for (manifest in manifests) {
+                    dao.insertManifestIfAbsent(manifest)
+                    dao.insertBlobReferenceIfAbsent(
+                        BlobReferenceEntity(
+                            SealedDekIntake.OWNER_VAULT_MANIFEST,
+                            manifest.fileId,
+                            manifest.blobId,
+                            manifest.createdAtMs,
+                        ),
+                    )
+                }
+            }
+            if (settings.isNotEmpty()) applySettings(settings)
+        }
+
+        override fun abortRestore() {
+            manifests.clear()
+            sealedDeks.clear()
+            blobMetas.clear()
+            blobChunks.clear()
+            settings = emptyMap()
+        }
+    }
+}

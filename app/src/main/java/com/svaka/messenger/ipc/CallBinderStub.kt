@@ -9,6 +9,8 @@ interface CallProcessEngine {
 
     fun createOffer(callSessionId: ByteArray, peerDeviceId: ByteArray)
 
+    fun createAnswer(callSessionId: ByteArray, peerDeviceId: ByteArray)
+
     fun applyRemoteSdp(callSessionId: ByteArray, peerDeviceId: ByteArray, sdpType: String, sdp: String)
 
     fun addRemoteIceCandidate(callSessionId: ByteArray, peerDeviceId: ByteArray, candidateJson: String)
@@ -48,6 +50,13 @@ class CallBinderStub(
         IpcGate.requireExactBytes(callSessionId, 16, "callSessionId")
         IpcGate.requireExactBytes(peerDeviceId, 32, "peerDeviceId")
         engine.createOffer(callSessionId!!, peerDeviceId!!)
+    }
+
+    override fun createAnswer(callSessionId: ByteArray?, peerDeviceId: ByteArray?) {
+        IpcGate.enforceSelf(context, callingUidProvider())
+        IpcGate.requireExactBytes(callSessionId, 16, "callSessionId")
+        IpcGate.requireExactBytes(peerDeviceId, 32, "peerDeviceId")
+        engine.createAnswer(callSessionId!!, peerDeviceId!!)
     }
 
     override fun applyRemoteSdp(callSessionId: ByteArray?, peerDeviceId: ByteArray?, sdpType: String?, sdp: String?) {

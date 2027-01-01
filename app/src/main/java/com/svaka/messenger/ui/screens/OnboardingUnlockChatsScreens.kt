@@ -51,6 +51,8 @@ import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.ui.viewmodel.ConversationUiAction
 import com.svaka.messenger.ui.viewmodel.ConversationViewModel
 import com.svaka.messenger.ui.viewmodel.OnboardingViewModel
+import com.svaka.messenger.vault.media.VaultDataSourceRegistry
+import com.svaka.messenger.vault.media.VaultDecryptingDataSource
 import com.svaka.messenger.vault.media.VoiceNoteRecorder
 import kotlinx.coroutines.delay
 
@@ -274,6 +276,10 @@ fun ConversationScreen(
     onGroupInfo: () -> Unit,
     onAttachUri: (Uri) -> Unit = {},
     onVoiceRecorded: (java.io.File, Long) -> Unit = { _, _ -> },
+    onCall: () -> Unit = {},
+    openPlaintextForBlob: (String) -> java.io.InputStream? = { null },
+    mediaRegistry: VaultDataSourceRegistry? = null,
+    onOpenImage: (String) -> Unit = {},
 ) {
     val state by vm.uiState.collectAsState()
     val paging = vm.pagingItems.collectAsLazyPagingItems()
@@ -284,6 +290,44 @@ fun ConversationScreen(
     var voiceError by remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.DisposableEffect(voiceRecorder) {
         onDispose { voiceRecorder.cancel() }
+    }
+    // Voice-note playback streams decrypted audio in RAM via VaultDecryptingDataSource;
+    // no plaintext temp file is ever created. Released when leaving the conversation.
+    var playingBlobId by remember { mutableStateOf<String?>(null) }
+    val voicePlayer = remember(recorderContext, mediaRegistry) {
+        androidx.media3.exoplayer.ExoPlayer.Builder(recorderContext)
+            .setMediaSourceFactory(
+                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                    VaultDecryptingDataSource.factoryFor(
+                        openPlaintext = { blobId ->
+                            openPlaintextForBlob(blobId) ?: throw java.io.IOException("vault locked or blob unavailable")
+                        },
+                        registry = mediaRegistry,
+                    ),
+                ),
+            ).build()
+    }
+    androidx.compose.runtime.DisposableEffect(voicePlayer) {
+        onDispose {
+            voicePlayer.release()
+            mediaRegistry?.closeAllOnLock()
+        }
+    }
+
+    fun toggleVoicePlayback(blobId: String, mime: String?) {
+        if (playingBlobId == blobId && voicePlayer.isPlaying) {
+            voicePlayer.pause()
+            playingBlobId = null
+            return
+        }
+        val item = androidx.media3.common.MediaItem.Builder()
+            .setUri("svakavault://blob/$blobId")
+            .setMimeType(mime ?: "audio/mp4")
+            .build()
+        voicePlayer.setMediaItem(item)
+        voicePlayer.prepare()
+        voicePlayer.play()
+        playingBlobId = blobId
     }
     androidx.compose.runtime.LaunchedEffect(recording) {
         while (recording) {
@@ -323,6 +367,7 @@ fun ConversationScreen(
     }
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
         GraphiteTopBar(title = state.title, onBack = onBack) {
+            SquareButton("Call", onClick = onCall)
             SquareButton("Info", onClick = onGroupInfo)
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -351,9 +396,32 @@ fun ConversationScreen(
                             Text(item.senderName, color = GraphiteColors.TextSecondary, fontSize = 11.sp)
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                if (item.deleted) "Message deleted (best-effort on synced devices)" else item.text ?: "[${item.kind} attachment]",
+                                if (item.deleted) {
+                                    "Message deleted (best-effort on synced devices)"
+                                } else {
+                                    item.text ?: item.attachmentName ?: "[${item.kind} attachment]"
+                                },
                                 color = GraphiteColors.TextPrimary, fontSize = 16.sp,
                             )
+                            if (!item.deleted && item.kind == 4 && item.blobId != null) {
+                                Spacer(Modifier.height(4.dp))
+                                val secs = (item.voiceDurationMs ?: 0L) / 1000
+                                SquareButton(
+                                    if (playingBlobId == item.blobId && voicePlayer.isPlaying) {
+                                        "Pause voice note (${secs}s)"
+                                    } else {
+                                        "Play voice note (${secs}s)"
+                                    },
+                                    onClick = { toggleVoicePlayback(item.blobId, item.attachmentMime) },
+                                )
+                            }
+                            if (!item.deleted && item.blobId != null && item.attachmentMime?.startsWith("image/") == true) {
+                                Spacer(Modifier.height(4.dp))
+                                SquareButton(
+                                    "View image",
+                                    onClick = { onOpenImage(item.blobId) },
+                                )
+                            }
                             if (item.isOutgoing && item.deliveryLabel.isNotEmpty()) {
                                 Text(item.deliveryLabel, color = GraphiteColors.TextSecondary, fontSize = 11.sp)
                             }

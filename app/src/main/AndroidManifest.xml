@@ -80,6 +80,16 @@
             android:process=":calls"
             android:foregroundServiceType="microphone|camera" />
 
+        <!-- Self-managed Telecom connection service (no CallLog, no default-dialer role). -->
+        <service
+            android:name=".calls.SvakaConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>
+
         <!-- Transient WebRTC DataChannel sync in isolated :syncnet process (never opens DB). -->
         <service
             android:name=".sync.SyncNetProcessService"

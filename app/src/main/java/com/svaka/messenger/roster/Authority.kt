@@ -99,6 +99,10 @@ class RosterStateView(
         return m.status == MemberStatus.ACTIVE && m.role.isAdmin
     }
 
+    fun activeDevices(): List<RosterDeviceView> = devicesByKey.values.filter {
+        it.status == DeviceStatus.ACTIVE && member(it.memberId)?.status == MemberStatus.ACTIVE
+    }.sortedBy { hexKey(it.deviceId) }
+
     fun activeDevicesOf(memberId: ByteArray): List<RosterDeviceView> = devicesByKey.values.filter {
         it.status == DeviceStatus.ACTIVE && MessageDigest.isEqual(it.memberId, memberId) &&
             member(it.memberId)?.status == MemberStatus.ACTIVE

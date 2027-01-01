@@ -2,6 +2,7 @@ package com.svaka.messenger.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +22,18 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -51,6 +56,7 @@ import com.svaka.messenger.ui.viewmodel.SecurityCenterViewModel
 import com.svaka.messenger.ui.viewmodel.SettingsViewModel
 import com.svaka.messenger.ui.viewmodel.VaultUiState
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 private fun settingsFieldColors() = TextFieldDefaults.colors()
@@ -168,16 +174,162 @@ fun VaultItemScreen(versionIdHex: String, onBack: () -> Unit, onOpenViewer: (Str
 }
 
 @Composable
-fun ViewerScreen(blobId: String, lockState: AppLockState, onClose: () -> Unit) {
-    // Close viewer + FDs immediately when vault/app lock triggers (Algorithm F, route guard).
+fun ViewerScreen(
+    blobId: String,
+    lockState: AppLockState,
+    onClose: () -> Unit,
+    openPlaintextForBlob: (String) -> java.io.InputStream? = { null },
+) {
+    var bitmap by remember(blobId) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var loadFailed by remember(blobId) { mutableStateOf(false) }
+    // Close viewer + FDs immediately when vault/app lock triggers (Algorithm F, route guard);
+    // the decoded bitmap lives only in RAM and is recycled on lock/dispose.
     LaunchedEffect(lockState) {
-        if (lockState != AppLockState.FULLY_UNLOCKED) onClose()
+        if (lockState != AppLockState.FULLY_UNLOCKED) {
+            bitmap?.recycle()
+            bitmap = null
+            onClose()
+        }
+    }
+    LaunchedEffect(blobId, lockState) {
+        if (lockState != AppLockState.FULLY_UNLOCKED) return@LaunchedEffect
+        loadFailed = false
+        val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val stream = openPlaintextForBlob(blobId) ?: return@runCatching null
+                stream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        require(total <= MAX_IMAGE_BYTES) { "image exceeds viewer memory cap" }
+                        out.write(buf, 0, n)
+                    }
+                    val bytes = out.toByteArray()
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+            }.getOrNull()
+        }
+        bitmap = decoded
+        loadFailed = decoded == null
+    }
+    DisposableEffect(blobId) {
+        onDispose {
+            bitmap?.recycle()
+            bitmap = null
+        }
     }
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
         GraphiteTopBar("Secure viewer — zero plaintext on disk", onBack = onClose)
         Text("Blob: $blobId", color = GraphiteColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        FlatPanel(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
-            Text("PDFs render from anonymous RAM memfd via PdfRenderer; images/media decrypt via stream DataSource. Closes automatically on lock.", color = GraphiteColors.TextPrimary, fontSize = 13.sp)
+        val current = bitmap
+        if (current != null) {
+            Image(
+                bitmap = current.asImageBitmap(),
+                contentDescription = "Vault image",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.padding(16.dp).fillMaxWidth().weight(1f, fill = false),
+            )
+        } else {
+            FlatPanel(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+                Text(
+                    if (loadFailed) {
+                        "Could not render this blob as an image (PDFs use the memfd PdfRenderer; media plays via the decrypting DataSource)."
+                    } else {
+                        "Decrypting…"
+                    },
+                    color = GraphiteColors.TextPrimary, fontSize = 13.sp,
+                )
+            }
+        }
+        Text("Closes automatically on lock; no plaintext touches disk.", color = GraphiteColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+    }
+}
+
+private const val MAX_IMAGE_BYTES = 32 * 1024 * 1024
+
+/**
+ * Encrypted `.svbackup` create/restore via SAF (no broad storage permission). The passphrase
+ * is held only in transient composable state and zeroized after each operation; restore is
+ * staging-authenticated before any live rows change (see BackupService).
+ */
+@Composable
+fun BackupScreen(
+    onBack: () -> Unit,
+    onCreateBackup: suspend (android.net.Uri, ByteArray) -> Result<Long>,
+    onRestoreBackup: suspend (android.net.Uri, ByteArray) -> Result<Long>,
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun runAction(uri: android.net.Uri, action: suspend (android.net.Uri, ByteArray) -> Result<Long>, label: String) {
+        val pass = passphrase.toByteArray(Charsets.UTF_8)
+        if (pass.size < 12) {
+            status = "Backup passphrase must be at least 12 characters"
+            pass.fill(0)
+            return
+        }
+        busy = true
+        scope.launch {
+            val r = try {
+                action(uri, pass)
+            } finally {
+                pass.fill(0)
+            }
+            busy = false
+            passphrase = ""
+            status = r.fold(
+                onSuccess = { "$label complete ($it unit(s))" },
+                onFailure = { "$label failed: ${it.message?.take(100)}" },
+            )
+        }
+    }
+
+    val createLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        uri?.let { runAction(it, onCreateBackup, "Backup") }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { runAction(it, onRestoreBackup, "Restore") }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
+        GraphiteTopBar("Backup & restore (.svbackup)", onBack = onBack)
+        Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+            Text(
+                "Encrypted with Argon2id + AES-GCM-Tink. Store the file offline; losing the passphrase means losing the backup. Restore never overwrites live roster revocations.",
+                color = GraphiteColors.TextSecondary, fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                value = passphrase,
+                onValueChange = { passphrase = it.take(256) },
+                label = { Text("Backup passphrase (min 12 chars)") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(16.dp))
+            SquareButton(
+                if (busy) "Working…" else "Create encrypted backup",
+                onClick = { createLauncher.launch("svaka-backup.svbackup") },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            SquareButton(
+                "Restore from backup file",
+                onClick = { restoreLauncher.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            status?.let {
+                Spacer(Modifier.height(16.dp))
+                Text(it, color = GraphiteColors.TextPrimary, fontSize = 13.sp)
+            }
         }
     }
 }

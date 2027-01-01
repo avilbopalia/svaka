@@ -28,10 +28,14 @@ object NavRoutes {
     const val DEVICE_DETAIL_PATTERN = "device_detail/{deviceIdHex}"
     const val SECURITY_CENTER = "security_center"
     const val SETTINGS = "settings"
+    const val BACKUP = "backup"
+    const val CALL_PATTERN = "call/{conversationIdHex}"
 
     fun conversation(idHex: String) = "conversation/$idHex"
 
     fun groupInfo(idHex: String) = "group_info/$idHex"
+
+    fun call(idHex: String) = "call/$idHex"
 
     fun vaultFolder(scope: Int, folderId: String) = "vault_folder/$scope/$folderId"
 
@@ -41,8 +45,8 @@ object NavRoutes {
 
     fun deviceDetail(deviceIdHex: String) = "device_detail/$deviceIdHex"
 
-    private val EXACT_SECURE = setOf(UNLOCK, INVITE_CREATE, INVITE_SAS, ONBOARDING)
-    private val SECURE_PREFIXES = listOf("group_info/", "viewer/", "device_detail/")
+    private val EXACT_SECURE = setOf(UNLOCK, INVITE_CREATE, INVITE_SAS, ONBOARDING, BACKUP)
+    private val SECURE_PREFIXES = listOf("group_info/", "viewer/", "device_detail/", "call/")
 
     /** Routes carrying QR secrets, SAS words, safety fingerprints, keys or decrypted media. */
     fun isSecureRoute(route: String?): Boolean {

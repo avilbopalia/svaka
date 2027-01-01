@@ -20,6 +20,8 @@ import com.svaka.messenger.roster.QrInvite
 import com.svaka.messenger.security.lock.AppLockState
 import com.svaka.messenger.ui.components.SquareButton
 import com.svaka.messenger.ui.screens.AssetDocumentScreen
+import com.svaka.messenger.ui.screens.BackupScreen
+import com.svaka.messenger.ui.screens.CallScreen
 import com.svaka.messenger.ui.screens.ChatsScreen
 import com.svaka.messenger.ui.screens.ConversationScreen
 import com.svaka.messenger.ui.screens.DeviceDetailScreen
@@ -152,6 +154,10 @@ fun AppNavHost(
                     onVoiceRecorded = { file, durationMs ->
                         convScope.launch { services.importVoiceNoteFile(hex, file, durationMs) }
                     },
+                    onCall = { navController.navigate(NavRoutes.call(hex)) },
+                    openPlaintextForBlob = { blobId -> services.openPlaintextForBlob(blobId) },
+                    mediaRegistry = services.mediaDataSourceRegistry,
+                    onOpenImage = { blobId -> navController.navigate(NavRoutes.viewer(blobId)) },
                 )
             }
         }
@@ -254,6 +260,7 @@ fun AppNavHost(
             ViewerScreen(
                 blobId = blobId, lockState = lockState,
                 onClose = { navController.popBackStack() },
+                openPlaintextForBlob = { services.openPlaintextForBlob(it) },
             )
         }
 
@@ -305,13 +312,30 @@ fun AppNavHost(
             SettingsScreen(
                 vm = settingsVm,
                 onRequestBiometric = { title, cb -> activityBiometric(title, cb) },
-                onBackup = { navController.navigate(NavRoutes.vaultFolder(1, "backups")) },
+                onBackup = { navController.navigate(NavRoutes.BACKUP) },
                 onOfflineSync = { navController.navigate(NavRoutes.vaultFolder(2, "offline-sync")) },
                 onOfflineHelp = { navController.navigate("doc/HELP") },
                 onLicenses = { navController.navigate("doc/NOTICES") },
                 onBack = { navController.popBackStack() },
                 storageInfo = "Storage: encrypted SQLCipher DB + .svblob blobs",
                 nativeInfo = services.nativeSummary(),
+            )
+        }
+
+        composable(
+            route = NavRoutes.CALL_PATTERN,
+            arguments = listOf(navArgument("conversationIdHex") { type = NavType.StringType }),
+        ) { entry ->
+            val hex = entry.arguments?.getString("conversationIdHex") ?: ""
+            val callVm = remember(hex, lockState) { services.callVm(hex) }
+            CallScreen(vm = callVm, onBack = { navController.popBackStack() })
+        }
+
+        composable(NavRoutes.BACKUP) {
+            BackupScreen(
+                onBack = { navController.popBackStack() },
+                onCreateBackup = { uri, pass -> services.createBackupToUri(uri, pass) },
+                onRestoreBackup = { uri, pass -> services.restoreBackupFromUri(uri, pass) },
             )
         }
 

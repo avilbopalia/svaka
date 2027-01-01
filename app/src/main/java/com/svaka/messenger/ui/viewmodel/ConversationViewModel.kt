@@ -10,6 +10,8 @@ import androidx.paging.cachedIn
 import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.MessagingDao
 import com.svaka.messenger.messaging.DeliveryState
+import com.svaka.messenger.messaging.FileMetaPayload
+import com.svaka.messenger.messaging.VoiceNoteMetaPayload
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +32,11 @@ data class UiMessageRow(
     val deliveryLabel: String,
     val deleted: Boolean,
     val expiresAtMs: Long?,
+    /** Decoded FILE_META/VOICE_NOTE_META payload fields (null for plain text rows). */
+    val blobId: String? = null,
+    val attachmentName: String? = null,
+    val attachmentMime: String? = null,
+    val voiceDurationMs: Long? = null,
 )
 
 /** Exact scalar UI state contract (§8.9). Paging stream is exposed separately on [ConversationViewModel.pagingItems]. */
@@ -78,6 +85,31 @@ interface ConversationBackend {
     suspend fun acknowledgeSafety(conversationId: ByteArray): Result<Unit>
 }
 
+// AppEnvelopeKind wire values for attachment meta rows (FILE_META=2, VOICE_NOTE_META=4).
+private fun attachmentBlobId(row: MessageEntity): String? = when (row.kind) {
+    2 -> runCatching { row.payloadCbor?.let { FileMetaPayload.decode(it).blobId } }.getOrNull()
+    4 -> runCatching { row.payloadCbor?.let { VoiceNoteMetaPayload.decode(it).blobId } }.getOrNull()
+    else -> null
+}
+
+private fun attachmentName(row: MessageEntity): String? = when (row.kind) {
+    2 -> runCatching { row.payloadCbor?.let { FileMetaPayload.decode(it).filename } }.getOrNull()
+    4 -> "Voice note"
+    else -> null
+}
+
+private fun attachmentMime(row: MessageEntity): String? = when (row.kind) {
+    2 -> runCatching { row.payloadCbor?.let { FileMetaPayload.decode(it).mimeType } }.getOrNull()
+    4 -> runCatching { row.payloadCbor?.let { VoiceNoteMetaPayload.decode(it).mimeType } }.getOrNull()
+    else -> null
+}
+
+private fun attachmentVoiceDurationMs(row: MessageEntity): Long? = if (row.kind == 4) {
+    runCatching { row.payloadCbor?.let { VoiceNoteMetaPayload.decode(it).durationMs } }.getOrNull()
+} else {
+    null
+}
+
 class RoomConversationPagingSource(
     private val dao: MessagingDao,
     private val conversationId: ByteArray,
@@ -107,6 +139,10 @@ class RoomConversationPagingSource(
                 },
                 deleted = row.deletedMarker != 0,
                 expiresAtMs = row.expiresAtMs,
+                blobId = attachmentBlobId(row),
+                attachmentName = attachmentName(row),
+                attachmentMime = attachmentMime(row),
+                voiceDurationMs = attachmentVoiceDurationMs(row),
             )
         }
         LoadResult.Page(

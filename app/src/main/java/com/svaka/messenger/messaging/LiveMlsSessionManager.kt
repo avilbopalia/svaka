@@ -34,6 +34,10 @@ class LiveMlsSessionManager(
     private var handle: MlsClientHandle? = null
     private var coordinatorRef: MlsMessageCoordinator? = null
 
+    /** Set by the calls layer after construction; invoked for incoming CALL_SESSION/CALL_SIGNAL. */
+    @Volatile
+    var onCallControl: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null
+
     @Synchronized
     fun ensureHandle(): MlsClientHandle {
         handle?.let { return it }
@@ -57,6 +61,9 @@ class LiveMlsSessionManager(
             rosterView = rosterViewProvider,
             clock = clock,
             random = random,
+            onCallControl = { sender, kind, body, conv ->
+                onCallControl?.invoke(sender, kind, body, conv)
+            },
         )
         coordinatorRef = c
         return c
