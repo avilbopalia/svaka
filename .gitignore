@@ -39,3 +39,6 @@ __pycache__/
 /THIRD_PARTY_NOTICES.md
 signing.properties
 /keystore/
+
+# CodeGraph local index
+.codegraph/

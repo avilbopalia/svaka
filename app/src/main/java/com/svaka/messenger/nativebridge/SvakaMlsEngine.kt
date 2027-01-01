@@ -381,7 +381,8 @@ class SvakaMlsEngine {
         val epoch = r.ulong()
         val version = r.long()
         val commitSeq = r.long()
-        val commitHash = r.bytes(32)
+        // Rust encode_meta writes the 32-byte hash raw (no length prefix).
+        val commitHash = r.rawBytes(32)
         val n = r.int()
         require(n in 0..4096) { "invalid leaf count" }
         val leaves = ArrayList<ByteArray>(n)
@@ -399,7 +400,7 @@ class SvakaMlsEngine {
         val nextVersion = r.long()
         val epoch = r.ulong()
         val commitSeq = if (r.byte() != 0) r.long() else null
-        val commitHash = if (r.byte() != 0) r.bytes(32) else null
+        val commitHash = if (r.byte() != 0) r.rawBytes(32) else null
         val before = r.byteList(4096, DEVICE_ID_BYTES)
         val after = r.byteList(4096, DEVICE_ID_BYTES)
         val decodedCount = r.int()
@@ -412,7 +413,7 @@ class SvakaMlsEngine {
                     senderLeafIndex = r.int().toUInt(),
                     senderDeviceId = r.bytes(DEVICE_ID_BYTES),
                     plaintextBytes = r.bytes(MAX_FRAME_BYTES),
-                    mlsCiphertextHash = r.bytes(32),
+                    mlsCiphertextHash = r.rawBytes(32),
                 )
         }
         val artifactCount = r.int()
@@ -427,7 +428,7 @@ class SvakaMlsEngine {
         val state = r.bytes(MAX_STATE_BYTES)
         val consumed = r.byteList(1024, 64)
         val merged = r.byte() != 0
-        val selfHash = if (r.byte() != 0) r.bytes(32) else null
+        val selfHash = if (r.byte() != 0) r.rawBytes(32) else null
         val selfWire = if (r.byte() != 0) r.bytes(MAX_FRAME_BYTES) else null
         r.requireEnd()
         return StagedOutcome(
@@ -502,6 +503,14 @@ private class Reader(private val data: ByteArray) {
         if (n < 0 || n > max || n > SvakaMlsEngine.MAX_ABSOLUTE_BYTES) {
             throw MlsBridgeException(3009, "response field exceeds cap")
         }
+        need(n)
+        val out = data.copyOfRange(pos, pos + n)
+        pos += n
+        return out
+    }
+
+    /** Reads exactly [n] raw bytes with no length prefix (Rust `extend_from_slice` hash fields). */
+    fun rawBytes(n: Int): ByteArray {
         need(n)
         val out = data.copyOfRange(pos, pos + n)
         pos += n

@@ -11,6 +11,7 @@ import com.svaka.messenger.vault.pdf.VaultFdRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -63,10 +64,11 @@ class SqlCipherAndMemfdPdfInstrumentedTest {
             wrongKey.fill(0)
         }
 
-        // Correct key still present check above only wrong key rejected; reopen with saved copy.
+        // Correct key reopens the same file and still reads the inserted row
+        // (proves the wrong-key attempt above did not delete/recreate the database).
         val savedCopy = originalKeyCopy
         val reopenDb = SvakaDatabaseFactory.openEncrypted(ctx, savedCopy, dbName)
-        assertTrue(reopenDb.rosterDao().familyMeta() == null || true) // family_meta empty in this test; query executes
+        assertNotNull(reopenDb.mlsDao().conversation(convId))
         reopenDb.close()
         savedCopy.fill(0)
     }
@@ -109,8 +111,11 @@ class SqlCipherAndMemfdPdfInstrumentedTest {
         // FD count must not leak beyond baseline (+/- 2 allowance for runtime background handles).
         assertTrue("FD count leaked: before=$beforeFdCount after=$afterFdCount", afterFdCount <= beforeFdCount + 2)
         // No plaintext PDF files written to app files/cache directories.
-        val leakedPdfs = (ctx.filesDir.listFiles()?.toList() ?: emptyList()) +
-            (ctx.cacheDir.listFiles()?.toList() ?: emptyList()).filter { it.extension.equals("pdf", ignoreCase = true) }
+        val leakedPdfs = (ctx.filesDir.listFiles()?.toList() ?: emptyList()).filter {
+            it.isFile && it.extension.equals("pdf", ignoreCase = true)
+        } + (ctx.cacheDir.listFiles()?.toList() ?: emptyList()).filter {
+            it.isFile && it.extension.equals("pdf", ignoreCase = true)
+        }
         assertTrue(leakedPdfs.isEmpty())
     }
 

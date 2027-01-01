@@ -72,7 +72,6 @@ fun AppNavHost(
     val inviteVm = remember { services.inviteVm() }
     val unlockVm = remember { services.unlockVm() }
     val settingsVm = remember { services.settingsVm() }
-    val familyVm = remember { services.familyVm() }
     val bridge = services.enrollmentBridge
     val bridgeStatus by bridge.statusText.collectAsState()
 
@@ -259,6 +258,7 @@ fun AppNavHost(
         }
 
         composable(NavRoutes.FAMILY) {
+            val familyVm = remember { services.familyVm() }
             FamilyScreen(
                 vm = familyVm,
                 onOpenDevice = { hex -> navController.navigate(NavRoutes.deviceDetail(hex)) },
@@ -272,6 +272,7 @@ fun AppNavHost(
             route = NavRoutes.DEVICE_DETAIL_PATTERN,
             arguments = listOf(navArgument("deviceIdHex") { type = NavType.StringType }),
         ) { entry ->
+            val familyVm = remember { services.familyVm() }
             val devHex = entry.arguments?.getString("deviceIdHex") ?: ""
             DeviceDetailScreen(
                 deviceIdHex = devHex,

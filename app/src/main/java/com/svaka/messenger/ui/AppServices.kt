@@ -654,7 +654,13 @@ class AppServices(
                                 System.currentTimeMillis(), SecurityEventType.DEVICE_ADDED, devId, memberId,
                             ) { msg -> km.signP1363LowS(rootAlias, msg) },
                         )
-                        prefs.edit().putBoolean("family_initialized", true).apply()
+                        prefs.edit()
+                            .putBoolean("family_initialized", true)
+                            .putString(
+                                "local_member_id_hex",
+                                memberId.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+                            )
+                            .apply()
                         g
                     }
                 },
@@ -737,8 +743,10 @@ class AppServices(
                     runCatching { P256.deviceId(rootPublicSec1(rootKm())) }.getOrDefault(ByteArray(32))
                 },
                 localMemberId = {
-                    val db = services.databaseOrNull()
-                    db?.rosterDao()?.members()?.firstOrNull { it.role == MemberRole.FOUNDING_ADMIN.wire }?.memberId ?: ByteArray(16)
+                    // Preferences only — never query Room from this provider: it is invoked
+                    // during composition (FamilyViewModel creation) on the main thread.
+                    val hex = prefs.getString("local_member_id_hex", null)
+                    if (!hex.isNullOrBlank()) hexToBytes(hex) ?: ByteArray(16) else ByteArray(16)
                 },
                 isFamilyInitialized = { prefs.getBoolean("family_initialized", false) },
             )
