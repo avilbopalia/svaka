@@ -5,7 +5,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_BIN="$(rustup which cargo --toolchain 1.98.1)"
 export RUSTC="$(rustup which rustc --toolchain 1.98.1)"
 NDK="${ANDROID_NDK_HOME:-/Users/AViL/Library/Android/sdk/ndk/28.2.13676358}"
-HOST_TAG="darwin-x86_64"
+case "$(uname -s)" in
+  Darwin) HOST_TAG="darwin-x86_64" ;;
+  Linux) HOST_TAG="linux-x86_64" ;;
+  *) echo "Unsupported host OS: $(uname -s)" >&2; exit 2 ;;
+esac
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 OUT="$ROOT/app/build/generated/jniLibs"
 mkdir -p "$OUT"

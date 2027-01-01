@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,6 +10,14 @@ plugins {
     alias(libs.plugins.kover)
     alias(libs.plugins.detekt)
     alias(libs.plugins.ktlint)
+}
+
+// Release signing is opt-in via a git-ignored signing.properties (see
+// signing.properties.example). Without it, release builds are unsigned.
+val signingProps = Properties()
+val signingPropsFile = rootProject.file("signing.properties")
+if (signingPropsFile.exists()) {
+    signingPropsFile.inputStream().use { signingProps.load(it) }
 }
 
 val skippRust = (project.findProperty("skipRust") as String?)?.equals("true", ignoreCase = true) == true
@@ -34,6 +43,17 @@ android {
         buildConfigField("boolean", "QA_HOOKS", "false")
     }
 
+    signingConfigs {
+        if (signingPropsFile.exists()) {
+            create("release") {
+                storeFile = file(signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".dev"
@@ -51,13 +71,14 @@ android {
             buildConfigField("boolean", "QA_HOOKS", "true")
         }
         release {
+            if (signingPropsFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             isDebuggable = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             buildConfigField("boolean", "QA_HOOKS", "false")
-            // Release signing is injected by the private maintainer environment. Without it,
-            // assembleRelease still produces an unsigned APK suitable for CI gates (never ship).
         }
     }
 

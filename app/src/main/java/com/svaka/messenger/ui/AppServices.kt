@@ -2,7 +2,10 @@ package com.svaka.messenger.ui
 
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
+import com.google.crypto.tink.CleartextKeysetHandle
+import com.google.crypto.tink.KeysetHandle
 import com.svaka.messenger.crypto.Ed25519Transport
 import com.svaka.messenger.crypto.P256
 import com.svaka.messenger.data.db.DeviceEntity
@@ -13,6 +16,7 @@ import com.svaka.messenger.enrollment.BootstrapClient
 import com.svaka.messenger.enrollment.BootstrapServerSession
 import com.svaka.messenger.enrollment.EnrollmentSessionBridge
 import com.svaka.messenger.enrollment.JoinerNetworkTuple
+import com.svaka.messenger.messaging.LiveMlsSessionManager
 import com.svaka.messenger.nativebridge.NativeCore
 import com.svaka.messenger.roster.EnrollmentCommitInput
 import com.svaka.messenger.roster.FamilyGenesis
@@ -30,6 +34,7 @@ import com.svaka.messenger.roster.SecurityAuditRecord
 import com.svaka.messenger.roster.SecurityEventType
 import com.svaka.messenger.security.keystore.DeviceRootKeyManager
 import com.svaka.messenger.security.keystore.KeystoreDbKeyWrapper
+import com.svaka.messenger.security.keystore.KeystoreWrappedBytesStore
 import com.svaka.messenger.security.lock.AppLockState
 import com.svaka.messenger.security.lock.LockController
 import com.svaka.messenger.security.lock.LockMode
@@ -45,8 +50,13 @@ import com.svaka.messenger.ui.viewmodel.SecurityCenterViewModel
 import com.svaka.messenger.ui.viewmodel.SettingsViewModel
 import com.svaka.messenger.ui.viewmodel.UnlockViewModel
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
+import com.svaka.messenger.vault.crypto.VaultCrypto
+import com.svaka.messenger.vault.media.AttachmentImportService
 import com.svaka.messenger.vault.media.VaultDataSourceRegistry
 import com.svaka.messenger.vault.pdf.VaultFdRegistry
+import com.svaka.messenger.vault.storage.LocalBlobStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 
 /**
@@ -72,6 +82,13 @@ class AppServices(
     private val memberRosterProvider: () -> RosterStateView,
     private val localDeviceSigner: (ByteArray) -> ByteArray,
     private val vaultPlaintextOpener: (String) -> InputStream? = { null },
+    private val importAttachmentAction: suspend (ByteArray, Uri) -> Result<Unit> = { _, _ ->
+        Result.failure(IllegalStateException("Attachment import is not configured"))
+    },
+    private val importVoiceAction: suspend (ByteArray, java.io.File, Long) -> Result<Unit> = { _, _, _ ->
+        Result.failure(IllegalStateException("Voice note import is not configured"))
+    },
+    private val familyConversationEnsurer: () -> Unit = {},
     private val joinerBootstrapStarter: (ByteArray, QrInvite) -> Unit = { _, _ -> },
     val localDeviceId: () -> ByteArray = { ByteArray(32) },
     val localMemberId: () -> ByteArray = { ByteArray(16) },
@@ -104,7 +121,12 @@ class AppServices(
     fun chatsVm(): ChatsViewModel = ChatsViewModel(
         loadSummaries = {
             val db = dbProvider()
-            if (db == null) emptyList() else runCatching { queryConversations(db) }.getOrDefault(emptyList())
+            if (db == null) {
+                emptyList()
+            } else {
+                runCatching { familyConversationEnsurer() }
+                runCatching { queryConversations(db) }.getOrDefault(emptyList())
+            }
         },
         searchMessages = chatSearchBackend,
         syncAction = chatSyncAction,
@@ -189,6 +211,18 @@ class AppServices(
 
     fun startJoinerBootstrapFromQr(exactQrBytes: ByteArray, invite: QrInvite) {
         joinerBootstrapStarter(exactQrBytes, invite)
+    }
+
+    suspend fun importAttachmentFromUri(conversationIdHex: String, uri: Uri): Result<Unit> {
+        val convId = hexToBytes(conversationIdHex)
+            ?: return Result.failure(IllegalArgumentException("bad conversation id"))
+        return importAttachmentAction(convId, uri)
+    }
+
+    suspend fun importVoiceNoteFile(conversationIdHex: String, file: java.io.File, durationMs: Long): Result<Unit> {
+        val convId = hexToBytes(conversationIdHex)
+            ?: return Result.failure(IllegalArgumentException("bad conversation id"))
+        return importVoiceAction(convId, file, durationMs)
     }
 
     fun repositoryOrNull(): RosterRepository? = dbProvider()?.let { RosterRepository(it) }
@@ -285,6 +319,26 @@ class AppServices(
             }
 
             val crlCache = com.svaka.messenger.security.attestation.CrlCache()
+            val envelopeStore = KeystoreWrappedBytesStore(app.filesDir, "vault_envelope_private.wrapped", "svaka.vault.envelope.wrap")
+
+            @Suppress("DEPRECATION")
+            fun envelopePrivateHandle(): KeysetHandle {
+                envelopeStore.load()?.let { bytes ->
+                    return try {
+                        CleartextKeysetHandle.parseFrom(bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                val generated = VaultCrypto.generateEnvelopeKeyPair()
+                val serialized = java.io.ByteArrayOutputStream().also { baos ->
+                    CleartextKeysetHandle.write(generated, com.google.crypto.tink.BinaryKeysetWriter.withOutputStream(baos))
+                }.toByteArray()
+                envelopeStore.save(serialized)
+                serialized.fill(0)
+                return generated
+            }
+            lateinit var liveSession: LiveMlsSessionManager
             lateinit var services: AppServices
             services = AppServices(
                 context = app,
@@ -305,26 +359,141 @@ class AppServices(
                 },
                 conversationBackend = object : ConversationBackend {
                     override suspend fun sendText(conversationId: ByteArray, text: String): Result<Unit> =
-                        Result.failure(IllegalStateException("MLS sequencer session not running yet — message kept locally"))
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                liveSession.sendText(conversationId, text)
+                                Unit
+                            }
+                        }
 
-                    override suspend fun syncNow(conversationId: ByteArray): Result<Unit> = Result.success(Unit)
+                    override suspend fun syncNow(conversationId: ByteArray): Result<Unit> =
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val report = liveSession.syncNow { row ->
+                                    @Suppress("UNUSED_PARAMETER")
+                                    row
+                                    com.svaka.messenger.messaging.OutboxSendOutcome.Failed(
+                                        com.svaka.messenger.roster.ErrorCode.PEER_UNREACHABLE, retryable = true,
+                                    )
+                                }
+                                if (report.targetAcked > 0 || report.attempted == 0) {
+                                    Unit
+                                } else {
+                                    throw IllegalStateException("No family peer reachable — ${report.attempted} queued item(s) retained")
+                                }
+                            }
+                        }
 
                     override suspend fun deleteForMe(conversationId: ByteArray, msgIdHex: String): Result<Unit> {
                         val bytes = hexToBytes(msgIdHex) ?: return Result.failure(IllegalArgumentException("bad id"))
-                        val db = services.databaseOrNull() ?: return Result.failure(IllegalStateException("DB locked"))
-                        return runCatching {
-                            db.messagingDao().hardDeleteMessage(bytes)
-                            db.messagingDao().deleteFts(msgIdHex)
+                        return withContext(Dispatchers.IO) {
+                            runCatching { liveSession.deleteForMe(bytes) }
                         }
                     }
 
-                    override suspend fun deleteForEveryone(conversationId: ByteArray, msgIdHex: String): Result<Unit> =
-                        Result.failure(IllegalStateException("Online tombstone requires active MLS session"))
+                    override suspend fun deleteForEveryone(conversationId: ByteArray, msgIdHex: String): Result<Unit> {
+                        val bytes = hexToBytes(msgIdHex) ?: return Result.failure(IllegalArgumentException("bad id"))
+                        return withContext(Dispatchers.IO) {
+                            runCatching { liveSession.deleteForEveryone(conversationId, bytes) }
+                        }
+                    }
 
                     override suspend fun setReadReceipts(conversationId: ByteArray, enabled: Boolean): Result<Unit> =
-                        Result.success(Unit)
+                        withContext(Dispatchers.IO) {
+                            runCatching { liveSession.setReadReceipts(conversationId, enabled) }
+                        }
 
-                    override suspend fun acknowledgeSafety(conversationId: ByteArray): Result<Unit> = Result.success(Unit)
+                    override suspend fun acknowledgeSafety(conversationId: ByteArray): Result<Unit> =
+                        withContext(Dispatchers.IO) {
+                            runCatching { liveSession.acknowledgeSafety(conversationId) }
+                        }
+                },
+                importAttachmentAction = { convId, uri ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != com.svaka.messenger.security.lock.AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock with biometrics to import files")
+                            }
+                            var size = -1L
+                            var displayName = "attachment"
+                            app.contentResolver.query(
+                                uri,
+                                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                                null, null, null,
+                            )?.use { c ->
+                                if (c.moveToFirst()) {
+                                    displayName = c.getString(0) ?: displayName
+                                    size = c.getLong(1)
+                                }
+                            }
+                            if (size <= 0) throw IllegalStateException("Could not determine picked file size")
+                            val mime = app.contentResolver.getType(uri) ?: "application/octet-stream"
+                            val groupId = liveSession.ensureGroupForConversation(convId)
+                            val svc = AttachmentImportService(
+                                store = LocalBlobStore(java.io.File(app.filesDir, "blobs"), ensureDbOpen()),
+                                database = ensureDbOpen(),
+                                localDeviceId = services.localDeviceId(),
+                                localPublicEncryptProvider = {
+                                    VaultCrypto.hybridEncrypt(envelopePrivateHandle().publicKeysetHandle)
+                                },
+                            )
+                            app.contentResolver.openInputStream(uri)?.use { input ->
+                                val imported = svc.importStream(
+                                    source = input,
+                                    plainSizeBytes = size,
+                                    mimeType = mime,
+                                    filename = displayName.take(256),
+                                    ownerId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                                )
+                                svc.sendViaCoordinator(
+                                    coordinator = liveSession.coordinator(),
+                                    senderMemberId = services.localMemberId(),
+                                    groupId = groupId,
+                                    conversationId = convId,
+                                    imported = imported,
+                                )
+                                Unit
+                            } ?: throw IllegalStateException("Could not open picked file")
+                        }
+                    }
+                },
+                importVoiceAction = { convId, file, durationMs ->
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != com.svaka.messenger.security.lock.AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock with biometrics to send voice notes")
+                            }
+                            val groupId = liveSession.ensureGroupForConversation(convId)
+                            val svc = AttachmentImportService(
+                                store = LocalBlobStore(java.io.File(app.filesDir, "blobs"), ensureDbOpen()),
+                                database = ensureDbOpen(),
+                                localDeviceId = services.localDeviceId(),
+                                localPublicEncryptProvider = {
+                                    VaultCrypto.hybridEncrypt(envelopePrivateHandle().publicKeysetHandle)
+                                },
+                            )
+                            val imported = svc.importFile(
+                                file = file,
+                                mimeType = com.svaka.messenger.vault.media.VoiceNoteMime.MP4_AAC,
+                                filename = "voice-note.m4a",
+                                ownerId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                            )
+                            svc.sendVoiceNoteViaCoordinator(
+                                coordinator = liveSession.coordinator(),
+                                senderMemberId = services.localMemberId(),
+                                groupId = groupId,
+                                conversationId = convId,
+                                imported = imported,
+                                durationMs = durationMs,
+                            )
+                            Unit
+                        }.also {
+                            runCatching { file.delete() }
+                        }
+                    }
+                },
+                familyConversationEnsurer = {
+                    runCatching { liveSession.ensureFamilyConversation() }
                 },
                 inviteIssuer = { mode, target, role ->
                     runCatching {
@@ -572,6 +741,28 @@ class AppServices(
                     db?.rosterDao()?.members()?.firstOrNull { it.role == MemberRole.FOUNDING_ADMIN.wire }?.memberId ?: ByteArray(16)
                 },
                 isFamilyInitialized = { prefs.getBoolean("family_initialized", false) },
+            )
+            val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
+            val transportSeed = transportStore.load()
+                ?: Ed25519Transport.generate().privateSeed.also { transportStore.save(it) }
+            val mlsNative = com.svaka.messenger.nativebridge.SvakaMlsEngine()
+            val mlsHandle = mlsNative.createClient(services.localDeviceId(), null).getOrThrow()
+            liveSession = LiveMlsSessionManager(
+                databaseProvider = { ensureDbOpen() },
+                engine = com.svaka.messenger.mls.api.SvakaMlsBridge(mlsNative, mlsHandle),
+                handleFactory = { mlsHandle },
+                localDeviceIdProvider = { services.localDeviceId() },
+                localMemberIdProvider = { services.localMemberId() },
+                signLocalDevice = { bytes -> rootKm().signP1363LowS(rootAlias, bytes) },
+                signTransport = { msg ->
+                    val seedCopy = transportSeed.copyOf()
+                    try {
+                        Ed25519Transport.sign(seedCopy, msg)
+                    } finally {
+                        seedCopy.fill(0)
+                    }
+                },
+                rosterViewProvider = { buildRosterStateFromDb(ensureDbOpen()) },
             )
             return services
         }

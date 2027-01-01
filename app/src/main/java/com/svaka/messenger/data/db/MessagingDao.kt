@@ -47,6 +47,15 @@ interface MessagingDao {
     @Query("SELECT * FROM messages WHERE msg_id = :msgId")
     fun message(msgId: ByteArray): MessageEntity?
 
+    @Query("SELECT * FROM group_states WHERE conversation_id = :conversationId LIMIT 1")
+    fun groupStateByConversation(conversationId: ByteArray): GroupStateEntity?
+
+    @Query("SELECT * FROM conversations WHERE kind = 1 AND family_group = 1 LIMIT 1")
+    fun familyConversation(): ConversationEntity?
+
+    @Query("UPDATE conversations SET read_receipts_enabled = :enabled WHERE conversation_id = :conversationId")
+    fun updateReadReceipts(conversationId: ByteArray, enabled: Int): Int
+
     @Query("SELECT * FROM messages WHERE conversation_id = :conversationId ORDER BY lamport DESC, local_received_at_ms DESC LIMIT :limit OFFSET :offset")
     fun messagesPage(conversationId: ByteArray, limit: Int, offset: Int): List<MessageEntity>
 

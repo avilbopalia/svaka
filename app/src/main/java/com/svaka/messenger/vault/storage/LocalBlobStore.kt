@@ -8,6 +8,7 @@ import com.svaka.messenger.data.db.PartialBlobEntity
 import com.svaka.messenger.data.db.PartialBlobIntervalEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.data.db.VaultDao
+import com.svaka.messenger.vault.crypto.BlobAAD
 import com.svaka.messenger.vault.crypto.VaultCrypto
 import java.io.File
 import java.io.FileInputStream
@@ -65,12 +66,16 @@ class LocalBlobStore(
         streamingKey: KeysetHandle,
         ownerKind: Int,
         ownerId: ByteArray,
+        creatorDeviceId: ByteArray,
     ): BlobEntity {
         require(plainSize >= 0) { "plainSize must be non-negative" }
+        require(mimeType.isNotBlank()) { "mimeType must not be blank" }
         val target = committedFile(blobId)
         require(!target.exists()) { "blob $blobId already exists" }
         val tmp = File(committedDir, ".$blobId.tmp")
-        val aad = VaultCrypto.blobAad(blobId, plainSize, mimeType)
+        // Canonical BlobAAD (productmap §8.3.10): the exact bytes persisted in
+        // sealed_dek_envelopes.aad_bytes by AttachmentImportService / SealedDekIntake.
+        val aad = BlobAAD(blobId = blobId, creatorDeviceId = creatorDeviceId).encode()
         val digest = MessageDigest.getInstance("SHA-256")
         var cipherSize = 0L
         var plainWritten = 0L

@@ -1,5 +1,9 @@
 package com.svaka.messenger.ui.screens
 
+import android.Manifest
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -46,6 +51,8 @@ import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.ui.viewmodel.ConversationUiAction
 import com.svaka.messenger.ui.viewmodel.ConversationViewModel
 import com.svaka.messenger.ui.viewmodel.OnboardingViewModel
+import com.svaka.messenger.vault.media.VoiceNoteRecorder
+import kotlinx.coroutines.delay
 
 @Composable
 private fun graphiteTextColors() = TextFieldDefaults.colors()
@@ -265,9 +272,55 @@ fun ConversationScreen(
     vm: ConversationViewModel,
     onBack: () -> Unit,
     onGroupInfo: () -> Unit,
+    onAttachUri: (Uri) -> Unit = {},
+    onVoiceRecorded: (java.io.File, Long) -> Unit = { _, _ -> },
 ) {
     val state by vm.uiState.collectAsState()
     val paging = vm.pagingItems.collectAsLazyPagingItems()
+    val recorderContext = LocalContext.current
+    val voiceRecorder = remember(recorderContext) { VoiceNoteRecorder(recorderContext) }
+    var recording by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableStateOf(0L) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.DisposableEffect(voiceRecorder) {
+        onDispose { voiceRecorder.cancel() }
+    }
+    androidx.compose.runtime.LaunchedEffect(recording) {
+        while (recording) {
+            delay(1_000L)
+            recordingSeconds++
+        }
+    }
+
+    fun toggleVoiceRecording() {
+        if (recording) {
+            try {
+                val recorded = voiceRecorder.stop()
+                recording = false
+                recordingSeconds = 0
+                voiceError = null
+                onVoiceRecorded(recorded.file, recorded.durationMs)
+            } catch (e: Exception) {
+                voiceError = "Voice note failed: ${e.message?.take(70)}"
+                recording = false
+            }
+        } else {
+            try {
+                voiceRecorder.start()
+                recording = true
+                recordingSeconds = 0
+                voiceError = null
+            } catch (e: Exception) {
+                voiceError = "Could not start microphone: ${e.message?.take(70)}"
+            }
+        }
+    }
+    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) toggleVoiceRecording() else voiceError = "Microphone permission denied — voice notes unavailable"
+    }
+    val attachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(onAttachUri)
+    }
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
         GraphiteTopBar(title = state.title, onBack = onBack) {
             SquareButton("Info", onClick = onGroupInfo)
@@ -310,6 +363,22 @@ fun ConversationScreen(
             }
         }
         state.syncErrorMessage?.let { Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        voiceError?.let { Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp)) }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SquareButton("Attach file", onClick = { attachLauncher.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f))
+            SquareButton(
+                text = if (recording) "Stop voice ${recordingSeconds}s" else "Voice note",
+                onClick = {
+                    if (recording) {
+                        toggleVoiceRecording()
+                    } else {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                style = if (recording) SquareButtonStyle.Destructive else SquareButtonStyle.Plain,
+                modifier = Modifier.weight(1f),
+            )
+        }
         Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = state.composerText, onValueChange = { vm.onAction(ConversationUiAction.UpdateComposer(it)) },

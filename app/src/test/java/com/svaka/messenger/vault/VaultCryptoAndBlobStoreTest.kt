@@ -103,7 +103,7 @@ class VaultCryptoAndBlobStoreTest {
         val blobId = LocalBlobStore.newBlobId()
         val plain = ByteArray(70_000) { (it % 251).toByte() }
         val owner = ByteArray(16) { 9 }
-        val blob = store.commitPlaintext(blobId, ByteArrayInputStream(plain), plain.size.toLong(), "text/plain", key, 1, owner)
+        val blob = store.commitPlaintext(blobId, ByteArrayInputStream(plain), plain.size.toLong(), "text/plain", key, 1, owner, ByteArray(32) { 9 })
         assertEquals(now, blob.committedAtMs)
         assertTrue(blob.sizeBytes > plain.size)
         val file = File(store.committedDir, "$blobId.svblob")
@@ -116,7 +116,7 @@ class VaultCryptoAndBlobStoreTest {
         assertFalse(file.readBytes().containsSlice(plain.copyOfRange(0, 64)))
 
         // AAD row is required to open; write it and decrypt directly to sink (no temp file).
-        val aad = VaultCrypto.blobAad(blobId, plain.size.toLong(), "text/plain")
+        val aad = com.svaka.messenger.vault.crypto.BlobAAD(blobId = blobId, creatorDeviceId = ByteArray(32) { 9 }).encode()
         db.vaultDao().upsertSealedDek(
             com.svaka.messenger.data.db.SealedDekEnvelopeEntity(blobId, byteArrayOf(1), aad, now),
         )
@@ -129,7 +129,7 @@ class VaultCryptoAndBlobStoreTest {
         // Wrong declared plainSize is rejected and leaves no committed file or row.
         val otherId = LocalBlobStore.newBlobId()
         assertThrows(BlobStoreException::class.java) {
-            store.commitPlaintext(otherId, ByteArrayInputStream(plain), 100, "text/plain", key, 1, owner)
+            store.commitPlaintext(otherId, ByteArrayInputStream(plain), 100, "text/plain", key, 1, owner, ByteArray(32) { 9 })
         }
         assertNull(db.vaultDao().blob(otherId))
         assertFalse(File(store.committedDir, "$otherId.svblob").exists())
@@ -168,7 +168,7 @@ class VaultCryptoAndBlobStoreTest {
         val key = VaultCrypto.generateStreamingKey()
         val blobId = LocalBlobStore.newBlobId()
         val good = ByteArray(4096) { 1 }
-        store.commitPlaintext(blobId, ByteArrayInputStream(good), good.size.toLong(), "x/y", key, 1, ByteArray(16) { 1 })
+        store.commitPlaintext(blobId, ByteArrayInputStream(good), good.size.toLong(), "x/y", key, 1, ByteArray(16) { 1 }, ByteArray(32) { 1 })
         val sealed = com.svaka.messenger.data.db.SealedDekEnvelopeEntity(blobId, byteArrayOf(1), byteArrayOf(2), now)
         db.vaultDao().upsertSealedDek(sealed)
 
@@ -205,7 +205,7 @@ class VaultCryptoAndBlobStoreTest {
         val key = VaultCrypto.generateStreamingKey()
         for (bad in listOf("../escape", "ABCDEF00-0000-4000-8000-000000000000", "x/y", "")) {
             assertThrows(IllegalArgumentException::class.java) {
-                store.commitPlaintext(bad, ByteArrayInputStream(byteArrayOf(1)), 1, "x/y", key, 1, ByteArray(16))
+                store.commitPlaintext(bad, ByteArrayInputStream(byteArrayOf(1)), 1, "x/y", key, 1, ByteArray(16), ByteArray(32) { 1 })
             }
         }
         val out = store.committedDir.parentFile!!.listFiles()!!.map { it.name }.toSet()

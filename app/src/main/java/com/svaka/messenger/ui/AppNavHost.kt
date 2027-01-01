@@ -40,6 +40,7 @@ import com.svaka.messenger.ui.screens.ViewerScreen
 import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.wire.bytes
 import com.svaka.messenger.wire.decodeCanonicalMap
+import kotlinx.coroutines.launch
 
 @Composable
 fun AppNavHost(
@@ -141,10 +142,17 @@ fun AppNavHost(
             if (convVm == null) {
                 LockedPlaceholder(onUnlock = { navController.navigate(NavRoutes.UNLOCK) })
             } else {
+                val convScope = androidx.compose.runtime.rememberCoroutineScope()
                 ConversationScreen(
                     vm = convVm,
                     onBack = { navController.popBackStack() },
                     onGroupInfo = { navController.navigate(NavRoutes.groupInfo(hex)) },
+                    onAttachUri = { uri ->
+                        convScope.launch { services.importAttachmentFromUri(hex, uri) }
+                    },
+                    onVoiceRecorded = { file, durationMs ->
+                        convScope.launch { services.importVoiceNoteFile(hex, file, durationMs) }
+                    },
                 )
             }
         }

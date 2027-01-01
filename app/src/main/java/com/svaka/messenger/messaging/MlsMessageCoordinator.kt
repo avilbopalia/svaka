@@ -1,5 +1,6 @@
 package com.svaka.messenger.messaging
 
+import com.svaka.messenger.data.db.CommittedMlsState
 import com.svaka.messenger.data.db.LocalSendCounterEntity
 import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.MessageReceiptEntity
@@ -150,6 +151,42 @@ class MlsMessageCoordinator(
             bodyBytes = receiptBody,
         )
         return sendEnvelope(targetGroupId, targetConversationId, env, nowMs)
+    }
+
+    /**
+     * Creates a solo (creator-only) MLS group for [conversationId] and commits it atomically.
+     * Used by the live session manager for a fresh Family/SELF_SYNC conversation before any peer
+     * leaf is added by a sequencer Add commit. The conversation row must already exist (FK).
+     */
+    fun createSoloGroup(groupId: ByteArray, conversationId: ByteArray, nowMs: Long = clock()): CommittedMlsState {
+        require(groupId.size == 32) { "groupId must be 32 bytes" }
+        require(conversationId.size == 16) { "conversationId must be 16 bytes" }
+        val outcome = engine.stageCreateGroup(handle, groupId, emptyList(), conversationId).getOrElse {
+            throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageCreateGroup failed", it)
+        }
+        return newCommitTx(clockMs = nowMs).commitStagedMls(outcome)
+    }
+
+    /** Sends a best-effort `DELETE_TOMBSTONE` (FF-09) for [targetMsgId] in its own conversation. */
+    fun sendTombstone(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        targetMsgId: ByteArray,
+        nowMs: Long = clock(),
+    ): AppEnvelope {
+        require(targetMsgId.size == 16) { "targetMsgId must be 16 bytes" }
+        val env = AppEnvelope(
+            msgId = ByteArray(16).also { random.nextBytes(it) },
+            conversationId = conversationId,
+            senderDeviceId = localDeviceId,
+            senderMemberId = localMemberId,
+            lamportClock = nextLamport(conversationId),
+            replyToMsgId = targetMsgId,
+            expiresAtUnixMs = null,
+            kind = AppEnvelopeKind.DELETE_TOMBSTONE,
+            bodyBytes = TombstoneBody(targetMsgId).encode(),
+        )
+        return sendEnvelope(groupId, conversationId, env, nowMs)
     }
 
     fun receiveMlsBytes(
