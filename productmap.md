@@ -2,7 +2,7 @@
 
 > **Document status:** Master Software Development Life Cycle (SDLC) specification — requirements baseline, analysis, high-level design, low-level design, testing, deployment, release, and maintenance plan.
 >
-> **Current workspace state:** This is the **only** file in `/Users/AViL/MyDevWP/Svaka`. No source code, build scripts, or Git repository exist yet.
+> **Current workspace state:** Implemented in this repository (Kotlin/Compose app, Room + SQLCipher persistence, proprietary Rust JNI bridge for OpenMLS, low-level WebRTC in isolated `:calls`/`:syncnet` processes, UnifiedPush/ntfy wake delivery). This file is the single maintained specification and status tracker (see Section 18); third-party notices are generated at build time and are not tracked here.
 >
 > **Target release:** **Single production release — Version `1.0.0` (`versionName = "1.0.0"`, `versionCode = 1`).**
 > - No MVP release, no `0.x` phased rollout, and no staged feature releases to family.
@@ -31,6 +31,7 @@
 15. [Non-Negotiable Invariants & Definition of Done](#15-non-negotiable-invariants--definition-of-done)
 16. [Glossary & Acronyms](#16-glossary--acronyms)
 17. [Technical References](#17-technical-references)
+18. [Implementation Status Snapshot (2027-01-01)](#18-implementation-status-snapshot-2027-01-01)
 
 ---
 
@@ -3193,3 +3194,38 @@ Technical normative and platform sources:
   - [ ] OWASP MASVS (Mobile Application Security Verification Standard): https://mas.owasp.org/MASVS/
   - [ ] OWASP STRIDE threat modeling guidance: https://owasp.org/www-community/Threat_Modeling
 
+
+---
+
+## 18. Implementation Status Snapshot (2027-01-01)
+
+This section is the single maintained status tracker for the v1.0.0 target above. It records only evidence produced on the maintainer workstation (2027-01-01); it does not mark physical-device, release-signing, or external-audit gates complete.
+
+### Verified on this workstation
+
+- **JVM/Robolectric tests:** 198 tests, 0 failures, 0 errors, across 43 test classes.
+- **Static analysis:** `ktlintCheck` and `detekt` pass (`maxIssues: 0`); `ktlintFormat` run separately first.
+- **Rust:** `cargo test --release --locked` (10 host tests) and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass; arm64 `libsvaka_jni.so` rebuilt (2,056,240 B). Argon2id matches an independent C `libargon2` known-answer vector in Rust host tests and in the Android instrumented test source.
+- **Branch coverage (Kover) for named pure-policy classes:** `GovernanceVerifier` 90.3%, `MembershipPolicy` 94.0%, `SequenceReconciler` 90.0%, `SequenceVector` 94.7%, `InviteNonceMachine` 81.0%, `KeyPackagePoolPolicy` 86.8% (NFR-MAIN-03 target ≥80% met for these classes).
+- **Property suite:** seeded tests for P1363↔DER roundtrip (10,000 scalars, zero discards), canonical-CBOR determinism/strictness, blob-interval set algebra against an independent coverage oracle, 500-case wire-envelope roundtrips, model-based GC conservation, and the group-authorization invariant over 2,000 traces with an explicit mutation-sanity check.
+- **Release pipeline:** `scripts/release_pipeline.py --skip-rust --through 7` stages R1–R7 pass, including license/MPL/SBOM gates, 7 JNI-only exports, 16 KiB ELF alignment for all bundled `.so` files, ≤60 MB APK budget (measured 22.74 MB), and a byte-identical rebuild hash. R6 is explicitly **unsigned** when maintainer signing secrets are absent.
+- **TLS bootstrap enrollment (loopback):** pinned TLS 1.3, proof-of-possession verify, portable transcript + HKDF mutual proofs, identical SAS words on both sides, two-sided match committing enrollment in one Room transaction, HMAC mismatch and SAS mismatch/cancel burning the nonce with zero roster rows, attestation rejection leaving the nonce active, and MITM SPKI-pin rejection.
+- **Instrumented tests:** `assembleDebugAndroidTest` builds cleanly. The device runner self-test passes, but **no instrumented test has executed on a phone** (`adb devices` empty; runner exits 2 = NOT RUN).
+
+### Completion by workstream (against Sections 3, 4, 9–12 of this file)
+
+| Workstream | State at snapshot |
+|---|---|
+| W0 — SDLC baseline & gates | Complete except the separate nightly Rust toolchain + pinned `cargo-fuzz`/zeroize-tools host bullet in §12.2. |
+| W1 — Technical proofs | Proofs A, B, C (encoder/connector) and E pass on host/JVM; Proof D code is integrated. All physical-device evidence (PSS/idle CPU, SQLCipher-on-device fault runs, real ntfy delivery, WebRTC NAT matrix, on-device `PdfRenderer`/`memfd` snapshot diff) is pending. |
+| W2 — Hardware security, lock, vault engine | Host-verified (Keystore wrappers, attestation verifier + CRL cache, lock modes, Strict staging, Room/SQLCipher schema, `.svblob` store, two-phase GC). Pending: official Google root `.der` provisioning, live CRL fetch, on-device Keystore/SQLCipher proof, image-viewer rendering, live SAF vault import. |
+| W3 — Genesis/enrollment/governance/recovery/KeyPackages | Domain, persistence, governance/quorum, recovery kit, safety numbers, and real-socket TLS enrollment verified on host/loopback. Pending: 4-device airplane-mode field enrollment, NSD discovery, Recovery Kit SAF/export UI, transparency-log persistence beyond the roster head, joiner Vault Envelope generation in the live starter. |
+| W4 — MLS messaging/chat/search/outbox | Core coordinator, Algorithm C policy gate, receipts/tombstones/disappearing/FTS/outbox verified on Room/Robolectric; chat screens compile and smoke-test. Pending: live sequencer session wiring in `AppServices`, voice-note and file-transfer pipelines, history backfill, self-sync settings sync. |
+| W5 — Transports/relays/push/notifications/offline sync | LAN TLS 1.3 with SPKI pinning and cross-certified mutual proof, UnifiedPush receiver/subscription/OkHttp sender/intake, notification channels/trampoline, sequence reconciliation, and `.svsync` bundles verified on host/loopback. Pending: NSD/hotspot discovery, real ntfy distributor enrollment, outbound sync wiring into live transports, relay quotas in production peers. |
+| W6 — Networked vault/backups/media | Local `.svblob`/interval/GC, sealed-DEK intake, `.svbackup`/`.svsync` containers, `memfd` PDF bridge, and Media3 decrypting `DataSource` verified on host. Pending: cross-device manifest sync/conflicts, storage-manager completeness, image rendering, live SAF backup/restore wiring. |
+| W7 — Calls | Call admission (Algorithm J), DTLS fingerprint binding, state machine, AIDL Binder security, WebRTC engines, and isolated `:calls`/`:syncnet` services compile and unit-test. Pending: call UI, MLS signalling wiring, Telecom `ConnectionService`, physical calls/NAT matrix. |
+| W8 — Graphite UI | Theme/components, all 17 routes, ViewModels, CameraX/ZXing scanner, SAS BackHandler burn-confirm, Security Center/Settings/offline-help readers compile and smoke-test on host. Pending: on-device Compose tests, TalkBack pass, call UI. |
+| W9 — System verification | Host suites, property/mutation suites, and ≥80% branch coverage on the six named policy classes pass. Pending: physical-device matrix, fuzz campaigns (needs nightly + `cargo-fuzz`), performance/battery/thermal tuning, 14-day soak. |
+| W10 — Audit & release cut | Local R1–R7 pipeline, SBOM, license/MPL gates, and generated notices pass. Pending: independent external security audit and remediation, signing-key custody, signed release artifacts/tag. |
+
+**Conclusion:** the v1.0.0 target in this file is **not yet complete**. The checklist above still contains 893 open `[ ]` items out of 915 (many are normative/reference statements rather than code tasks), and the blockers in the table — above all physical-device verification, official attestation-root provisioning, live transport/call wiring, release signing, and the external audit — must close before Section 15 can be signed off.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generates THIRD_PARTY_NOTICES.md with per-component license metadata and deduplicated license texts."""
+import argparse
 import hashlib
 import importlib.util
 import pathlib
@@ -17,6 +18,13 @@ def load_gates():
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate THIRD_PARTY_NOTICES.md into the build output (never tracked in git).")
+    parser.add_argument(
+        "--out",
+        default=str(ROOT / "app/build/generated/thirdPartyNotices/THIRD_PARTY_NOTICES.md"),
+        help="Output path for the generated notices file",
+    )
+    args = parser.parse_args()
     gates = load_gates()
     meta = gates.cargo_metadata()
     cargo_pkgs = [p for p in meta["packages"] if not p["name"].startswith("svaka-")]
@@ -120,7 +128,10 @@ def main() -> None:
     for h, (hint, text) in sorted(license_texts.items()):
         out.append(f"\n### License text block `L-{h}` — {hint}\n\n```text\n{text}\n```\n")
 
-    dest = ROOT / "THIRD_PARTY_NOTICES.md"
+    dest = Path(args.out)
+    if not dest.is_absolute():
+        dest = ROOT / dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("\n".join(out), encoding="utf-8")
     no_file = [r for r in cargo_rows if not r[4]]
     print(f"Wrote {dest} ({dest.stat().st_size} bytes); cargo crates={len(cargo_rows)}, gradle={len(gradle_rows)}, text blocks={len(license_texts)}, cargo entries without local LICENSE file={len(no_file)}")

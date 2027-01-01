@@ -224,11 +224,38 @@ tasks.register("writeRuntimeArtifacts") {
 }
 
 // Package offline guide and third-party notices into app assets.
+// THIRD_PARTY_NOTICES.md is a build-generated artifact (never tracked in git): it is
+// generated from resolved dependencies by scripts/gen_notices.py.
 val svakaGeneratedAssets = layout.buildDirectory.dir("generated/svakaAssets")
+val thirdPartyNoticesDir = layout.buildDirectory.dir("generated/thirdPartyNotices")
+val thirdPartyNoticesFile = thirdPartyNoticesDir.map { it.file("THIRD_PARTY_NOTICES.md") }
+
+tasks.register<Exec>("generateThirdPartyNotices") {
+    group = "verification"
+    description = "Generates THIRD_PARTY_NOTICES.md into build output from resolved dependencies."
+    dependsOn("writeRuntimeArtifacts")
+    workingDir = rootProject.projectDir
+    commandLine(
+        "python3",
+        rootProject.file("scripts/gen_notices.py").absolutePath,
+        "--out",
+        thirdPartyNoticesFile.get().asFile.absolutePath,
+    )
+    inputs.files(
+        rootProject.file("scripts/gen_notices.py"),
+        rootProject.file("scripts/ci_gates.py"),
+        rootProject.file("scripts/gradle-license-fallbacks.json"),
+        rootProject.file("rust/Cargo.lock"),
+    )
+    inputs.dir(rootProject.file("docs/licenses"))
+    inputs.dir(rootProject.file("dist/mpl-sources"))
+    outputs.file(thirdPartyNoticesFile)
+}
 
 tasks.register<Copy>("bundleOfflineAssets") {
+    dependsOn("generateThirdPartyNotices")
     from(rootProject.file("docs/offline")) { into("offline") }
-    from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
+    from(thirdPartyNoticesFile) { into("legal") }
     into(svakaGeneratedAssets)
 }
 
