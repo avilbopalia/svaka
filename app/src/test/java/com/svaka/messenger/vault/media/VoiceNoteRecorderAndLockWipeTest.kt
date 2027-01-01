@@ -24,12 +24,22 @@ class VoiceNoteRecorderAndLockWipeTest {
         val cacheDir = app.cacheDir
         VoiceNoteRecorder.sweepOrphanedTempFiles(cacheDir)
 
-        // Robolectric MediaRecorder without native audio hardware fails prepare/start -> temp voice-*.m4a must be deleted
+        // Start and immediately stop (<1s / 0B on Robolectric ShadowMediaRecorder) -> throws and deletes temp file
         val recorder = VoiceNoteRecorder.create(app)
+        val startedFile = recorder.start()
+        assertTrue(recorder.isRecording)
         assertThrows(Exception::class.java) {
-            recorder.start()
+            recorder.stop()
         }
         assertFalse(recorder.isRecording)
+        assertFalse(startedFile.exists())
+
+        // Start and cancel -> deletes temp file cleanly
+        val cancelledFile = recorder.start()
+        recorder.cancel()
+        assertFalse(recorder.isRecording)
+        assertFalse(cancelledFile.exists())
+
         val leftoverAfterError = cacheDir.listFiles { f -> f.name.startsWith("voice-") && f.name.endsWith(".m4a") }.orEmpty()
         assertTrue(leftoverAfterError.isEmpty())
 

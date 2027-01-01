@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.svaka.messenger.MainActivity
 import com.svaka.messenger.SvakaApp
 import com.svaka.messenger.notify.SvakaNotificationFactory
@@ -136,9 +137,9 @@ class MainActivityAndRoutingTest {
         composeRule.onNodeWithText("OLED black: ON").assertIsDisplayed()
         composeRule.onNodeWithText("Amber accent: ON").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Offline Sync / USB .svsync bundles").performClick()
+        composeRule.onNodeWithText("Offline Sync / USB .svsync bundles").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Export", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Export .svsync bundle").assertIsDisplayed()
 
         controller.pause().stop().destroy()
         db.close()

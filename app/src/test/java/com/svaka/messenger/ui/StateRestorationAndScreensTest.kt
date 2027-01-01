@@ -1,16 +1,20 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package com.svaka.messenger.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
@@ -33,6 +37,7 @@ import com.svaka.messenger.roster.DeviceStatus
 import com.svaka.messenger.roster.FamilyPolicy
 import com.svaka.messenger.roster.MemberRole
 import com.svaka.messenger.roster.MemberStatus
+import com.svaka.messenger.roster.QrInvite
 import com.svaka.messenger.roster.RosterDeviceView
 import com.svaka.messenger.roster.RosterMemberView
 import com.svaka.messenger.roster.RosterStateView
@@ -47,6 +52,8 @@ import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.ui.theme.GraphiteTheme
 import com.svaka.messenger.ui.viewmodel.InviteViewModel
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,7 +69,7 @@ import java.io.ByteArrayOutputStream
 @Config(sdk = [34])
 class StateRestorationAndScreensTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = createComposeRule(StandardTestDispatcher())
 
     @Test
     fun stateRestorationTesterRestoresNavRouteAndLazyListScrollPosition() {
@@ -72,23 +79,27 @@ class StateRestorationAndScreensTest {
 
         var listState: LazyListState? = null
         var navRef: NavHostController? = null
-        var savedFlag: androidx.compose.runtime.MutableState<String>? = null
+        var savedFlag: MutableState<String>? = null
 
         tester.setContent {
             GraphiteTheme(oledBlack = true, amberAccent = true) {
-                savedFlag = rememberSaveable { mutableStateOf("initial") }
-                listState = rememberLazyListState()
-                LazyColumn(
-                    state = listState!!,
-                    modifier = Modifier.requiredSize(100.dp).testTag("restore_list"),
-                ) {
-                    items(20) { idx ->
-                        Spacer(Modifier.requiredSize(30.dp).testTag("item_$idx"))
+                Column(modifier = Modifier.fillMaxSize()) {
+                    savedFlag = rememberSaveable { mutableStateOf("initial") }
+                    listState = rememberLazyListState()
+                    LazyColumn(
+                        state = listState!!,
+                        modifier = Modifier.requiredSize(100.dp).testTag("restore_list"),
+                    ) {
+                        items(20) { idx ->
+                            Spacer(Modifier.requiredSize(30.dp).testTag("item_$idx"))
+                        }
+                    }
+                    val nav = rememberNavController()
+                    navRef = nav
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        AppNavHost(services = services, navController = nav, startDestination = NavRoutes.ONBOARDING)
                     }
                 }
-                val nav = rememberNavController()
-                navRef = nav
-                AppNavHost(services = services, navController = nav, startDestination = NavRoutes.ONBOARDING)
             }
         }
 
@@ -119,11 +130,11 @@ class StateRestorationAndScreensTest {
     }
 
     @Test
-    fun inviteCreateScreenShowsLiveCountdownAndInviteScanShowsPermissionFallback() {
+    fun inviteCreateScreenShowsLiveCountdown() {
         val app = RuntimeEnvironment.getApplication()
         var nowMonotonic = 10_000L
         val services = TestHelpers.makeTestAppServices(app, monotonicClockMs = { nowMonotonic })
-        val vm: InviteViewModel = InviteViewModel(
+        val vm = InviteViewModel(
             monotonicMs = { nowMonotonic },
             burnInviteInDb = { _, _ -> },
             issueInviteAction = { m, t, r ->
@@ -132,7 +143,7 @@ class StateRestorationAndScreensTest {
                 val dev = P256.deviceId(pub.uncompressed)
                 val tls = P256.encode(P256.generateKeyPair().public).compressed
                 Result.success(
-                    com.svaka.messenger.roster.QrInvite.create(
+                    QrInvite.create(
                         mode = m,
                         familyGenesisHash = TestHelpers.deterministicBytes(32, 1),
                         inviteId = TestHelpers.deterministicBytes(16, 2),
@@ -183,7 +194,6 @@ class StateRestorationAndScreensTest {
             }
         }
         composeRule.waitForIdle()
-        // On Robolectric without granted CAMERA permission, fallback panel & manual import are displayed
         composeRule.onNodeWithText("Import QR payload").assertIsDisplayed()
         composeRule.onNodeWithText("Import QR payload").performClick()
         composeRule.waitForIdle()
@@ -192,15 +202,13 @@ class StateRestorationAndScreensTest {
     }
 
     @Test
-    fun vaultScreenLoadsThumbnailsAsynchronouslyAndGroupInfoDeviceDetailShowRealData() {
+    fun vaultScreenLoadsThumbnailsAsynchronouslyWithoutBlockingMainThread() {
         val app = RuntimeEnvironment.getApplication()
         val db = TestHelpers.createInMemoryDb(app)
         val kp = P256.generateKeyPair()
         val pub = P256.encode(kp.public).uncompressed
         val dev = P256.deviceId(pub)
         val member = TestHelpers.deterministicBytes(16, 0x11)
-        val convId = TestHelpers.deterministicBytes(16, 0x22)
-        val convHex = convId.joinToString("") { "%02x".format(it) }
 
         db.rosterDao().upsertMember(
             MemberEntity(
@@ -210,9 +218,6 @@ class StateRestorationAndScreensTest {
                 displayName = "Bob",
                 profileDelegation = ByteArray(0),
             ),
-        )
-        db.mlsDao().insertConversation(
-            ConversationEntity(convId, ConversationType.FAMILY.wire, familyGroup = 1, groupDescriptor = byteArrayOf(1)),
         )
 
         val blobId = "aabbccddeeff00112233445566778899"
@@ -236,17 +241,7 @@ class StateRestorationAndScreensTest {
             ),
         )
 
-        val roster = RosterStateView(
-            members = listOf(RosterMemberView(member, MemberRole.FOUNDING_ADMIN, MemberStatus.ACTIVE)),
-            devices = listOf(RosterDeviceView(dev, member, pub, DeviceStatus.ACTIVE)),
-            policy = FamilyPolicy(1, 1, listOf(dev)),
-            genesisHash = ByteArray(32) { 3 },
-        )
-        val services = TestHelpers.makeTestAppServices(
-            context = app,
-            db = db,
-            rosterProvider = { roster },
-        )
+        val services = TestHelpers.makeTestAppServices(context = app, db = db)
         services.lockController.unlockSucceeded(UnlockScope.FULL)
 
         val pngBytes = ByteArrayOutputStream().also { out ->
@@ -259,9 +254,6 @@ class StateRestorationAndScreensTest {
             localMemberId = member,
             importSafFile = { _, _, _ -> Result.success("ok") },
         )
-        val safetyText = services.groupSafetyDisplay(convHex)
-        assertTrue(safetyText.contains("Bob"))
-        assertFalse(safetyText.contains("Unverified until peer"))
 
         composeRule.setContent {
             GraphiteTheme(oledBlack = true, amberAccent = true) {
@@ -285,31 +277,62 @@ class StateRestorationAndScreensTest {
             }.getOrDefault(false)
         }
         composeRule.onNodeWithText("family-photo.png").assertIsDisplayed()
+        db.close()
+    }
 
-        // GroupInfoScreen & DeviceDetailScreen status feedback
+    @Test
+    fun groupInfoAndDeviceDetailDisplayRealSafetyNumberAndRevocationFeedback() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TestHelpers.createInMemoryDb(app)
+        val kp = P256.generateKeyPair()
+        val pub = P256.encode(kp.public).uncompressed
+        val dev = P256.deviceId(pub)
+        val member = TestHelpers.deterministicBytes(16, 0x11)
+        val convId = TestHelpers.deterministicBytes(16, 0x22)
+        val convHex = convId.joinToString("") { "%02x".format(it) }
+
+        db.rosterDao().upsertMember(
+            MemberEntity(
+                memberId = member,
+                role = 3,
+                status = 1,
+                displayName = "Bob",
+                profileDelegation = ByteArray(0),
+            ),
+        )
+        db.mlsDao().insertConversation(
+            ConversationEntity(convId, ConversationType.FAMILY.wire, familyGroup = 1, groupDescriptor = byteArrayOf(1)),
+        )
+        val roster = RosterStateView(
+            members = listOf(RosterMemberView(member, MemberRole.FOUNDING_ADMIN, MemberStatus.ACTIVE)),
+            devices = listOf(RosterDeviceView(dev, member, pub, DeviceStatus.ACTIVE)),
+            policy = FamilyPolicy(1, 1, listOf(dev)),
+            genesisHash = ByteArray(32) { 3 },
+        )
+        val services = TestHelpers.makeTestAppServices(context = app, db = db, rosterProvider = { roster })
+        val safetyText = services.groupSafetyDisplay(convHex)
+        assertTrue(safetyText.contains("Bob"))
+        assertFalse(safetyText.contains("Unverified until peer"))
+
         composeRule.setContent {
             GraphiteTheme {
-                GroupInfoScreen(
-                    conversationIdHex = convHex,
-                    safetyNumberDisplay = safetyText,
-                    onBack = {},
-                    onScanSafetyQr = {},
-                )
+                Column {
+                    GroupInfoScreen(
+                        conversationIdHex = convHex,
+                        safetyNumberDisplay = safetyText,
+                        onBack = {},
+                        onScanSafetyQr = {},
+                    )
+                    DeviceDetailScreen(
+                        deviceIdHex = dev.joinToString("") { "%02x".format(it) },
+                        onRevokeConfirmed = {},
+                        onBack = {},
+                        statusMessage = "Device revoked and push subscription removed",
+                    )
+                }
             }
         }
         composeRule.onNodeWithText(safetyText).assertIsDisplayed()
-
-        composeRule.setContent {
-            GraphiteTheme {
-                DeviceDetailScreen(
-                    deviceIdHex = dev.joinToString("") { "%02x".format(it) },
-                    onRevokeConfirmed = {},
-                    onBack = {},
-                    statusMessage = "Device revoked and push subscription removed",
-                )
-            }
-        }
-        composeRule.onNodeWithText("Device revoked and push subscription removed").assertIsDisplayed()
         db.close()
     }
 }

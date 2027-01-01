@@ -176,7 +176,7 @@ class BackupServiceAndContainerTest {
             envelopeKeysetBytes = oldKeysetBytes,
         )
         assertTrue(writeRes.bytesWritten > BackupHeader.HEADER_BYTES)
-        assertEquals(6L, writeRes.recordCount)
+        assertEquals(7L, writeRes.recordCount)
 
         var appliedSettings: Map<String, String> = emptyMap()
         val report = restoreSvc.restoreBackup(
@@ -187,7 +187,7 @@ class BackupServiceAndContainerTest {
             applySettings = { appliedSettings = it },
             restoreEnvelopePublic = { newPublic },
         )
-        assertEquals(6L, report.recordCount)
+        assertEquals(7L, report.recordCount)
         assertTrue(report.headerSignerKnown)
         assertEquals("true", appliedSettings["oledBlack"])
         assertEquals("STRICT", appliedSettings["lockMode"])

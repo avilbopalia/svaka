@@ -130,22 +130,27 @@ class MlsCommitTransactionFaultTest {
         assertFalse(initial.engineResynced)
         assertNotNull(db.mlsDao().getGroupState(groupId))
 
-        // Stale baseStorageVersion = 0 when DB is at 1 -> CasConflictException + abortStaged
+        // Advance DB to storageVersion = 2
+        tx.commitStagedMls(
+            outcome(token = 2L, newGroup = false, baseVer = 1L, nextVer = 2L, epoch = 2uL, commitSeq = 2L),
+        )
+
+        // Stale baseStorageVersion = 1 when DB is at 2 -> CasConflictException + abortStaged
         assertThrows(CasConflictException::class.java) {
             tx.commitStagedMls(
-                outcome(token = 2L, newGroup = false, baseVer = 0L, nextVer = 1L, epoch = 3uL, commitSeq = 2L),
+                outcome(token = 3L, newGroup = false, baseVer = 1L, nextVer = 2L, epoch = 3uL, commitSeq = 3L),
             )
         }
-        assertEquals(listOf(2L), engine.abortedTokens)
-        assertEquals(1L, db.mlsDao().getGroupState(groupId)?.storageVersion)
+        assertEquals(listOf(3L), engine.abortedTokens)
+        assertEquals(2L, db.mlsDao().getGroupState(groupId)?.storageVersion)
 
         // Backwards epoch (1 < 2) rejected + abortStaged
         assertThrows(IllegalArgumentException::class.java) {
             tx.commitStagedMls(
-                outcome(token = 3L, newGroup = false, baseVer = 1L, nextVer = 2L, epoch = 1uL, commitSeq = 2L),
+                outcome(token = 4L, newGroup = false, baseVer = 2L, nextVer = 3L, epoch = 1uL, commitSeq = 3L),
             )
         }
-        assertEquals(listOf(2L, 3L), engine.abortedTokens)
+        assertEquals(listOf(3L, 4L), engine.abortedTokens)
         assertEquals(2L, db.mlsDao().getGroupState(groupId)?.epoch)
     }
 }

@@ -114,7 +114,7 @@ class LanSyncServiceTest {
                 targetKind = OutboxTargetKind.RELAY_GROUP_FANOUT,
                 targetDeviceId = null,
                 outerEnvelopeBytes = relayBytes,
-                createdAtMs = 100L,
+                createdAtMs = System.currentTimeMillis(),
             ),
         )
 
