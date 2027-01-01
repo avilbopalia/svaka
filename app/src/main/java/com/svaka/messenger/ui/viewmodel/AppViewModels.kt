@@ -671,6 +671,58 @@ class SettingsViewModel(
         return setSecuritySettingAfterBiometric(biometricOk) { it.copy(ntfyDistributorUrl = url.trim()) }
     }
 
+    /** Serializable settings snapshot for self-sync (`CHAT_SETTING` key/value pairs). */
+    fun syncSnapshot(): Map<String, String> {
+        val s = _uiState.value
+        return linkedMapOf(
+            "readReceiptsDefault" to s.readReceiptsDefault.toString(),
+            "typingIndicatorsDefault" to s.typingIndicatorsDefault.toString(),
+            "deliveryDetailPerDevice" to s.deliveryDetailPerDevice.toString(),
+            "notificationPrivacy" to s.notificationPrivacy.name,
+            "lockMode" to s.lockMode.name,
+            "autoLockTimeoutMs" to s.autoLockTimeoutMs.toString(),
+            "lockOnBackground" to s.lockOnBackground.toString(),
+            "oledBlack" to s.oledBlack.toString(),
+            "amberAccent" to s.amberAccent.toString(),
+            "stunUrlsText" to s.stunUrlsText,
+            "ntfyDistributorUrl" to s.ntfyDistributorUrl,
+        )
+    }
+
+    /**
+     * Applies a setting received via self-sync from another of this member's devices.
+     * Does NOT invoke [persist] (loop prevention). Returns true when a known key applied.
+     */
+    fun applyRemote(key: String, value: String): Boolean {
+        val current = _uiState.value
+        val next = when (key) {
+            "readReceiptsDefault" -> current.copy(readReceiptsDefault = value.toBoolean())
+            "typingIndicatorsDefault" -> current.copy(typingIndicatorsDefault = value.toBoolean())
+            "deliveryDetailPerDevice" -> current.copy(deliveryDetailPerDevice = value.toBoolean())
+            "notificationPrivacy" -> current.copy(
+                notificationPrivacy = runCatching { NotificationPrivacyLevel.valueOf(value) }
+                    .getOrDefault(current.notificationPrivacy),
+            )
+            "lockMode" -> current.copy(
+                lockMode = runCatching { LockMode.valueOf(value) }.getOrDefault(current.lockMode),
+            )
+            "autoLockTimeoutMs" -> {
+                val ms = value.toLongOrNull()
+                if (ms == null || !LockTimeouts.isValid(ms)) return false
+                current.copy(autoLockTimeoutMs = ms)
+            }
+
+            "lockOnBackground" -> current.copy(lockOnBackground = value.toBoolean())
+            "oledBlack" -> current.copy(oledBlack = value.toBoolean())
+            "amberAccent" -> current.copy(amberAccent = value.toBoolean())
+            "stunUrlsText" -> current.copy(stunUrlsText = value.take(512))
+            "ntfyDistributorUrl" -> current.copy(ntfyDistributorUrl = value.take(1024))
+            else -> return false
+        }
+        _uiState.value = next
+        return true
+    }
+
     private fun update(transform: (SettingsUiState) -> SettingsUiState) {
         val next = transform(_uiState.value)
         _uiState.value = next

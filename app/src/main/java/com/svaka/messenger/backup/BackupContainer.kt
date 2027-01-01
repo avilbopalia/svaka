@@ -31,6 +31,7 @@ enum class BackupRecordType(val code: Int) {
     ROSTER_SNAPSHOT(5),
     BLOB_CHUNK(6),
     SEALED_DEK_ENVELOPE(7),
+    VAULT_ENVELOPE_KEYSET(8),
     ;
 
     companion object {

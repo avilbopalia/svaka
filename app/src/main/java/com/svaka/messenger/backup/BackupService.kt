@@ -1,5 +1,7 @@
 package com.svaka.messenger.backup
 
+import com.google.crypto.tink.CleartextKeysetHandle
+import com.google.crypto.tink.HybridEncrypt
 import com.svaka.messenger.data.db.BlobEntity
 import com.svaka.messenger.data.db.BlobReferenceEntity
 import com.svaka.messenger.data.db.SealedDekEnvelopeEntity
@@ -7,6 +9,7 @@ import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.data.db.VaultManifestEntity
 import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.vault.crypto.SealedDekIntake
+import com.svaka.messenger.vault.crypto.VaultCrypto
 import com.svaka.messenger.vault.storage.LocalBlobStore
 import com.svaka.messenger.wire.CanonicalCbor
 import com.svaka.messenger.wire.CborMapBuilder
@@ -40,7 +43,11 @@ class BackupService(
     private val container: BackupContainer = BackupContainer(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    fun collectRecords(settings: Map<String, String>, rosterMarker: ByteArray?): List<BackupRecordSource> {
+    fun collectRecords(
+        settings: Map<String, String>,
+        rosterMarker: ByteArray?,
+        envelopeKeysetBytes: ByteArray? = null,
+    ): List<BackupRecordSource> {
         val dao = database.vaultDao()
         val records = ArrayList<BackupRecordSource>()
 
@@ -131,6 +138,18 @@ class BackupService(
             openPayload = { ByteArrayInputStream(settingsPayload) },
         )
 
+        // Vault envelope private keyset (container is passphrase-encrypted): lets restore
+        // re-seal every DEK to the restoring device's envelope public key.
+        if (envelopeKeysetBytes != null) {
+            val payload = envelopeKeysetBytes.copyOf()
+            records += BackupRecordSource(
+                type = BackupRecordType.VAULT_ENVELOPE_KEYSET,
+                itemId = sha256("envelope-keyset".toByteArray(Charsets.UTF_8)),
+                sizeBytes = payload.size.toLong(),
+                openPayload = { ByteArrayInputStream(payload) },
+            )
+        }
+
         if (rosterMarker != null) {
             val payload = rosterMarker.copyOf()
             records += BackupRecordSource(
@@ -149,8 +168,9 @@ class BackupService(
         settings: Map<String, String>,
         rosterMarker: ByteArray?,
         transportSign: (ByteArray) -> ByteArray,
+        envelopeKeysetBytes: ByteArray? = null,
     ): BackupWriteResult {
-        val records = collectRecords(settings, rosterMarker)
+        val records = collectRecords(settings, rosterMarker, envelopeKeysetBytes)
         return container.write(
             sink,
             records,
@@ -168,8 +188,9 @@ class BackupService(
         expectedTransportPub: ByteArray? = null,
         allowUnknownSigner: Boolean = true,
         applySettings: (Map<String, String>) -> Unit = {},
+        restoreEnvelopePublic: (() -> HybridEncrypt)? = null,
     ): BackupRestoreReport {
-        val staging = StagingSink(database, blobStore, applySettings)
+        val staging = StagingSink(database, blobStore, applySettings, restoreEnvelopePublic)
         return container.verifyBackup(source, passphrase, staging, expectedTransportPub, allowUnknownSigner)
     }
 
@@ -266,12 +287,14 @@ class BackupService(
         private val database: SvakaDatabase,
         private val blobStore: LocalBlobStore,
         private val applySettings: (Map<String, String>) -> Unit,
+        private val restoreEnvelopePublic: (() -> HybridEncrypt)? = null,
     ) : BackupRestoreSink {
         private val manifests = ArrayList<VaultManifestEntity>()
         private val sealedDeks = ArrayList<SealedDekEnvelopeEntity>()
         private val blobMetas = LinkedHashMap<String, BlobEntity>()
         private val blobChunks = HashMap<String, MutableMap<Long, ByteArray>>()
         private var settings: Map<String, String> = emptyMap()
+        private var envelopeKeysetBytes: ByteArray? = null
         private var stagedBytes = 0L
         private var rosterSnapshotsSeen = 0
 
@@ -287,6 +310,8 @@ class BackupService(
                 BackupRecordType.SEALED_DEK_ENVELOPE -> sealedDeks += sealedDekFromPayload(payload)
 
                 BackupRecordType.SETTINGS_SELF_SYNC -> settings = settingsFromPayload(payload)
+
+                BackupRecordType.VAULT_ENVELOPE_KEYSET -> envelopeKeysetBytes = payload.copyOf()
 
                 BackupRecordType.BLOB_CHUNK -> {
                     val meta = runCatching {
@@ -361,6 +386,26 @@ class BackupService(
                 written.forEach { runCatching { it.delete() } }
                 throw e
             }
+            // 1b) Re-seal DEKs to the restoring device's envelope public key, using the
+            // backed-up envelope private keyset (present only inside the authenticated
+            // container). Without either piece, sealed DEKs carry over verbatim.
+            val keysetBytes = envelopeKeysetBytes
+            val newEnvelopePublic = restoreEnvelopePublic?.invoke()
+            if (keysetBytes != null && newEnvelopePublic != null && sealedDeks.isNotEmpty()) {
+                val oldPrivate = CleartextKeysetHandle.parseFrom(keysetBytes)
+                val oldDecrypt = VaultCrypto.hybridDecrypt(oldPrivate)
+                val resealed = sealedDeks.map { sealed ->
+                    val dek = VaultCrypto.openDek(oldDecrypt, sealed.blobId, sealed.sealedDek)
+                    try {
+                        val newSealed = VaultCrypto.sealDek(newEnvelopePublic, sealed.blobId, dek)
+                        sealed.copy(sealedDek = newSealed)
+                    } finally {
+                        dek.fill(0)
+                    }
+                }
+                sealedDeks.clear()
+                sealedDeks.addAll(resealed)
+            }
             // 2) One SQL transaction for all rows.
             database.runInTransaction {
                 val dao = database.vaultDao()
@@ -387,6 +432,8 @@ class BackupService(
             blobMetas.clear()
             blobChunks.clear()
             settings = emptyMap()
+            envelopeKeysetBytes?.fill(0)
+            envelopeKeysetBytes = null
         }
     }
 }

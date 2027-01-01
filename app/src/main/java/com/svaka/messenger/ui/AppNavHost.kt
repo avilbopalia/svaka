@@ -245,10 +245,15 @@ fun AppNavHost(
             route = NavRoutes.VAULT_ITEM_PATTERN,
             arguments = listOf(navArgument("fileVersionIdHex") { type = NavType.StringType }),
         ) { entry ->
+            val versionHex = entry.arguments?.getString("fileVersionIdHex") ?: ""
             VaultItemScreen(
-                versionIdHex = entry.arguments?.getString("fileVersionIdHex") ?: "",
+                versionIdHex = versionHex,
                 onBack = { navController.popBackStack() },
-                onOpenViewer = { blob -> navController.navigate(NavRoutes.viewer(blob)) },
+                onOpenViewer = { versionId ->
+                    val blobId = services.blobIdForVersionHex(versionId) ?: versionId
+                    navController.navigate(NavRoutes.viewer(blobId))
+                },
+                onExportFile = { uri -> services.exportVaultVersionToUri(uri, versionHex) },
             )
         }
 

@@ -53,6 +53,9 @@ interface MessagingDao {
     @Query("SELECT * FROM conversations WHERE kind = 1 AND family_group = 1 LIMIT 1")
     fun familyConversation(): ConversationEntity?
 
+    @Query("SELECT * FROM conversations WHERE kind = 3 AND self_sync_owner = :owner LIMIT 1")
+    fun selfSyncConversation(owner: ByteArray): ConversationEntity?
+
     @Query("UPDATE conversations SET read_receipts_enabled = :enabled WHERE conversation_id = :conversationId")
     fun updateReadReceipts(conversationId: ByteArray, enabled: Int): Int
 

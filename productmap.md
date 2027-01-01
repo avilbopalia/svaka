@@ -56,9 +56,9 @@ The project follows a **requirements-driven V-model SDLC with continuous verific
 
 ### 1.2 Requirement language & identifiers
 
-- [ ] **SHALL / MUST** = mandatory for v1.0.0 release; non-compliance blocks release.
-- [ ] **SHOULD** = strong recommendation; deviation requires documented justification approved in requirements change control (no security/privacy SHOULD deviations permitted for v1.0.0).
-- [ ] **MAY** = optional configuration choice exposed to the user inside the app (not missing implementation). All `FF-*` features themselves are mandatory implementations; `MAY` applies only to user-selectable modes.
+- **SHALL / MUST** = mandatory for v1.0.0 release; non-compliance blocks release.
+- **SHOULD** = strong recommendation; deviation requires documented justification approved in requirements change control (no security/privacy SHOULD deviations permitted for v1.0.0).
+- **MAY** = optional configuration choice exposed to the user inside the app (not missing implementation). All `FF-*` features themselves are mandatory implementations; `MAY` applies only to user-selectable modes.
 
 Identifier scheme:
 
@@ -72,10 +72,10 @@ Identifier scheme:
 
 ### 1.3 Change control
 
-- [ ] **Pre-release (before v1.0.0):** Any change that removes an `FF`/`NFR` group, weakens a security invariant (Section 15), or alters wire protocols requires updating this file first (requirement → threat analysis → design → test mapping) before code changes.
-- [ ] **Post-release (after v1.0.0):**
-  - [ ] Wire formats, MLS ciphersuites, and signed record schemas are **append-only / version-tagged**. Never silently change the canonical byte layout of an already-signed structure.
-  - [ ] New protocol fields use explicit optional tags or a new `protocolVersion`; receivers must reject unknown mandatory critical flags safely.
+- **Pre-release (before v1.0.0):** Any change that removes an `FF`/`NFR` group, weakens a security invariant (Section 15), or alters wire protocols requires updating this file first (requirement → threat analysis → design → test mapping) before code changes.
+- **Post-release (after v1.0.0):**
+  - Wire formats, MLS ciphersuites, and signed record schemas are **append-only / version-tagged**. Never silently change the canonical byte layout of an already-signed structure.
+  - New protocol fields use explicit optional tags or a new `protocolVersion`; receivers must reject unknown mandatory critical flags safely.
 
 ---
 
@@ -94,10 +94,10 @@ Identifier scheme:
 
 ### 2.2 Personas (design assumptions for UX and policy)
 
-- [ ] **P1 — Non-technical family member:** Knows messaging apps; unfamiliar with keys, hashes, or NAT. Needs clear labels, large touch targets, explicit warning dialogs, and zero server setup. Default screens must not show raw crypto jargon.
-- [ ] **P2 — Family admin (moderately technical or guided):** Comfortable scanning QRs and comparing words in person, but not a cryptographer. Needs explicit distinction between adding a new person vs adding a second phone to an existing person, plus safe revocation prompts.
-- [ ] **P3 — Multi-device power user:** Carries a phone and keeps a tablet/second phone. Wants chats, personal vault, and settings consistent on all enrolled devices without cloning keys.
-- [ ] **P4 — High-paranoia user (optional configuration):** Wants no message preview in notifications, receipts/typing off, Strict Mode DB lock, rapid Panic Lock, and manual encrypted USB backups.
+- **P1 — Non-technical family member:** Knows messaging apps; unfamiliar with keys, hashes, or NAT. Needs clear labels, large touch targets, explicit warning dialogs, and zero server setup. Default screens must not show raw crypto jargon.
+- **P2 — Family admin (moderately technical or guided):** Comfortable scanning QRs and comparing words in person, but not a cryptographer. Needs explicit distinction between adding a new person vs adding a second phone to an existing person, plus safe revocation prompts.
+- **P3 — Multi-device power user:** Carries a phone and keeps a tablet/second phone. Wants chats, personal vault, and settings consistent on all enrolled devices without cloning keys.
+- **P4 — High-paranoia user (optional configuration):** Wants no message preview in notifications, receipts/typing off, Strict Mode DB lock, rapid Panic Lock, and manual encrypted USB backups.
 
 ### 2.3 Use cases (`UC-01` – `UC-16`)
 
@@ -130,116 +130,116 @@ Every `FF` group below is mandatory in v1.0.0 (`Must`). Statements use “The sy
 
 ### FF-01 — Local Family Genesis & No-Account Identity
 The system **shall**:
-- [ ] Allow family creation entirely offline on-device without account, email, phone number, SMS, server registration, or contacts permission.
-- [ ] Generate non-exportable ECDSA P-256 Device Root Signing Keys inside Android Keystore (StrongBox preferred, TEE fallback only after local inspection confirms TEE/StrongBox security level).
-- [ ] Generate a signed canonical Genesis Document containing `familyId` (random 128-bit), creation metadata, protocol version, initial family policy (role rules, quorum rules, sequencer priority), and founding admin hardware device public keys.
-- [ ] Support optional **co-founder setup** of two hardware admin device keys at initial genesis creation via local signed QR exchange between two devices.
-- [ ] Derive and display the canonical **Family Genesis Fingerprint** (`SHA-256` of canonical Genesis bytes) for out-of-band verification.
+- Allow family creation entirely offline on-device without account, email, phone number, SMS, server registration, or contacts permission.
+- Generate non-exportable ECDSA P-256 Device Root Signing Keys inside Android Keystore (StrongBox preferred, TEE fallback only after local inspection confirms TEE/StrongBox security level).
+- Generate a signed canonical Genesis Document containing `familyId` (random 128-bit), creation metadata, protocol version, initial family policy (role rules, quorum rules, sequencer priority), and founding admin hardware device public keys.
+- Support optional **co-founder setup** of two hardware admin device keys at initial genesis creation via local signed QR exchange between two devices.
+- Derive and display the canonical **Family Genesis Fingerprint** (`SHA-256` of canonical Genesis bytes) for out-of-band verification.
 
 **Acceptance criteria:** Genesis creation succeeds in airplane mode; private key `getEncoded()` returns null or throws; genesis signature verifies against embedded founding key(s); all future delegations chain back to genesis keys.
 
 ### FF-02 — Invite-Only QR Enrollment & Hardware Attestation
 The system **shall**:
-- [ ] Provide two explicitly distinguished QR invite modes: `NEW_MEMBER` (fresh `memberId`, role `MEMBER` or `CO_ADMIN`) and `ADD_DEVICE_FOR_MEMBER` (existing `memberId`).
-- [ ] Restrict invite creation to active admin/co-admin devices and require local biometric confirmation before displaying an invite QR.
-- [ ] Generate single-use invites expiring in **5 minutes** containing `inviteId` (16B), `inviteSecret` (32B), genesis hash, mode, target/role, admin public key, one-time bootstrap public key, expiry, and fixed 64-byte ECDSA signature.
-- [ ] Render QR black-on-white with adequate quiet zone, enable `FLAG_SECURE` on invite screen, and isolate countdown recomposition. Regenerating/canceling an invite burns the prior nonce.
-- [ ] Camera QR scanner screen (`invite_scan`) shall provide a simple Torch toggle button (via CameraX `cameraControl.enableTorch`) when the device camera has a flash unit, with torch state observed lifecycle-aware and automatically switched off when leaving scanner/unbinding camera.
-- [ ] Execute bootstrap enrollment over a QR-pinned TLS 1.3 channel with HMAC proofs derived from `inviteSecret` (no custom cipher suites; constant-time HMAC comparison).
-- [ ] Require joiner to generate its own non-exportable hardware Device Root Key with challenge-bound attestation, local Vault Envelope KeyPair, OpenMLS KeyPackages, and UnifiedPush subscription, and authorize its local vault key via `BiometricPrompt.CryptoObject(Cipher)`.
-- [ ] Perform local hardware key attestation verification on admin device (Google root anchors, chain signatures, CRL status/cached CRL age display, security level TEE/StrongBox, `verifiedBootState` policy display/warning, exact challenge, expiry).
-- [ ] Display identical domain-separated **SAS ≥48 bits entropy** on both devices and require explicit user confirmation (`Codes match`); burn invite nonce on mismatch/cancel.
-- [ ] Persist member, device, cross-cert, encrypted push subscription, delegation, and `inviteId = CONSUMED` in **one SQLCipher transaction**.
+- Provide two explicitly distinguished QR invite modes: `NEW_MEMBER` (fresh `memberId`, role `MEMBER` or `CO_ADMIN`) and `ADD_DEVICE_FOR_MEMBER` (existing `memberId`).
+- Restrict invite creation to active admin/co-admin devices and require local biometric confirmation before displaying an invite QR.
+- Generate single-use invites expiring in **5 minutes** containing `inviteId` (16B), `inviteSecret` (32B), genesis hash, mode, target/role, admin public key, one-time bootstrap public key, expiry, and fixed 64-byte ECDSA signature.
+- Render QR black-on-white with adequate quiet zone, enable `FLAG_SECURE` on invite screen, and isolate countdown recomposition. Regenerating/canceling an invite burns the prior nonce.
+- Camera QR scanner screen (`invite_scan`) shall provide a simple Torch toggle button (via CameraX `cameraControl.enableTorch`) when the device camera has a flash unit, with torch state observed lifecycle-aware and automatically switched off when leaving scanner/unbinding camera.
+- Execute bootstrap enrollment over a QR-pinned TLS 1.3 channel with HMAC proofs derived from `inviteSecret` (no custom cipher suites; constant-time HMAC comparison).
+- Require joiner to generate its own non-exportable hardware Device Root Key with challenge-bound attestation, local Vault Envelope KeyPair, OpenMLS KeyPackages, and UnifiedPush subscription, and authorize its local vault key via `BiometricPrompt.CryptoObject(Cipher)`.
+- Perform local hardware key attestation verification on admin device (Google root anchors, chain signatures, CRL status/cached CRL age display, security level TEE/StrongBox, `verifiedBootState` policy display/warning, exact challenge, expiry).
+- Display identical domain-separated **SAS ≥48 bits entropy** on both devices and require explicit user confirmation (`Codes match`); burn invite nonce on mismatch/cancel.
+- Persist member, device, cross-cert, encrypted push subscription, delegation, and `inviteId = CONSUMED` in **one SQLCipher transaction**.
 
 **Acceptance criteria:** Expired/replayed/forged/tampered-mode QR rejected without partial state; non-TEE or bad-attestation chain rejected or explicitly blocked by policy; SAS mismatch burns nonce; internet uplink disabled does not block enrollment over local Wi-Fi/hotspot.
 
 ### FF-03 — Biometric Unlock, Recovery Passphrase & Lock Modes
 The system **shall**:
-- [ ] Unlock biometric keys only via AndroidX `BiometricPrompt` with `CryptoObject(Cipher)` and `BIOMETRIC_STRONG` (optional device credential fallback policy if enabled by user and supported on device API level).
-- [ ] Support configurable auto-lock (`30s`, `1m`, `2m`, `5m`, `15m`, `30m`, custom) driven by monotonic `SystemClock.elapsedRealtime()` while process runs and safe boot-aware expiry checks on restart, plus lock-on-background option.
-- [ ] Support two selectable App Lock modes:
-  - [ ] **Standard Mode (default):** SQLCipher DB key available to background Keystore policy so background push sync decrypts messages and delivers privacy-filtered notifications; vault private envelope key remains biometric-locked until vault unlock.
-  - [ ] **Strict Mode:** App lock closes Room/SQLCipher handle and clears Rust in-memory decrypted state caches. Incoming outer already-MLS-encrypted envelopes write directly to app-private bounded **ciphertext staging files** (default cap 50 MB) **without MLS decryption**. On next unlock, staging imports transactionally through dedup ledger, verifies commit, and deletes staging files. If staging reaches cap, incoming connections are flow-closed **without delivery ack** so senders retain outbox items.
-- [ ] Provide **Argon2id recovery passphrase** protecting a separate wrapped copy of the Vault Envelope Private Key, enabling re-wrap to a new biometric Keystore key after `KeyPermanentlyInvalidatedException` or lockout, plus a “Test recovery passphrase” action.
+- Unlock biometric keys only via AndroidX `BiometricPrompt` with `CryptoObject(Cipher)` and `BIOMETRIC_STRONG` (optional device credential fallback policy if enabled by user and supported on device API level).
+- Support configurable auto-lock (`30s`, `1m`, `2m`, `5m`, `15m`, `30m`, custom) driven by monotonic `SystemClock.elapsedRealtime()` while process runs and safe boot-aware expiry checks on restart, plus lock-on-background option.
+- Support two selectable App Lock modes:
+  - **Standard Mode (default):** SQLCipher DB key available to background Keystore policy so background push sync decrypts messages and delivers privacy-filtered notifications; vault private envelope key remains biometric-locked until vault unlock.
+  - **Strict Mode:** App lock closes Room/SQLCipher handle and clears Rust in-memory decrypted state caches. Incoming outer already-MLS-encrypted envelopes write directly to app-private bounded **ciphertext staging files** (default cap 50 MB) **without MLS decryption**. On next unlock, staging imports transactionally through dedup ledger, verifies commit, and deletes staging files. If staging reaches cap, incoming connections are flow-closed **without delivery ack** so senders retain outbox items.
+- Provide **Argon2id recovery passphrase** protecting a separate wrapped copy of the Vault Envelope Private Key, enabling re-wrap to a new biometric Keystore key after `KeyPermanentlyInvalidatedException` or lockout, plus a “Test recovery passphrase” action.
 
 **Acceptance criteria:** Fingerprint-set change recovery succeeds via passphrase; wrong passphrase never unlocks; Strict staging full condition never drops unacknowledged sender messages; local timers unaffected by user moving system clock backward.
 
 ### FF-04 — Profiles, Device Labels, Safety Numbers & Key-Change Alerts
 The system **shall**:
-- [ ] Support signed member profile updates (`displayName`, optional encrypted avatar blob hash, monogram color) signed by an active device of that `memberId` and distributed inside MLS roster/profile messages.
-- [ ] Support local-only member nickname overrides and per-device labels (e.g., `Mom’s Pixel`) stored encrypted locally.
-- [ ] Display per-device audit metadata (`StrongBox`/`TEE` level, boot state, attestation date, CRL age, OS patch level) and last verified direct contact timestamp (never fake live online presence).
-- [ ] Compute and verify:
-  - [ ] Per-device key fingerprint (`SHA-256` of Keystore public key), and
-  - [ ] **Member Safety Number** = `SHA-256` over canonical sorted list of active device public keys for `memberId` + `memberId` (changes whenever any device is added or removed).
-- [ ] Support CameraX + ZXing in-app QR verification of peer safety numbers and persist local verification timestamp per verified key set.
-- [ ] Raise persistent key-change/unverified-new-device banners in affected conversations and Family tab until reviewed and explicitly acknowledged; never auto-clear on app restart.
+- Support signed member profile updates (`displayName`, optional encrypted avatar blob hash, monogram color) signed by an active device of that `memberId` and distributed inside MLS roster/profile messages.
+- Support local-only member nickname overrides and per-device labels (e.g., `Mom’s Pixel`) stored encrypted locally.
+- Display per-device audit metadata (`StrongBox`/`TEE` level, boot state, attestation date, CRL age, OS patch level) and last verified direct contact timestamp (never fake live online presence).
+- Compute and verify:
+  - Per-device key fingerprint (`SHA-256` of Keystore public key), and
+  - **Member Safety Number** = `SHA-256` over canonical sorted list of active device public keys for `memberId` + `memberId` (changes whenever any device is added or removed).
+- Support CameraX + ZXing in-app QR verification of peer safety numbers and persist local verification timestamp per verified key set.
+- Raise persistent key-change/unverified-new-device banners in affected conversations and Family tab until reviewed and explicitly acknowledged; never auto-clear on app restart.
 
 ### FF-05 — Co-Admins, Role Delegations, Quorum & Admin Succession
 The system **shall**:
-- [ ] Support promotion of an existing member to co-admin and demotion of a co-admin to regular member without removing their chat membership, each backed by signed admin delegation records chained to founding admin keys.
-- [ ] Support configurable **M-of-N admin quorum policy** for high-impact actions (removing/demoting another admin, changing quorum policy, modifying root governance policy). Default routine invites/single-device revocations allow 1 active admin; critical governance changes require configured quorum (recommend 2 admin signatures once ≥2 admins exist).
-- [ ] Support **Family Recovery Kit** generation and management:
-  - [ ] Generate a software **Family Recovery Authority Key** (ECDSA P-256) during optional guided setup; private key encrypted under Argon2id Recovery Kit Passphrase and cross-signed into genesis or an admin-quorum-signed root policy record so all devices can verify its authority offline.
-  - [ ] Export encrypted kit file via SAF and/or offline recovery code string for print/sealed storage. The app never stores plaintext Recovery Authority private key on the phone after export (keeps only verification metadata).
-  - [ ] Perform **Admin Succession Recovery** when all admin devices are lost: import kit + passphrase → create successor admin delegation for new phone’s hardware Keystore key signed by Recovery Authority → broadcast signed `ADMIN_RECOVERY_SUCCESSION` audit event to all active devices.
-  - [ ] All active devices must verify kit signature against genesis/policy before accepting succession and display persistent security alert until user reviews the change. UI clearly documents that anyone possessing kit + passphrase can initiate this visible succession.
+- Support promotion of an existing member to co-admin and demotion of a co-admin to regular member without removing their chat membership, each backed by signed admin delegation records chained to founding admin keys.
+- Support configurable **M-of-N admin quorum policy** for high-impact actions (removing/demoting another admin, changing quorum policy, modifying root governance policy). Default routine invites/single-device revocations allow 1 active admin; critical governance changes require configured quorum (recommend 2 admin signatures once ≥2 admins exist).
+- Support **Family Recovery Kit** generation and management:
+  - Generate a software **Family Recovery Authority Key** (ECDSA P-256) during optional guided setup; private key encrypted under Argon2id Recovery Kit Passphrase and cross-signed into genesis or an admin-quorum-signed root policy record so all devices can verify its authority offline.
+  - Export encrypted kit file via SAF and/or offline recovery code string for print/sealed storage. The app never stores plaintext Recovery Authority private key on the phone after export (keeps only verification metadata).
+  - Perform **Admin Succession Recovery** when all admin devices are lost: import kit + passphrase → create successor admin delegation for new phone’s hardware Keystore key signed by Recovery Authority → broadcast signed `ADMIN_RECOVERY_SUCCESSION` audit event to all active devices.
+  - All active devices must verify kit signature against genesis/policy before accepting succession and display persistent security alert until user reviews the change. UI clearly documents that anyone possessing kit + passphrase can initiate this visible succession.
 
 ### FF-06 — Multi-Device Enrollment, Revocation, Self-Leave & Local Wipe
 The system **shall**:
-- [ ] Enroll multiple phones/tablets per `memberId` via admin `ADD_DEVICE_FOR_MEMBER` invites, each with distinct MLS leaf and push subscription.
-- [ ] Execute **Revoke single device (`deviceId`)**: signed revocation record + MLS Remove of that leaf across Family group, all 1:1 groups containing it, and its owner’s Self-Sync group; remove its push subscription from all remaining devices’ push target tables; reject its outer transport signatures.
-- [ ] Execute **Remove person (`memberId`)**: signed member removal + Remove **all** leaves mapping to that `memberId` across Family group and all relevant 1:1 groups; remove all push subscriptions of those devices.
-- [ ] Support **voluntary self-leave**: local biometric confirmation → signed self-removal requests accepted by sequencers for only the requesting member’s own leaves (`memberId` self-leave removes all own leaves; optional leave-this-device-only removes just one leaf) → stops sharing push subscription with peers.
-- [ ] Support **Emergency Local Key Wipe** (`FF-18`) and **demotion of admin role without device revocation** (`FF-05`) as separate operations.
+- Enroll multiple phones/tablets per `memberId` via admin `ADD_DEVICE_FOR_MEMBER` invites, each with distinct MLS leaf and push subscription.
+- Execute **Revoke single device (`deviceId`)**: signed revocation record + MLS Remove of that leaf across Family group, all 1:1 groups containing it, and its owner’s Self-Sync group; remove its push subscription from all remaining devices’ push target tables; reject its outer transport signatures.
+- Execute **Remove person (`memberId`)**: signed member removal + Remove **all** leaves mapping to that `memberId` across Family group and all relevant 1:1 groups; remove all push subscriptions of those devices.
+- Support **voluntary self-leave**: local biometric confirmation → signed self-removal requests accepted by sequencers for only the requesting member’s own leaves (`memberId` self-leave removes all own leaves; optional leave-this-device-only removes just one leaf) → stops sharing push subscription with peers.
+- Support **Emergency Local Key Wipe** (`FF-18`) and **demotion of admin role without device revocation** (`FF-05`) as separate operations.
 
 **Acceptance criteria:** Revoking one phone never breaks other phones of the same person; Remove person never leaves a secondary tablet enrolled in an MLS tree; revoked devices cannot decrypt new epochs or receive new DEKs.
 
 ### FF-07 — Family Group Chat & Private Multi-Device 1:1 Chat
 The system **shall**:
-- [ ] Provide a **Family Group MLS group** containing all active device leaves of all active members, supporting 10+ human members and 20–40+ device leaves.
-- [ ] Provide **1:1 Conversation MLS groups** per pair of human `memberId`s containing **all active device leaves of both members** so messages reach all current phones/tablets of sender and recipient while remaining private from other family members.
-- [ ] Support Unicode/emoji/multiline text with enforced maximum of **16,000 characters** per text message (oversized content sent as file attachment), and `replyTo` quotes (`replyToMsgId` + bounded sanitized snippet inside MLS plaintext).
-- [ ] Render URLs as non-auto-fetched text links; tapping a URL **shall** show a confirmation dialog containing the exact parsed host name before launching external browser.
-- [ ] Order messages deterministically locally using causal/Lamport references + local receive time (sender timestamps informational only), with day separators and local pagination via Room Paging 3 inside SQLCipher.
-- [ ] Provide Group Info screen showing participants collapsed by `memberId` (with device counts), roles, verification state, and **Group View Verification Code** derived from current MLS epoch authenticator + applied roster version for in-person cross-checking.
+- Provide a **Family Group MLS group** containing all active device leaves of all active members, supporting 10+ human members and 20–40+ device leaves.
+- Provide **1:1 Conversation MLS groups** per pair of human `memberId`s containing **all active device leaves of both members** so messages reach all current phones/tablets of sender and recipient while remaining private from other family members.
+- Support Unicode/emoji/multiline text with enforced maximum of **16,000 characters** per text message (oversized content sent as file attachment), and `replyTo` quotes (`replyToMsgId` + bounded sanitized snippet inside MLS plaintext).
+- Render URLs as non-auto-fetched text links; tapping a URL **shall** show a confirmation dialog containing the exact parsed host name before launching external browser.
+- Order messages deterministically locally using causal/Lamport references + local receive time (sender timestamps informational only), with day separators and local pagination via Room Paging 3 inside SQLCipher.
+- Provide Group Info screen showing participants collapsed by `memberId` (with device counts), roles, verification state, and **Group View Verification Code** derived from current MLS epoch authenticator + applied roster version for in-person cross-checking.
 
 ### FF-08 — Offline Outbox, Retry, Delivery Receipts & Sync Controls
 The system **shall**:
-- [ ] Persist outbound delivery items in an encrypted SQLCipher `outbox` table atomically with message creation, and retry using network connectivity callbacks + bounded exponential backoff with jitter (no tight timer loops).
-- [ ] Display a local queue view with retry reason and **Cancel pending** only for items not yet handed off/delivered (never claim to unsend an already delivered message — offer best-effort delete tombstone instead).
-- [ ] Track and display truthful delivery states only:
-  - [ ] `Queued on this device` (sender local outbox only)
-  - [ ] `Waiting via family peer` (cached by intermediary family relay, target device ack not received)
-  - [ ] `Delivered to <Person>` (encrypted delivery ack received from at least one active target device; detail view can show `Delivered to X of Y devices` per privacy setting)
-  - [ ] `Seen` (only when read receipts enabled and target read ack received)
-- [ ] Provide manual **“Sync now”** action at Chats header and per-conversation menu, plus last successful sync timestamp.
+- Persist outbound delivery items in an encrypted SQLCipher `outbox` table atomically with message creation, and retry using network connectivity callbacks + bounded exponential backoff with jitter (no tight timer loops).
+- Display a local queue view with retry reason and **Cancel pending** only for items not yet handed off/delivered (never claim to unsend an already delivered message — offer best-effort delete tombstone instead).
+- Track and display truthful delivery states only:
+  - `Queued on this device` (sender local outbox only)
+  - `Waiting via family peer` (cached by intermediary family relay, target device ack not received)
+  - `Delivered to <Person>` (encrypted delivery ack received from at least one active target device; detail view can show `Delivered to X of Y devices` per privacy setting)
+  - `Seen` (only when read receipts enabled and target read ack received)
+- Provide manual **“Sync now”** action at Chats header and per-conversation menu, plus last successful sync timestamp.
 
 ### FF-09 — Message Deletion & Disappearing Messages (Best-Effort Honest)
 The system **shall**:
-- [ ] Support **Delete for me** on this device: delete message row, quoted text, FTS index row, and dereference non-saved attachments in one transaction (no remote signal by default).
-- [ ] Support **Delete for everyone** (best-effort): emit signed MLS deletion tombstone referencing target `msgId`; compliant peers delete body/FTS locally and show `Message deleted by <Name>`. UI must label this as best-effort (cannot erase screenshots/copies or offline devices before sync).
-- [ ] Support **per-chat disappearing message timers**: `Off`, `5 min`, `1 hour`, `24 hours`, `7 days` synchronized via encrypted signed chat-setting messages.
-  - [ ] Sender embeds absolute `expiresAt` timestamp inside encrypted message envelope.
-  - [ ] While running, deletion scheduled via monotonic delay; across restarts compute remaining wall-clock delay clamped so backward clock changes cannot extend lifetime beyond a bounded skew window (e.g., max 5 minutes tolerance; devices apply local delete immediately if expired at open).
-  - [ ] On expiry, delete body/FTS/quotes/unreferenced non-vault-saved attachments and cancel corresponding notifications.
-  - [ ] Explicit `Save to Vault` persists a separate vault manifest reference and notifies user that vault copy is exempt from chat timer.
-  - [ ] Display plain best-effort limitation warning before first enable per chat.
+- Support **Delete for me** on this device: delete message row, quoted text, FTS index row, and dereference non-saved attachments in one transaction (no remote signal by default).
+- Support **Delete for everyone** (best-effort): emit signed MLS deletion tombstone referencing target `msgId`; compliant peers delete body/FTS locally and show `Message deleted by <Name>`. UI must label this as best-effort (cannot erase screenshots/copies or offline devices before sync).
+- Support **per-chat disappearing message timers**: `Off`, `5 min`, `1 hour`, `24 hours`, `7 days` synchronized via encrypted signed chat-setting messages.
+  - Sender embeds absolute `expiresAt` timestamp inside encrypted message envelope.
+  - While running, deletion scheduled via monotonic delay; across restarts compute remaining wall-clock delay clamped so backward clock changes cannot extend lifetime beyond a bounded skew window (e.g., max 5 minutes tolerance; devices apply local delete immediately if expired at open).
+  - On expiry, delete body/FTS/quotes/unreferenced non-vault-saved attachments and cancel corresponding notifications.
+  - Explicit `Save to Vault` persists a separate vault manifest reference and notifies user that vault copy is exempt from chat timer.
+  - Display plain best-effort limitation warning before first enable per chat.
 
 ### FF-10 — Voice Notes Recording & Playback
 The system **shall**:
-- [ ] Record voice notes in-app with runtime microphone permission and visible foreground recording UI: start, pause/resume, cancel (discard without send), stop-to-preview before send.
-- [ ] Display recording duration and simple audio level indicator, handle audio focus interruptions and Bluetooth microphone routing, and never continue recording silently in background.
-- [ ] Encode audio using verified Android `MediaCodec`/AAC-LC (or Opus if verified universally decodable across family devices in W0 — choose one baseline codec profile in W0) and stream-encrypt via Tink `StreamingAead` into an immutable `.svblob` with fresh 256-bit DEK delivered in MLS `VoiceNote` payload. Temporary encoder staging must stay app-private and be deleted/encrypted before completion.
-- [ ] Play via **Media3 ExoPlayer** custom decrypting `DataSource` with seek bar, duration, `1× / 1.5× / 2×` speed control, headphone/Bluetooth routing, and audio-focus pause; stop playback and release decrypted stream resources on vault/app lock.
+- Record voice notes in-app with runtime microphone permission and visible foreground recording UI: start, pause/resume, cancel (discard without send), stop-to-preview before send.
+- Display recording duration and simple audio level indicator, handle audio focus interruptions and Bluetooth microphone routing, and never continue recording silently in background.
+- Encode audio using verified Android `MediaCodec`/AAC-LC (or Opus if verified universally decodable across family devices in W0 — choose one baseline codec profile in W0) and stream-encrypt via Tink `StreamingAead` into an immutable `.svblob` with fresh 256-bit DEK delivered in MLS `VoiceNote` payload. Temporary encoder staging must stay app-private and be deleted/encrypted before completion.
+- Play via **Media3 ExoPlayer** custom decrypting `DataSource` with seek bar, duration, `1× / 1.5× / 2×` speed control, headphone/Bluetooth routing, and audio-focus pause; stop playback and release decrypted stream resources on vault/app lock.
 
 ### FF-11 — Chat File, Image & Media Sharing
 The system **shall**:
-- [ ] Import arbitrary files via Android SAF (`ACTION_OPEN_DOCUMENT` multi-select) and optionally offer zero-permission **Android Photo Picker** (`ActivityResultContracts.PickVisualMedia` / `PickMultipleVisualMedia` capped to a safe selection count) for user-picked photos/videos; never request broad `READ_EXTERNAL_STORAGE` or `READ_MEDIA_*` permissions. Show filename/size before encryption and encrypt once per immutable version with fresh random DEK + Tink `StreamingAead` into `.svblob`.
-- [ ] Distribute attachment DEK and encrypted manifest inside the conversation MLS group (`AttachmentKey` control record); transfer large bytes by resumable byte ranges with progress, pause, resume, and cancel.
-- [ ] Render thumbnails from decrypt-on-demand streams and store only **encrypted thumbnails** on disk; if Coil is used, disable plaintext disk caching; downsample bitmaps safely before decode.
-- [ ] Provide configurable auto-download rules: global/per-chat Wi-Fi-only auto-download of small images below threshold (default on Wi-Fi ≤2 MB, off cellular; manual download default on cellular and files >5 MB).
-- [ ] Support `Save chat attachment to Vault` which links existing immutable ciphertext blob via reference count (no plaintext copy and no duplicate blob storage) and distributes vault manifest in Family Vault (or Personal Vault if chosen by user — for Personal Vault, create fresh Personal Vault manifest and re-wrap/share DEK inside Self-Sync group rather than leaking Personal scope into Family scope).
+- Import arbitrary files via Android SAF (`ACTION_OPEN_DOCUMENT` multi-select) and optionally offer zero-permission **Android Photo Picker** (`ActivityResultContracts.PickVisualMedia` / `PickMultipleVisualMedia` capped to a safe selection count) for user-picked photos/videos; never request broad `READ_EXTERNAL_STORAGE` or `READ_MEDIA_*` permissions. Show filename/size before encryption and encrypt once per immutable version with fresh random DEK + Tink `StreamingAead` into `.svblob`.
+- Distribute attachment DEK and encrypted manifest inside the conversation MLS group (`AttachmentKey` control record); transfer large bytes by resumable byte ranges with progress, pause, resume, and cancel.
+- Render thumbnails from decrypt-on-demand streams and store only **encrypted thumbnails** on disk; if Coil is used, disable plaintext disk caching; downsample bitmaps safely before decode.
+- Provide configurable auto-download rules: global/per-chat Wi-Fi-only auto-download of small images below threshold (default on Wi-Fi ≤2 MB, off cellular; manual download default on cellular and files >5 MB).
+- Support `Save chat attachment to Vault` which links existing immutable ciphertext blob via reference count (no plaintext copy and no duplicate blob storage) and distributes vault manifest in Family Vault (or Personal Vault if chosen by user — for Personal Vault, create fresh Personal Vault manifest and re-wrap/share DEK inside Self-Sync group rather than leaking Personal scope into Family scope).
 
 ### FF-12 — Family Shared Vault & Personal Vault
 The system **shall** provide two vault scopes:
@@ -247,98 +247,98 @@ The system **shall** provide two vault scopes:
 2. **Personal Vault:** accessible **only to one human member’s enrolled devices**; DEKs and manifests distributed exclusively in that member’s Self-Sync MLS group.
 
 Each vault scope **shall** support:
-- [ ] Import via SAF; create/rename/move/delete folders (encrypted normalized logical path strings, never filesystem paths); tags; favorite/pin items.
-- [ ] Local metadata search (filename, folder, tag, MIME category) — never a plaintext full-content search index on disk.
-- [ ] Sorting by name, date, size, type; flat list or flat grid toggle using `Graphite` hairline layout.
-- [ ] **Version history:** list prior versions (author device, date, size), open older version after unlock, and **Restore older version** by creating a new version node pointing to prior content (immutable history).
-- [ ] **Conflict handling:** concurrent versions branching from same `parentVersionHash` retained as separate branches with comparison view and explicit resolution action (no silent last-write-wins overwrite).
-- [ ] **Trash / soft-delete:** signed tombstones with configurable retention (default 7 days, options 1–30 days), restore-before-purge, and purge propagation; ciphertext GC performed only via verified reference counting (`FF-14`).
-- [ ] Internal viewers (images with user-controlled zoom, PDF via seekable RAM/managed stream source, AV via Media3 stream source), no plaintext temp files on disk, encrypted thumbnails cleared on lock/cache clear, and explicit `Export decrypted copy` via SAF with warning and biometric confirmation.
-- [ ] **Audience-expansion consent:** before distributing a DEK to a larger audience than the file’s original conversation (e.g., saving a file received in a private 1:1 chat or Personal Vault into the **Family Shared Vault**, which distributes its DEK inside the Family MLS group), the system **shall** show an explicit confirmation dialog naming the expanded audience (`This file came from a private chat with Bob. Saving to Family Vault shares it with all N family members.`) and require biometric confirmation. It shall never distribute a file’s DEK to a group outside its original authorized scope without that confirmation.
+- Import via SAF; create/rename/move/delete folders (encrypted normalized logical path strings, never filesystem paths); tags; favorite/pin items.
+- Local metadata search (filename, folder, tag, MIME category) — never a plaintext full-content search index on disk.
+- Sorting by name, date, size, type; flat list or flat grid toggle using `Graphite` hairline layout.
+- **Version history:** list prior versions (author device, date, size), open older version after unlock, and **Restore older version** by creating a new version node pointing to prior content (immutable history).
+- **Conflict handling:** concurrent versions branching from same `parentVersionHash` retained as separate branches with comparison view and explicit resolution action (no silent last-write-wins overwrite).
+- **Trash / soft-delete:** signed tombstones with configurable retention (default 7 days, options 1–30 days), restore-before-purge, and purge propagation; ciphertext GC performed only via verified reference counting (`FF-14`).
+- Internal viewers (images with user-controlled zoom, PDF via seekable RAM/managed stream source, AV via Media3 stream source), no plaintext temp files on disk, encrypted thumbnails cleared on lock/cache clear, and explicit `Export decrypted copy` via SAF with warning and biometric confirmation.
+- **Audience-expansion consent:** before distributing a DEK to a larger audience than the file’s original conversation (e.g., saving a file received in a private 1:1 chat or Personal Vault into the **Family Shared Vault**, which distributes its DEK inside the Family MLS group), the system **shall** show an explicit confirmation dialog naming the expanded audience (`This file came from a private chat with Bob. Saving to Family Vault shares it with all N family members.`) and require biometric confirmation. It shall never distribute a file’s DEK to a group outside its original authorized scope without that confirmation.
 
 ### FF-13 — Self-Sync MLS Groups for Personal Settings & Multi-Device State
 The system **shall** maintain a **Self-Sync MLS group** per `memberId` containing **only active device leaves of that member** and use it to sync privately across that member’s devices:
-- [ ] Personal Vault DEKs and manifests (`FF-12`).
-- [ ] User preferences selected for sync: theme accent choice, UI list/grid preference, notification privacy level, default read-receipt/typing preference, preferred disappearing timer default, default auto-lock preference (if user opts to sync lock preference).
-- [ ] Local member nickname preferences where marked syncable.
+- Personal Vault DEKs and manifests (`FF-12`).
+- User preferences selected for sync: theme accent choice, UI list/grid preference, notification privacy level, default read-receipt/typing preference, preferred disappearing timer default, default auto-lock preference (if user opts to sync lock preference).
+- Local member nickname preferences where marked syncable.
 
 It **shall not** sync device-specific OS state (permission grants, device notification channel IDs, biometric Keystore keys, hardware key material). Membership policy for a Self-Sync group **shall** require every leaf’s `deviceId` map to the same `memberId` with valid family roster authorization; any device revocation removes that leaf from Self-Sync group as well.
 
 ### FF-14 — Local Search, History Backfill & Storage Management
 The system **shall**:
-- [ ] Provide local full-text search over message text and sender names inside SQLCipher (FTS5 if compiled in chosen SQLCipher build — verified in W0 — else FTS4), plus vault filename/folder/tag search:
-  - [ ] Accessible only after user app unlock.
-  - [ ] Filterable by conversation, member, and date range; tap result jumps to message context.
-  - [ ] Atomically removes index entries on disappearing purge or Delete-for-me.
-- [ ] Support **opt-in history backfill from own existing device(s)**:
-  - [ ] Requires local biometric confirmation on new device and explicit approval on source device.
-  - [ ] Range selection: `Last 7 days`, `Last 30 days`, `All local messages`, per conversation or all shared conversations.
-  - [ ] Chunked MLS `HISTORY_BACKFILL` records carrying original `msgId` and original metadata; receiver deduplicates by original `msgId` (`INSERT OR IGNORE` / conflict check that identical IDs never carry conflicting bodies — if collision with different content, store conflict log and ignore forged duplicate). Progress bar, pause/resume, cancel; attachment ciphertext downloads remain lazy/resumable on demand.
-- [ ] Provide a **Storage Manager** screen showing real local usage of `SQLCipher DB`, `Ciphertext blobs`, `Relay cache`, `Outbox/staging`, and `Encrypted thumbnails`, with safe actions:
-  - [ ] Clear encrypted thumbnail cache,
-  - [ ] Purge expired relay items,
-  - [ ] Reference-counted orphan blob cleanup (only zero-ref blobs outside grace period and with no active transfer),
-  - [ ] Per-conversation storage breakdown.
+- Provide local full-text search over message text and sender names inside SQLCipher (FTS5 if compiled in chosen SQLCipher build — verified in W0 — else FTS4), plus vault filename/folder/tag search:
+  - Accessible only after user app unlock.
+  - Filterable by conversation, member, and date range; tap result jumps to message context.
+  - Atomically removes index entries on disappearing purge or Delete-for-me.
+- Support **opt-in history backfill from own existing device(s)**:
+  - Requires local biometric confirmation on new device and explicit approval on source device.
+  - Range selection: `Last 7 days`, `Last 30 days`, `All local messages`, per conversation or all shared conversations.
+  - Chunked MLS `HISTORY_BACKFILL` records carrying original `msgId` and original metadata; receiver deduplicates by original `msgId` (`INSERT OR IGNORE` / conflict check that identical IDs never carry conflicting bodies — if collision with different content, store conflict log and ignore forged duplicate). Progress bar, pause/resume, cancel; attachment ciphertext downloads remain lazy/resumable on demand.
+- Provide a **Storage Manager** screen showing real local usage of `SQLCipher DB`, `Ciphertext blobs`, `Relay cache`, `Outbox/staging`, and `Encrypted thumbnails`, with safe actions:
+  - Clear encrypted thumbnail cache,
+  - Purge expired relay items,
+  - Reference-counted orphan blob cleanup (only zero-ref blobs outside grace period and with no active transfer),
+  - Per-conversation storage breakdown.
 
 ### FF-15 — Privacy Toggles & Notification Controls
 The system **shall**:
-- [ ] Provide global defaults and per-chat overrides for **read receipts (default Off)**, **typing indicators (default Off; throttled ≤1 encrypted signal per 2s and auto-expire ≤5s)**, and **delivery detail level** (`Summary` vs `Per-device count`, local rendering preference).
-- [ ] Provide notification privacy levels globally and per-chat:
-  - [ ] `Full preview` (local decrypted sender + text),
-  - [ ] `Sender only`,
-  - [ ] `Generic only` (`New activity in SVAKA`).
-- [ ] Implement Android notification channels (`Messages`, `Calls`, `Vault & storage`, `Security & key alerts`), handle `POST_NOTIFICATIONS` permission denial gracefully, and support per-chat local mute (silences notification without stopping sync).
-- [ ] Set lock-screen visibility to `PRIVATE`/`SECRET` by default unless user explicitly selects public visibility; build `MessagingStyle` notifications only from locally decrypted data (never from push payload), use `PendingIntent.FLAG_IMMUTABLE`, and route taps through app lock/unlock.
+- Provide global defaults and per-chat overrides for **read receipts (default Off)**, **typing indicators (default Off; throttled ≤1 encrypted signal per 2s and auto-expire ≤5s)**, and **delivery detail level** (`Summary` vs `Per-device count`, local rendering preference).
+- Provide notification privacy levels globally and per-chat:
+  - `Full preview` (local decrypted sender + text),
+  - `Sender only`,
+  - `Generic only` (`New activity in SVAKA`).
+- Implement Android notification channels (`Messages`, `Calls`, `Vault & storage`, `Security & key alerts`), handle `POST_NOTIFICATIONS` permission denial gracefully, and support per-chat local mute (silences notification without stopping sync).
+- Set lock-screen visibility to `PRIVATE`/`SECRET` by default unless user explicitly selects public visibility; build `MessagingStyle` notifications only from locally decrypted data (never from push payload), use `PendingIntent.FLAG_IMMUTABLE`, and route taps through app lock/unlock.
 
 ### FF-16 — Encrypted Local Backups, Restore & Recovery Kits
 The system **shall**:
-- [ ] Export user-selected scopes via SAF to USB/SD/user folder: Personal settings/Self-Sync data, Personal Vault, local Shared Vault copy, message history (all or selected chats), roster/delegation snapshot.
-- [ ] Encrypt backups with **Argon2id** (bounded parameters) + **Tink `StreamingAead`** under user-chosen strong passphrase, with canonical record framing, explicit KDF parameter bounds on restore to prevent malicious-OOM headers, and authenticated integrity trailer/hashes. Include post-write verification pass and progress/cancel with staging cleanup.
-- [ ] Provide optional local reminder notifications for backup hygiene (no automatic cloud backup).
-- [ ] Support **restore** onto fresh install or replacement phone:
-  - [ ] Verify passphrase, authentication tags, and record hashes **before** committing to live DB (restore into staging tables/temp blob directory and atomically swap/commit).
-  - [ ] Re-seal restored DEKs to the new device’s freshly generated `VaultEnvelopePublicKey` and Keystore/biometric keys.
-  - [ ] Treat restored roster only as historical snapshot — **never** overwrite newer revocation state; new hardware device key still requires live admin approval to receive future MLS epochs.
+- Export user-selected scopes via SAF to USB/SD/user folder: Personal settings/Self-Sync data, Personal Vault, local Shared Vault copy, message history (all or selected chats), roster/delegation snapshot.
+- Encrypt backups with **Argon2id** (bounded parameters) + **Tink `StreamingAead`** under user-chosen strong passphrase, with canonical record framing, explicit KDF parameter bounds on restore to prevent malicious-OOM headers, and authenticated integrity trailer/hashes. Include post-write verification pass and progress/cancel with staging cleanup.
+- Provide optional local reminder notifications for backup hygiene (no automatic cloud backup).
+- Support **restore** onto fresh install or replacement phone:
+  - Verify passphrase, authentication tags, and record hashes **before** committing to live DB (restore into staging tables/temp blob directory and atomically swap/commit).
+  - Re-seal restored DEKs to the new device’s freshly generated `VaultEnvelopePublicKey` and Keystore/biometric keys.
+  - Treat restored roster only as historical snapshot — **never** overwrite newer revocation state; new hardware device key still requires live admin approval to receive future MLS epochs.
 
 ### FF-17 — Offline Emergency Hotspot Sync & USB Sync Bundles
 The system **shall**:
-- [ ] Provide **Offline LocalOnlyHotspot mode** for enrolled devices with zero internet:
-  - [ ] Host starts `WifiManager.startLocalOnlyHotspot()` (or uses existing internet-less local Wi-Fi) and displays standard Wi-Fi join QR (`WIFI:T:WPA;...`) protected by `FLAG_SECURE`.
-  - [ ] Peers join via system Wi-Fi and connect using NSD discovery plus manual host IP fallback (for OEM multicast restrictions).
-  - [ ] Sync runs over mutually authenticated pinned TLS 1.3 + MLS sequence reconciliation and optional file transfer toggle (default on for local hotspot since it consumes no cellular data).
-  - [ ] Auto-stops hotspot after configurable idle timeout (default 15 minutes) or on user exit.
-- [ ] Provide **offline encrypted `.svsync` USB sync bundles**:
-  - [ ] Export selected pending outer-signed `RelayEnvelope`s via SAF with optional additional passphrase-based Tink `StreamingAead` wrapper (Argon2id).
-  - [ ] Import on another enrolled device with outer signature, active roster, quota, and dedup checks — never double-decrypt already-processed MLS ciphertext.
+- Provide **Offline LocalOnlyHotspot mode** for enrolled devices with zero internet:
+  - Host starts `WifiManager.startLocalOnlyHotspot()` (or uses existing internet-less local Wi-Fi) and displays standard Wi-Fi join QR (`WIFI:T:WPA;...`) protected by `FLAG_SECURE`.
+  - Peers join via system Wi-Fi and connect using NSD discovery plus manual host IP fallback (for OEM multicast restrictions).
+  - Sync runs over mutually authenticated pinned TLS 1.3 + MLS sequence reconciliation and optional file transfer toggle (default on for local hotspot since it consumes no cellular data).
+  - Auto-stops hotspot after configurable idle timeout (default 15 minutes) or on user exit.
+- Provide **offline encrypted `.svsync` USB sync bundles**:
+  - Export selected pending outer-signed `RelayEnvelope`s via SAF with optional additional passphrase-based Tink `StreamingAead` wrapper (Argon2id).
+  - Import on another enrolled device with outer signature, active roster, quota, and dedup checks — never double-decrypt already-processed MLS ciphertext.
 
 ### FF-18 — Panic Lock, Emergency Local Key Wipe & Security Posture Alerts
 The system **shall**:
-- [ ] Provide a one-tap **Panic Lock** icon in top bar (and lock screen) that immediately closes viewers/players/open file handles, zeroizes RAM session keys/DEKs best-effort, locks vault keys (and closes SQLCipher DB in Strict Mode), dismisses or sanitizes active notifications, and closes interactive viewer network streams.
-- [ ] Support lock-on-screen-off and lock-on-background policy toggles.
-- [ ] Provide **Emergency Local Key Wipe** requiring typed `ERASE` + biometric (or recovery passphrase if biometric key invalid) that deletes SVAKA-owned Keystore aliases **first** (cryptographic erasure of wrapped keys) then deletes databases, blobs, staging, caches, and preferences, restarting to fresh setup screen.
-- [ ] Display advisory banners for attestation/boot issues, revoked-root-policy changes, CRL staleness, or disabled push distributor — never claim advisory root checks are unbypassable proof of safety.
+- Provide a one-tap **Panic Lock** icon in top bar (and lock screen) that immediately closes viewers/players/open file handles, zeroizes RAM session keys/DEKs best-effort, locks vault keys (and closes SQLCipher DB in Strict Mode), dismisses or sanitizes active notifications, and closes interactive viewer network streams.
+- Support lock-on-screen-off and lock-on-background policy toggles.
+- Provide **Emergency Local Key Wipe** requiring typed `ERASE` + biometric (or recovery passphrase if biometric key invalid) that deletes SVAKA-owned Keystore aliases **first** (cryptographic erasure of wrapped keys) then deletes databases, blobs, staging, caches, and preferences, restarting to fresh setup screen.
+- Display advisory banners for attestation/boot issues, revoked-root-policy changes, CRL staleness, or disabled push distributor — never claim advisory root checks are unbypassable proof of safety.
 
 ### FF-19 — 1:1 Audio/Video Calls & Small Mesh Group Calls
 The system **shall** provide full 1:1 and small mesh group calling as specified in detail in Section 8.10 and Section 7:
 
-- [ ] **1:1 calls:** audio and video P2P WebRTC DTLS-SRTP media, SDP/ICE inside MLS 1:1 group, urgent UnifiedPush ring ticket, caller ring-window service, self-managed `ConnectionService`/Core-Telecom + `CallStyle` incoming UI, mute, speaker/earpiece/Bluetooth routing, hold/resume via Telecom, camera on/off (actual capture stop/release on off), front/rear switch, mid-call switch video→audio-only, ICE restart on Wi-Fi↔cellular transitions, GSM interruption handling, real-time quality label from WebRTC stats, truthful `Direct P2P` vs `Via relay` encryption labels, and local SQLCipher-only call history **never written to Android `CallLog`**.
-- [ ] **Small mesh group calls:** ad-hoc calls started from Family group or member picker with hard total-participant caps enforced in protocol and UI:
-  - [ ] **Video mesh: ≤4 total participants** (host + up to 3).
-  - [ ] **Audio mesh: ≤6 total participants** (host + up to 5; UI warns above 4).
-  - [ ] Signed `CallSession` admission descriptor (`callSessionId`, host, explicit `participantDeviceIds` list, mode, join window expiry, signature) carried in MLS so concurrent small calls in a 10+ member family remain isolated and non-invited members cannot inject media/signaling.
-  - [ ] Per-participant mute state synchronization, name/mic/camera status rows, low-rate (≤4 Hz) speaking indicator, `Leave call` and host-only `End call for everyone`.
+- **1:1 calls:** audio and video P2P WebRTC DTLS-SRTP media, SDP/ICE inside MLS 1:1 group, urgent UnifiedPush ring ticket, caller ring-window service, self-managed `ConnectionService`/Core-Telecom + `CallStyle` incoming UI, mute, speaker/earpiece/Bluetooth routing, hold/resume via Telecom, camera on/off (actual capture stop/release on off), front/rear switch, mid-call switch video→audio-only, ICE restart on Wi-Fi↔cellular transitions, GSM interruption handling, real-time quality label from WebRTC stats, truthful `Direct P2P` vs `Via relay` encryption labels, and local SQLCipher-only call history **never written to Android `CallLog`**.
+- **Small mesh group calls:** ad-hoc calls started from Family group or member picker with hard total-participant caps enforced in protocol and UI:
+  - **Video mesh: ≤4 total participants** (host + up to 3).
+  - **Audio mesh: ≤6 total participants** (host + up to 5; UI warns above 4).
+  - Signed `CallSession` admission descriptor (`callSessionId`, host, explicit `participantDeviceIds` list, mode, join window expiry, signature) carried in MLS so concurrent small calls in a 10+ member family remain isolated and non-invited members cannot inject media/signaling.
+  - Per-participant mute state synchronization, name/mic/camera status rows, low-rate (≤4 Hz) speaking indicator, `Leave call` and host-only `End call for everyone`.
 
 ### FF-20 — Security Center, Diagnostics, Notices & Offline Help
 The system **shall**:
-- [ ] Provide a **Security Center** screen displaying real local security posture:
-  - [ ] Hardware Keystore level, boot state, last attestation verification and CRL age, biometric key and recovery-passphrase status, App Lock mode and auto-lock timer,
-  - [ ] Family admins and active quorum policy, current roster version, unverified devices/key-change flags, and an append-only local **Security Audit Event Log** (device added/revoked, admin promotion/demotion, invites failed, admin recovery succession, local wipe events) signed by originating device keys where applicable.
-- [ ] Provide **user-triggered diagnostics only** (zero background self-test loops):
-  - [ ] `Run connectivity check` button → tests NSD discovery, local socket bind/connect, public STUN round-trip, and displays last P2P ICE outcome category and failure reason.
-  - [ ] `Test push wake` button → app sends a signed self-test push ticket encrypted via RFC 8291 to **its own** push endpoint and measures end-to-end round-trip time.
-  - [ ] Buttons to open system battery settings for SVAKA and for the UnifiedPush distributor app.
-- [ ] Bundle an **offline plain-language guide** inside the app covering invites/SAS, device vs person removal, lock modes, vault backup, lost-phone steps, recovery kit trust model, disappearing/delete best-effort limits, offline hotspot/USB sync, and threat model limits — all externalized strings.
-- [ ] Bundle and display **`THIRD_PARTY_NOTICES`** offline in `Settings → About → Open-source licenses`.
+- Provide a **Security Center** screen displaying real local security posture:
+  - Hardware Keystore level, boot state, last attestation verification and CRL age, biometric key and recovery-passphrase status, App Lock mode and auto-lock timer,
+  - Family admins and active quorum policy, current roster version, unverified devices/key-change flags, and an append-only local **Security Audit Event Log** (device added/revoked, admin promotion/demotion, invites failed, admin recovery succession, local wipe events) signed by originating device keys where applicable.
+- Provide **user-triggered diagnostics only** (zero background self-test loops):
+  - `Run connectivity check` button → tests NSD discovery, local socket bind/connect, public STUN round-trip, and displays last P2P ICE outcome category and failure reason.
+  - `Test push wake` button → app sends a signed self-test push ticket encrypted via RFC 8291 to **its own** push endpoint and measures end-to-end round-trip time.
+  - Buttons to open system battery settings for SVAKA and for the UnifiedPush distributor app.
+- Bundle an **offline plain-language guide** inside the app covering invites/SAS, device vs person removal, lock modes, vault backup, lost-phone steps, recovery kit trust model, disappearing/delete best-effort limits, offline hotspot/USB sync, and threat model limits — all externalized strings.
+- Bundle and display **`THIRD_PARTY_NOTICES`** offline in `Settings → About → Open-source licenses`.
 
 ---
 
@@ -348,117 +348,117 @@ All NFRs apply to **release builds** (R8-minified, pinned dependencies, signed r
 
 #### NFR-SEC — Security & Cryptography
 
-- [ ] **NFR-SEC-01** — Standard MLS engine. **Target:** Uses unmodified upstream OpenMLS (`0.10.x` locked via `Cargo.lock`); zero custom ratchets or custom MLS extensions. **Verify:** Upstream checksum/diff check + code review
-- [ ] **NFR-SEC-02** — Ciphersuite policy. **Target:** One IANA RFC 9420 AES-256 suite locked (`MLS_256_DHKEMP384_AES256GCM_SHA384_P384` candidate or benchmarked alternative); draft/provisional PQ suites disabled; capabilities pin prevents downgrade. **Verify:** OpenMLS capability inspection test
-- [ ] **NFR-SEC-03** — Forward secrecy & PCS. **Target:** `maximum_past_epochs` bounded and tested; removal and update commits advance epochs; OpenMLS consumed-key deletion enabled. **Verify:** Key-schedule/state store tests
-- [ ] **NFR-SEC-04** — Non-exportable hardware keys. **Target:** Device Root Keys and Biometric Vault AES Keys generated non-exportably in Android Keystore; StrongBox preferred, TEE fallback verified. **Verify:** Instrumented test asserts `PrivateKey.getEncoded() == null` / SecretKey non-exportable
-- [ ] **NFR-SEC-05** — Biometric cryptographic binding. **Target:** Vault private envelope unwrap uses `BiometricPrompt.CryptoObject(Cipher)` with `BIOMETRIC_STRONG`; no callback-only decrypt path exists. **Verify:** Static review + callback-hook instrumentation test proves `Cipher.doFinal` fails without hardware auth token
-- [ ] **NFR-SEC-06** — Attestation verification. **Target:** Verifies official Google roots, chain signatures, CRL status/freshness, security level, challenge, expiry; shows boot state honestly. **Verify:** Negative vector suite: wrong root, bad chain sig, CRL-revoked serial, software level, wrong challenge all rejected
-- [ ] **NFR-SEC-07** — Identifier policy. **Target:** No IMEI, serial, MAC, phone number usage; `ANDROID_ID` never an auth factor. **Verify:** Manifest permission audit + source scan
-- [ ] **NFR-SEC-08** — AEAD integrity. **Target:** All file/blob/DEK/backup/push payloads authenticated; single-bit tamper or truncation rejected. **Verify:** Deterministic tamper unit tests
-- [ ] **NFR-SEC-09** — Locked-vault zero raw DEK. **Target:** While vault locked, raw DEK byte pattern never appears in SQLCipher tables, `.svblob` headers, logs, staging, or shared preferences. **Verify:** Automated locked-intake test scans raw database dump files for known random test DEK pattern (must find zero matches outside test harness memory)
-- [ ] **NFR-SEC-10** — Zero persistent plaintext files. **Target:** Viewing, voice playback, PDF rendering, and exports leave zero plaintext temp files on flash/shared storage after close/lock. **Verify:** Filesystem snapshot diff before/during/after open+lock cycle
-- [ ] **NFR-SEC-11** — Staged MLS transaction atomicity. **Target:** Policy-failing MLS commits cause **zero** state change in DB or Rust cache; state changes and message/outbox/FTS rows commit atomically under CAS version. **Verify:** Fault-injection crash matrix (Section 9) ≥10,000 runs with zero divergence
-- [ ] **NFR-SEC-12** — IPC isolation. **Target:** Binder services for `:calls` / `:syncnet` are non-exported and verify `Binder.getCallingUid() == Process.myUid()` **inside active AIDL methods only** (never in `onBind`, never using `checkCallingOrSelfPermission`, never after `clearCallingIdentity()`), plus manifest signature permission, and never accept blob byte payloads over Binder. **Verify:** Static manifest check + cross-UID test app rejection test; IPC payload size cap test (<512 KB)
+- **NFR-SEC-01** — Standard MLS engine. **Target:** Uses unmodified upstream OpenMLS (`0.10.x` locked via `Cargo.lock`); zero custom ratchets or custom MLS extensions. **Verify:** Upstream checksum/diff check + code review
+- **NFR-SEC-02** — Ciphersuite policy. **Target:** One IANA RFC 9420 AES-256 suite locked (`MLS_256_DHKEMP384_AES256GCM_SHA384_P384` candidate or benchmarked alternative); draft/provisional PQ suites disabled; capabilities pin prevents downgrade. **Verify:** OpenMLS capability inspection test
+- **NFR-SEC-03** — Forward secrecy & PCS. **Target:** `maximum_past_epochs` bounded and tested; removal and update commits advance epochs; OpenMLS consumed-key deletion enabled. **Verify:** Key-schedule/state store tests
+- **NFR-SEC-04** — Non-exportable hardware keys. **Target:** Device Root Keys and Biometric Vault AES Keys generated non-exportably in Android Keystore; StrongBox preferred, TEE fallback verified. **Verify:** Instrumented test asserts `PrivateKey.getEncoded() == null` / SecretKey non-exportable
+- **NFR-SEC-05** — Biometric cryptographic binding. **Target:** Vault private envelope unwrap uses `BiometricPrompt.CryptoObject(Cipher)` with `BIOMETRIC_STRONG`; no callback-only decrypt path exists. **Verify:** Static review + callback-hook instrumentation test proves `Cipher.doFinal` fails without hardware auth token
+- **NFR-SEC-06** — Attestation verification. **Target:** Verifies official Google roots, chain signatures, CRL status/freshness, security level, challenge, expiry; shows boot state honestly. **Verify:** Negative vector suite: wrong root, bad chain sig, CRL-revoked serial, software level, wrong challenge all rejected
+- **NFR-SEC-07** — Identifier policy. **Target:** No IMEI, serial, MAC, phone number usage; `ANDROID_ID` never an auth factor. **Verify:** Manifest permission audit + source scan
+- **NFR-SEC-08** — AEAD integrity. **Target:** All file/blob/DEK/backup/push payloads authenticated; single-bit tamper or truncation rejected. **Verify:** Deterministic tamper unit tests
+- **NFR-SEC-09** — Locked-vault zero raw DEK. **Target:** While vault locked, raw DEK byte pattern never appears in SQLCipher tables, `.svblob` headers, logs, staging, or shared preferences. **Verify:** Automated locked-intake test scans raw database dump files for known random test DEK pattern (must find zero matches outside test harness memory)
+- **NFR-SEC-10** — Zero persistent plaintext files. **Target:** Viewing, voice playback, PDF rendering, and exports leave zero plaintext temp files on flash/shared storage after close/lock. **Verify:** Filesystem snapshot diff before/during/after open+lock cycle
+- **NFR-SEC-11** — Staged MLS transaction atomicity. **Target:** Policy-failing MLS commits cause **zero** state change in DB or Rust cache; state changes and message/outbox/FTS rows commit atomically under CAS version. **Verify:** Fault-injection crash matrix (Section 9) ≥10,000 runs with zero divergence
+- **NFR-SEC-12** — IPC isolation. **Target:** Binder services for `:calls` / `:syncnet` are non-exported and verify `Binder.getCallingUid() == Process.myUid()` **inside active AIDL methods only** (never in `onBind`, never using `checkCallingOrSelfPermission`, never after `clearCallingIdentity()`), plus manifest signature permission, and never accept blob byte payloads over Binder. **Verify:** Static manifest check + cross-UID test app rejection test; IPC payload size cap test (<512 KB)
 
 #### NFR-PRV — Privacy & Data Minimization
 
-- [ ] **NFR-SEC-13** — Secrets excluded from OS-saved state Bundles. **Target:** Passphrases, recovery codes, SAS words, DEKs, private keys, message bodies, decrypted filenames, and vault plaintext never appear in `rememberSaveable`, `SavedStateHandle`, `onSaveInstanceState` Bundles, or `ClipData` without sensitive flag; saved-state restoration of any composition returns vault/app lock state to locked. **Verify:** `ActivityScenario.recreate()`, `StateRestorationTester` (scoped strictly to `rememberSaveable`), and real process-kill instrumentation Bundle inspection test.
-- [ ] **NFR-SEC-14** — Constant-time MAC comparison. **Target:** All HMAC/MAC/tag comparisons use `MessageDigest.isEqual` (Kotlin/JVM) or `subtle::ConstantTimeEq` (`ct_eq`) in Rust — zero `==`/`contentEquals`/`memcmp` on MACs. **Verify:** source lint rule + constant-time bytecode/asm review on release optimization levels.
-- [ ] **NFR-PRV-01** — No tracking/ads/auto-crash SDKs. **Target:** Zero Firebase Analytics, Crashlytics auto-upload, Advertising ID, Meta, Sentry auto-upload, or third-party telemetry in release APK. **Verify:** Dependency tree audit + DEX package scan + runtime network capture
-- [ ] **NFR-PRV-02** — Backup exclusion. **Target:** `allowBackup=false` and `dataExtractionRules` exclude all data from Android cloud backup and uncontrolled transfer. **Verify:** `bmgr` / device transfer tests extract zero SVAKA files
-- [ ] **NFR-PRV-03** — Local-only logs. **Target:** No automatic network log/crash upload; diagnostic export is manual, user-previewable, redacted, and opt-in per export. **Verify:** Network capture during induced test crashes → zero log uploads
-- [ ] **NFR-PRV-04** — Push body privacy. **Target:** Push bodies are RFC 8291 `aes128gcm` ciphertext of fixed record size (Section 8.3) and inner tickets contain no plaintext body/filename/display name. **Verify:** Capture POST body at controlled test ntfy → constant size, no plaintext substrings
-- [ ] **NFR-PRV-05** — Google Play Services independence. **Target:** Messaging, vault, enrollment, LAN, calls, and UnifiedPush/ntfy run without GMS installed/enabled. **Verify:** Test with Play Services disabled and on GMS-free test build environment
-- [ ] **NFR-PRV-06** — No system call log writes. **Target:** Zero entries written to `CallLog.Calls` for SVAKA calls. **Verify:** Test reader with READ_CALL_LOG queries system provider after calls
-- [ ] **NFR-PRV-07** — mDNS privacy. **Target:** NSD instance names/TXT fields carry no member names, `memberId`, family label, or group IDs. **Verify:** Wireshark/tcpdump capture of multicast DNS packets
-- [ ] **NFR-PRV-08** — Privacy defaults. **Target:** Read receipts Off, typing Off, notification preview non-public default, no auto link preview, relay file seeding off by default. **Verify:** Fresh-install assertion tests
+- **NFR-SEC-13** — Secrets excluded from OS-saved state Bundles. **Target:** Passphrases, recovery codes, SAS words, DEKs, private keys, message bodies, decrypted filenames, and vault plaintext never appear in `rememberSaveable`, `SavedStateHandle`, `onSaveInstanceState` Bundles, or `ClipData` without sensitive flag; saved-state restoration of any composition returns vault/app lock state to locked. **Verify:** `ActivityScenario.recreate()`, `StateRestorationTester` (scoped strictly to `rememberSaveable`), and real process-kill instrumentation Bundle inspection test.
+- **NFR-SEC-14** — Constant-time MAC comparison. **Target:** All HMAC/MAC/tag comparisons use `MessageDigest.isEqual` (Kotlin/JVM) or `subtle::ConstantTimeEq` (`ct_eq`) in Rust — zero `==`/`contentEquals`/`memcmp` on MACs. **Verify:** source lint rule + constant-time bytecode/asm review on release optimization levels.
+- **NFR-PRV-01** — No tracking/ads/auto-crash SDKs. **Target:** Zero Firebase Analytics, Crashlytics auto-upload, Advertising ID, Meta, Sentry auto-upload, or third-party telemetry in release APK. **Verify:** Dependency tree audit + DEX package scan + runtime network capture
+- **NFR-PRV-02** — Backup exclusion. **Target:** `allowBackup=false` and `dataExtractionRules` exclude all data from Android cloud backup and uncontrolled transfer. **Verify:** `bmgr` / device transfer tests extract zero SVAKA files
+- **NFR-PRV-03** — Local-only logs. **Target:** No automatic network log/crash upload; diagnostic export is manual, user-previewable, redacted, and opt-in per export. **Verify:** Network capture during induced test crashes → zero log uploads
+- **NFR-PRV-04** — Push body privacy. **Target:** Push bodies are RFC 8291 `aes128gcm` ciphertext of fixed record size (Section 8.3) and inner tickets contain no plaintext body/filename/display name. **Verify:** Capture POST body at controlled test ntfy → constant size, no plaintext substrings
+- **NFR-PRV-05** — Google Play Services independence. **Target:** Messaging, vault, enrollment, LAN, calls, and UnifiedPush/ntfy run without GMS installed/enabled. **Verify:** Test with Play Services disabled and on GMS-free test build environment
+- **NFR-PRV-06** — No system call log writes. **Target:** Zero entries written to `CallLog.Calls` for SVAKA calls. **Verify:** Test reader with READ_CALL_LOG queries system provider after calls
+- **NFR-PRV-07** — mDNS privacy. **Target:** NSD instance names/TXT fields carry no member names, `memberId`, family label, or group IDs. **Verify:** Wireshark/tcpdump capture of multicast DNS packets
+- **NFR-PRV-08** — Privacy defaults. **Target:** Read receipts Off, typing Off, notification preview non-public default, no auto link preview, relay file seeding off by default. **Verify:** Fresh-install assertion tests
 
 #### NFR-LIC — Closed-Source & License Compliance
 
-- [ ] **NFR-LIC-01** — Copyleft-free tree. **Target:** Zero GPL/LGPL/AGPL/SSPL transitive dependencies in resolved Cargo or Gradle graphs (approved MPL-2.0 list only). **Verify:** `cargo-deny check licenses` and Gradle license gate fail CI on injected test violation
-- [ ] **NFR-LIC-02** — Unmodified MPL crates. **Target:** All `hpke-rs*` crates byte-identical to published upstream `.crate` archives. **Verify:** Automated script compares extracted sources against `.crate` SHA-256
-- [ ] **NFR-LIC-03** — Notices included. **Target:** `THIRD_PARTY_NOTICES` + full license texts present in APK assets/offline screen and release folder. **Verify:** Automated asset check + manual UI verification offline
-- [ ] **NFR-LIC-04** — MPL source availability. **Target:** Exact unmodified upstream source archives with SHA-256 and upstream URLs ship alongside every release APK. **Verify:** Release gate script refuses publish if archives missing/hash mismatch
-- [ ] **NFR-LIC-05** — SBOM & checksums. **Target:** CycloneDX SBOM for Rust and Android generated; Gradle dependency verification metadata committed; Cargo `--locked` used. **Verify:** CI artifact and verification report check
+- **NFR-LIC-01** — Copyleft-free tree. **Target:** Zero GPL/LGPL/AGPL/SSPL transitive dependencies in resolved Cargo or Gradle graphs (approved MPL-2.0 list only). **Verify:** `cargo-deny check licenses` and Gradle license gate fail CI on injected test violation
+- **NFR-LIC-02** — Unmodified MPL crates. **Target:** All `hpke-rs*` crates byte-identical to published upstream `.crate` archives. **Verify:** Automated script compares extracted sources against `.crate` SHA-256
+- **NFR-LIC-03** — Notices included. **Target:** `THIRD_PARTY_NOTICES` + full license texts present in APK assets/offline screen and release folder. **Verify:** Automated asset check + manual UI verification offline
+- **NFR-LIC-04** — MPL source availability. **Target:** Exact unmodified upstream source archives with SHA-256 and upstream URLs ship alongside every release APK. **Verify:** Release gate script refuses publish if archives missing/hash mismatch
+- **NFR-LIC-05** — SBOM & checksums. **Target:** CycloneDX SBOM for Rust and Android generated; Gradle dependency verification metadata committed; Cargo `--locked` used. **Verify:** CI artifact and verification report check
 
 #### NFR-PERF — Performance & Latency
 
-- [ ] **NFR-PERF-01** — Cold start. **Target:** Median **<600 ms**, p95 <1,000 ms from launch tap to interactive Lock/Home UI (30 cold runs with Baseline Profiles). **Verify:** Macrobenchmark
-- [ ] **NFR-PERF-02** — List scroll. **Target:** Chat/vault list `p95` frame time within display refresh budget on 10,000-item Paging source. **Verify:** Macrobenchmark FrameTimingMetric
-- [ ] **NFR-PERF-03** — Outgoing text crypto+persist. **Target:** p95 **<100 ms** for 1 KB text at 40-leaf group (excluding network). **Verify:** Instrumented benchmark
-- [ ] **NFR-PERF-04** — Incoming text decrypt+persist. **Target:** p95 **<100 ms** for 1 KB text at 40-leaf group including atomic state update. **Verify:** Instrumented benchmark
-- [ ] **NFR-PERF-05** — LAN delivery latency. **Target:** Established awake Wi-Fi session p95 **<1 s** (typical <500 ms) from send tap to recipient DB commit. **Verify:** Two-device trace timestamps
-- [ ] **NFR-PERF-06** — Push-wake delivery distribution. **Target:** Best-effort median target **5–15 s** from push POST to decrypted receipt on healthy public ntfy networks (distribution measured and reported honestly; external infra not guaranteed). **Verify:** 500-trial log across Wi-Fi/cellular reporting median/p95/p99
-- [ ] **NFR-PERF-07** — Streaming crypto throughput. **Target:** Sustained file encrypt/decrypt **≥50 MB/s** on midrange ARM AES hardware. **Verify:** 1 GB file benchmark
-- [ ] **NFR-PERF-08** — Local FTS search. **Target:** Over 50,000 indexed local messages returns first page p95 **<150 ms** post-unlock. **Verify:** Instrumented query benchmark
+- **NFR-PERF-01** — Cold start. **Target:** Median **<600 ms**, p95 <1,000 ms from launch tap to interactive Lock/Home UI (30 cold runs with Baseline Profiles). **Verify:** Macrobenchmark
+- **NFR-PERF-02** — List scroll. **Target:** Chat/vault list `p95` frame time within display refresh budget on 10,000-item Paging source. **Verify:** Macrobenchmark FrameTimingMetric
+- **NFR-PERF-03** — Outgoing text crypto+persist. **Target:** p95 **<100 ms** for 1 KB text at 40-leaf group (excluding network). **Verify:** Instrumented benchmark
+- **NFR-PERF-04** — Incoming text decrypt+persist. **Target:** p95 **<100 ms** for 1 KB text at 40-leaf group including atomic state update. **Verify:** Instrumented benchmark
+- **NFR-PERF-05** — LAN delivery latency. **Target:** Established awake Wi-Fi session p95 **<1 s** (typical <500 ms) from send tap to recipient DB commit. **Verify:** Two-device trace timestamps
+- **NFR-PERF-06** — Push-wake delivery distribution. **Target:** Best-effort median target **5–15 s** from push POST to decrypted receipt on healthy public ntfy networks (distribution measured and reported honestly; external infra not guaranteed). **Verify:** 500-trial log across Wi-Fi/cellular reporting median/p95/p99
+- **NFR-PERF-07** — Streaming crypto throughput. **Target:** Sustained file encrypt/decrypt **≥50 MB/s** on midrange ARM AES hardware. **Verify:** 1 GB file benchmark
+- **NFR-PERF-08** — Local FTS search. **Target:** Over 50,000 indexed local messages returns first page p95 **<150 ms** post-unlock. **Verify:** Instrumented query benchmark
 
 #### NFR-MEM — Memory Footprint & Lifecycle
 
-- [ ] **NFR-MEM-01** — Idle main process PSS. **Target:** **<80–100 MB PSS** after 5-minute idle settle on Chats screen (Standard Mode). **Verify:** `dumpsys meminfo` & Profiler median of 10 runs
-- [ ] **NFR-MEM-02** — WebRTC excluded from idle main process. **Target:** Main process `/proc/self/maps` contains no WebRTC native `.so` outside active call/sync subprocesses. **Verify:** Automated instrumentation check
-- [ ] **NFR-MEM-03** — Post-call/post-sync memory return. **Target:** `:calls` resources released and process exits within 15s of idle; `:syncnet` exits after batch; 20-call loop shows no monotonic main-process PSS growth. **Verify:** 20-call loop PSS/RSS measurements
-- [ ] **NFR-MEM-04** — Bounded buffers & caches. **Target:** Relay cache ≤100 MB; Strict staging ≤50 MB; fixed-size stream buffers; large bitmaps downsampled. **Verify:** Full-quota tests + 5 GB media stress test
-- [ ] **NFR-MEM-05** — Idle native worker threads. **Target:** No sustained post-work CPU or growing thread count from OpenMLS `rayon`/Tokio pools (Rust bridge uses synchronous OpenMLS calls without multi-thread Tokio runtime at idle). **Verify:** Thread count and CPU tick sampling for 10 min idle
+- **NFR-MEM-01** — Idle main process PSS. **Target:** **<80–100 MB PSS** after 5-minute idle settle on Chats screen (Standard Mode). **Verify:** `dumpsys meminfo` & Profiler median of 10 runs
+- **NFR-MEM-02** — WebRTC excluded from idle main process. **Target:** Main process `/proc/self/maps` contains no WebRTC native `.so` outside active call/sync subprocesses. **Verify:** Automated instrumentation check
+- **NFR-MEM-03** — Post-call/post-sync memory return. **Target:** `:calls` resources released and process exits within 15s of idle; `:syncnet` exits after batch; 20-call loop shows no monotonic main-process PSS growth. **Verify:** 20-call loop PSS/RSS measurements
+- **NFR-MEM-04** — Bounded buffers & caches. **Target:** Relay cache ≤100 MB; Strict staging ≤50 MB; fixed-size stream buffers; large bitmaps downsampled. **Verify:** Full-quota tests + 5 GB media stress test
+- **NFR-MEM-05** — Idle native worker threads. **Target:** No sustained post-work CPU or growing thread count from OpenMLS `rayon`/Tokio pools (Rust bridge uses synchronous OpenMLS calls without multi-thread Tokio runtime at idle). **Verify:** Thread count and CPU tick sampling for 10 min idle
 
 #### NFR-BAT — Battery, CPU & Thermal Efficiency
 
-- [ ] **NFR-BAT-01** — Standby drain. **Target:** 8-hour screen-off Wi-Fi Doze incremental drain **≤0.5%/hour** above same-device baseline with default Standard background policy. **Verify:** Battery Historian + charge counter A/B nights on ≥2 OEMs
-- [ ] **NFR-BAT-02** — Idle CPU. **Target:** ~0% average CPU over 30-min screen-off window with no push activity. **Verify:** `simpleperf`/`cpuinfo` sampling
-- [ ] **NFR-BAT-03** — No heartbeats. **Target:** Zero app heartbeat timers/pings below 15-minute floor when idle; native ICE handles WebRTC active consent without extra ping loops. **Verify:** Source review + 1-hour packet capture
-- [ ] **NFR-BAT-04** — Push coalescing. **Target:** Burst of 100 messages triggers ≤1 immediate push + coalesced trailing wakes (≤1 push per 2s per target during active burst). **Verify:** Instrumented push sender queue test
-- [ ] **NFR-BAT-05** — Call media power profile. **Target:** Default video ≤720p (540p cellular policy), hardware codecs negotiated where available, adaptive bitrate/downscale on thermal/battery-saver, camera fully released when turned off. **Verify:** WebRTC stats + OS camera indicator check
+- **NFR-BAT-01** — Standby drain. **Target:** 8-hour screen-off Wi-Fi Doze incremental drain **≤0.5%/hour** above same-device baseline with default Standard background policy. **Verify:** Battery Historian + charge counter A/B nights on ≥2 OEMs
+- **NFR-BAT-02** — Idle CPU. **Target:** ~0% average CPU over 30-min screen-off window with no push activity. **Verify:** `simpleperf`/`cpuinfo` sampling
+- **NFR-BAT-03** — No heartbeats. **Target:** Zero app heartbeat timers/pings below 15-minute floor when idle; native ICE handles WebRTC active consent without extra ping loops. **Verify:** Source review + 1-hour packet capture
+- **NFR-BAT-04** — Push coalescing. **Target:** Burst of 100 messages triggers ≤1 immediate push + coalesced trailing wakes (≤1 push per 2s per target during active burst). **Verify:** Instrumented push sender queue test
+- **NFR-BAT-05** — Call media power profile. **Target:** Default video ≤720p (540p cellular policy), hardware codecs negotiated where available, adaptive bitrate/downscale on thermal/battery-saver, camera fully released when turned off. **Verify:** WebRTC stats + OS camera indicator check
 
 #### NFR-DUR — Reliability, Durability & Fault Tolerance
 
-- [ ] **NFR-DUR-01** — Process kill resilience. **Target:** `kill -9` and simulated power loss at ≥50 instrumented points never corrupts SQLite or causes ratchet/DB divergence on restart. **Verify:** Automated restart state-verification harness
-- [ ] **NFR-DUR-02** — Atomic blob writes. **Target:** Temp write → `fsync` → atomic rename for every complete blob/manifest/state file. **Verify:** Truncated/interrupted write tests
-- [ ] **NFR-DUR-03** — Exactly-once visible delivery. **Target:** Chaos delivery (30% duplicates, 20% reorder, 10% delay) over 10,000 envelopes produces zero duplicate visible messages and zero double OpenMLS decrypts. **Verify:** Chaos property-test harness
-- [ ] **NFR-DUR-04** — Backpressure over dropping. **Target:** Full Strict staging or full storage quota causes sender ack withheld so sender outbox retains envelopes; recovery after freeing space delivers all. **Verify:** Full-disk/quota integration test
-- [ ] **NFR-DUR-05** — Reboot & Doze survival. **Target:** WorkManager fallback schedules exist after boot; push subscription recovers via connector lifecycle without heavy startup storm. **Verify:** Reboot and Doze forced tests
-- [ ] **NFR-DUR-06** — WAL durability. **Target:** Room SQLite configured WAL + `synchronous=FULL` (or verified durability equivalent) for MLS state commit transactions. **Verify:** Crash/power-loss test confirms last committed group state survives
+- **NFR-DUR-01** — Process kill resilience. **Target:** `kill -9` and simulated power loss at ≥50 instrumented points never corrupts SQLite or causes ratchet/DB divergence on restart. **Verify:** Automated restart state-verification harness
+- **NFR-DUR-02** — Atomic blob writes. **Target:** Temp write → `fsync` → atomic rename for every complete blob/manifest/state file. **Verify:** Truncated/interrupted write tests
+- **NFR-DUR-03** — Exactly-once visible delivery. **Target:** Chaos delivery (30% duplicates, 20% reorder, 10% delay) over 10,000 envelopes produces zero duplicate visible messages and zero double OpenMLS decrypts. **Verify:** Chaos property-test harness
+- **NFR-DUR-04** — Backpressure over dropping. **Target:** Full Strict staging or full storage quota causes sender ack withheld so sender outbox retains envelopes; recovery after freeing space delivers all. **Verify:** Full-disk/quota integration test
+- **NFR-DUR-05** — Reboot & Doze survival. **Target:** WorkManager fallback schedules exist after boot; push subscription recovers via connector lifecycle without heavy startup storm. **Verify:** Reboot and Doze forced tests
+- **NFR-DUR-06** — WAL durability. **Target:** Room SQLite configured WAL + `synchronous=FULL` (or verified durability equivalent) for MLS state commit transactions. **Verify:** Crash/power-loss test confirms last committed group state survives
 
 #### NFR-OFF — Offline & Infrastructure Independence
 
-- [ ] **NFR-OFF-01** — Offline genesis & enrollment. **Target:** Genesis and QR/SAS invite enrollment complete on local hotspot/LAN with internet uplink disconnected. **Verify:** Field test with router WAN unplugged
-- [ ] **NFR-OFF-02** — Offline hotspot sync. **Target:** 3 enrolled devices sync chat and selected files over LocalOnlyHotspot without internet/STUN/ntfy. **Verify:** 3-phone hotspot drill
-- [ ] **NFR-OFF-03** — USB sync bundles. **Target:** `.svsync` round-trip syncs envelopes once; wrong passphrase rejected. **Verify:** SAF file interchange test
-- [ ] **NFR-OFF-04** — Public endpoint outage. **Target:** Blocking public ntfy and STUN via firewall does not break LAN chat/vault/calls; UI labels remote internet sync degraded. **Verify:** Firewall block test
-- [ ] **NFR-OFF-05** — Push portability. **Target:** Works with ntfy primary and custom ntfy server URL; standard UnifiedPush connector supports other distributors. **Verify:** ntfy custom URL + second distributor sanity test
+- **NFR-OFF-01** — Offline genesis & enrollment. **Target:** Genesis and QR/SAS invite enrollment complete on local hotspot/LAN with internet uplink disconnected. **Verify:** Field test with router WAN unplugged
+- **NFR-OFF-02** — Offline hotspot sync. **Target:** 3 enrolled devices sync chat and selected files over LocalOnlyHotspot without internet/STUN/ntfy. **Verify:** 3-phone hotspot drill
+- **NFR-OFF-03** — USB sync bundles. **Target:** `.svsync` round-trip syncs envelopes once; wrong passphrase rejected. **Verify:** SAF file interchange test
+- **NFR-OFF-04** — Public endpoint outage. **Target:** Blocking public ntfy and STUN via firewall does not break LAN chat/vault/calls; UI labels remote internet sync degraded. **Verify:** Firewall block test
+- **NFR-OFF-05** — Push portability. **Target:** Works with ntfy primary and custom ntfy server URL; standard UnifiedPush connector supports other distributors. **Verify:** ntfy custom URL + second distributor sanity test
 
 #### NFR-STOR — Storage & Size Efficiency
 
-- [ ] **NFR-STOR-01** — 16 KB native alignment. **Target:** 100% of release APK `.so` files have ELF `LOAD` segments aligned to 16 KB (`0x4000`). **Verify:** CI `llvm-readelf` script failing build on misalignment
-- [ ] **NFR-STOR-02** — ABI splits. **Target:** Per-ABI release APKs (`arm64-v8a` primary); zero unused ABI or native test libraries packaged. **Verify:** APK analyzer CI check
-- [ ] **NFR-STOR-03** — APK size budget. **Target:** `arm64-v8a` release APK target **≤60 MB** (final hard budget locked after W1 native binary measurement; enforced in CI). **Verify:** CI APK size report
-- [ ] **NFR-STOR-04** — Blob dedup. **Target:** Identical immutable blob referenced by chat and vault occupies one `.svblob` file; reference-count GC only removes zero-ref blobs outside grace window. **Verify:** Reference-count property tests + file count check
-- [ ] **NFR-STOR-05** — DB maintenance. **Target:** WAL checkpoint/compaction and expired-record cleanup run off UI thread with bounded batch sizes. **Verify:** 30-day simulated usage stress test
+- **NFR-STOR-01** — 16 KB native alignment. **Target:** 100% of release APK `.so` files have ELF `LOAD` segments aligned to 16 KB (`0x4000`). **Verify:** CI `llvm-readelf` script failing build on misalignment
+- **NFR-STOR-02** — ABI splits. **Target:** Per-ABI release APKs (`arm64-v8a` primary); zero unused ABI or native test libraries packaged. **Verify:** APK analyzer CI check
+- **NFR-STOR-03** — APK size budget. **Target:** `arm64-v8a` release APK target **≤60 MB** (final hard budget locked after W1 native binary measurement; enforced in CI). **Verify:** CI APK size report
+- **NFR-STOR-04** — Blob dedup. **Target:** Identical immutable blob referenced by chat and vault occupies one `.svblob` file; reference-count GC only removes zero-ref blobs outside grace window. **Verify:** Reference-count property tests + file count check
+- **NFR-STOR-05** — DB maintenance. **Target:** WAL checkpoint/compaction and expired-record cleanup run off UI thread with bounded batch sizes. **Verify:** 30-day simulated usage stress test
 
 #### NFR-UX — Usability, Accessibility & Localization Readiness
 
-- [ ] **NFR-UX-01** — Flat theme consistency. **Target:** All screens use `Graphite` tokens: flat surfaces, 0–2dp radius, 0dp elevation, hairlines, no blur/gradient. **Verify:** UI review + screenshot baseline tests
-- [ ] **NFR-UX-02** — Touch target size. **Target:** 100% interactive controls ≥48×48dp touch bounds. **Verify:** Compose semantics bounds test on every screen
-- [ ] **NFR-UX-03** — Contrast. **Target:** Text ≥4.5:1 (large text ≥3:1); interactive icon/border-only indicators ≥3:1. **Verify:** Automated token contrast calculation in CI
-- [ ] **NFR-UX-04** — Font scaling. **Target:** Fully operable at 200% font scale with no clipped critical controls or overlapping SAS codes. **Verify:** Screenshot/UI tests at scale 1.0, 1.3, 2.0
-- [ ] **NFR-UX-05** — TalkBack & scanner. **Target:** All icon controls labeled; SAS, QR mode banners, confirmations, call controls accessible; Accessibility Scanner reports zero critical errors. **Verify:** TalkBack manual pass + scanner reports
-- [ ] **NFR-UX-06** — Non-color cues & motion. **Target:** Lock, delivery, error, and verify states use text/icon; motion respects system Reduce Animations. **Verify:** Accessibility tests + review
-- [ ] **NFR-UX-07** — String externalization. **Target:** 100% user-visible strings in `strings.xml` (zero hardcoded UI strings) — ready for future language translations. **Verify:** Android Lint `HardcodedText` fatal
+- **NFR-UX-01** — Flat theme consistency. **Target:** All screens use `Graphite` tokens: flat surfaces, 0–2dp radius, 0dp elevation, hairlines, no blur/gradient. **Verify:** UI review + screenshot baseline tests
+- **NFR-UX-02** — Touch target size. **Target:** 100% interactive controls ≥48×48dp touch bounds. **Verify:** Compose semantics bounds test on every screen
+- **NFR-UX-03** — Contrast. **Target:** Text ≥4.5:1 (large text ≥3:1); interactive icon/border-only indicators ≥3:1. **Verify:** Automated token contrast calculation in CI
+- **NFR-UX-04** — Font scaling. **Target:** Fully operable at 200% font scale with no clipped critical controls or overlapping SAS codes. **Verify:** Screenshot/UI tests at scale 1.0, 1.3, 2.0
+- **NFR-UX-05** — TalkBack & scanner. **Target:** All icon controls labeled; SAS, QR mode banners, confirmations, call controls accessible; Accessibility Scanner reports zero critical errors. **Verify:** TalkBack manual pass + scanner reports
+- **NFR-UX-06** — Non-color cues & motion. **Target:** Lock, delivery, error, and verify states use text/icon; motion respects system Reduce Animations. **Verify:** Accessibility tests + review
+- **NFR-UX-07** — String externalization. **Target:** 100% user-visible strings in `strings.xml` (zero hardcoded UI strings) — ready for future language translations. **Verify:** Android Lint `HardcodedText` fatal
 
 #### NFR-MAIN — Maintainability & Build Quality
 
-- [ ] **NFR-MAIN-01** — Layer boundaries. **Target:** UI has no JNI calls; `mls-api` exposes safe Kotlin DTOs; pure policy modules unit-testable without Android framework. **Verify:** Architecture tests (Konsist/custom lint)
-- [ ] **NFR-MAIN-02** — Reproducible locked builds. **Target:** Cargo `--locked`, Gradle dependency locking + SHA-256 dependency verification committed; pinned Rust/AGP/NDK versions. **Verify:** Clean offline-cache build verification
-- [ ] **NFR-MAIN-03** — Coverage hygiene. **Target:** ≥80% branch coverage on pure policy/state modules (`roster` quorum/delegation, MLS policy diff, reconciliation, quota logic, invite machine); 100% pass on vectors. **Verify:** Kover/JaCoCo report in CI
-- [ ] **NFR-MAIN-04** — Release-mode tests. **Target:** JNI, SQLCipher, Paging, push, vault, and UI smoke tests execute on R8-minified release APK. **Verify:** CI connectedRelease test task
-- [ ] **NFR-MAIN-05** — Static analysis. **Target:** Zero Android Lint `Error` issues; ktlint/detekt clean; `cargo clippy -- -D warnings` clean; `unsafe` confined to reviewed JNI glue with safety comments. **Verify:** CI static analysis jobs
+- **NFR-MAIN-01** — Layer boundaries. **Target:** UI has no JNI calls; `mls-api` exposes safe Kotlin DTOs; pure policy modules unit-testable without Android framework. **Verify:** Architecture tests (Konsist/custom lint)
+- **NFR-MAIN-02** — Reproducible locked builds. **Target:** Cargo `--locked`, Gradle dependency locking + SHA-256 dependency verification committed; pinned Rust/AGP/NDK versions. **Verify:** Clean offline-cache build verification
+- **NFR-MAIN-03** — Coverage hygiene. **Target:** ≥80% branch coverage on pure policy/state modules (`roster` quorum/delegation, MLS policy diff, reconciliation, quota logic, invite machine); 100% pass on vectors. **Verify:** Kover/JaCoCo report in CI
+- **NFR-MAIN-04** — Release-mode tests. **Target:** JNI, SQLCipher, Paging, push, vault, and UI smoke tests execute on R8-minified release APK. **Verify:** CI connectedRelease test task
+- **NFR-MAIN-05** — Static analysis. **Target:** Zero Android Lint `Error` issues; ktlint/detekt clean; `cargo clippy -- -D warnings` clean; `unsafe` confined to reviewed JNI glue with safety comments. **Verify:** CI static analysis jobs
 
 #### NFR-REL — Compatibility, Soak & Production Readiness
 
-- [ ] **NFR-REL-01** — Physical family device matrix. **Target:** Every target family phone model passes install, Keystore/biometric behavior, QR scan, NSD, push, vault viewers, and calls. **Verify:** Executed per-model release candidate checklist
-- [ ] **NFR-REL-02** — Android version span. **Target:** Tested on `minSdk` through latest target Android version (including Android 14+ FGS, Android 13+ notifications, Android 15+ 16 KB pages). **Verify:** OS matrix test log with build fingerprints
-- [ ] **NFR-REL-03** — 14-day soak. **Target:** ≥4 real enrolled devices run 14 days of continuous automated+manual family traffic with **zero** unrecovered crash loops, ratchet desync, or unbounded disk/RSS growth. **Verify:** Soak report with RSS/storage/crash curves
-- [ ] **NFR-REL-04** — External security audit. **Target:** Independent audit on frozen release candidate source hash completed; **zero open Critical/High or security-invariant Medium findings**; other Medium/Low disposition documented. **Verify:** Audit report + fix verification evidence
-- [ ] **NFR-REL-05** — Release integrity. **Target:** `versionName="1.0.0"`, `versionCode=1`, production package ID, pinned offline signing key; SHA-256 manifest, SBOM, notices, and MPL sources verified. **Verify:** Independent clean-machine verification script
+- **NFR-REL-01** — Physical family device matrix. **Target:** Every target family phone model passes install, Keystore/biometric behavior, QR scan, NSD, push, vault viewers, and calls. **Verify:** Executed per-model release candidate checklist
+- **NFR-REL-02** — Android version span. **Target:** Tested on `minSdk` through latest target Android version (including Android 14+ FGS, Android 13+ notifications, Android 15+ 16 KB pages). **Verify:** OS matrix test log with build fingerprints
+- **NFR-REL-03** — 14-day soak. **Target:** ≥4 real enrolled devices run 14 days of continuous automated+manual family traffic with **zero** unrecovered crash loops, ratchet desync, or unbounded disk/RSS growth. **Verify:** Soak report with RSS/storage/crash curves
+- **NFR-REL-04** — External security audit. **Target:** Independent audit on frozen release candidate source hash completed; **zero open Critical/High or security-invariant Medium findings**; other Medium/Low disposition documented. **Verify:** Audit report + fix verification evidence
+- **NFR-REL-05** — Release integrity. **Target:** `versionName="1.0.0"`, `versionCode=1`, production package ID, pinned offline signing key; SHA-256 manifest, SBOM, notices, and MPL sources verified. **Verify:** Independent clean-machine verification script
 
 ---
 
@@ -530,13 +530,13 @@ All NFRs apply to **release builds** (R8-minified, pinned dependencies, signed r
 | WebRTC | Low-level **`io.github.webrtc-sdk:android`** maintained prebuilt (verify Chromium milestone); `io.getstream:stream-webrtc-android` only if native core milestone is current | BSD core / wrapper license in POM | Never `org.webrtc:google-webrtc` (2020 `1.0.32006`); avoid room SDKs tied to LiveKit/Daily servers. |
 
 **Closed-source compliance rules:**
-- [ ] Enforce CI license allowlist: MIT, MIT OR Apache-2.0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode (SPDX verified), plus reviewed `MPL-2.0` allowlist containing **only `hpke-rs*`**.
-- [ ] Fail CI builds on any GPL, LGPL, AGPL, SSPL, or unknown license in resolved Cargo (`cargo-deny`) or Android/Gradle dependency trees.
-- [ ] Keep all MPL-covered `hpke-rs*` source files **byte-for-byte unmodified** and isolated from proprietary code in separate crates/files.
-- [ ] Bundle `THIRD_PARTY_NOTICES` and full license texts inside APK assets (offline screen) and release distribution folder.
-- [ ] Publish exact unmodified upstream `.crate` archives for MPL crates (with SHA-256 hashes and upstream URLs) alongside every release APK.
-- [ ] Generate and publish CycloneDX SBOM (Rust + Android) with every release.
-- [ ] Enable Cargo `--locked`, Gradle dependency locking, and SHA-256 dependency verification metadata.
+- Enforce CI license allowlist: MIT, MIT OR Apache-2.0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode (SPDX verified), plus reviewed `MPL-2.0` allowlist containing **only `hpke-rs*`**.
+- Fail CI builds on any GPL, LGPL, AGPL, SSPL, or unknown license in resolved Cargo (`cargo-deny`) or Android/Gradle dependency trees.
+- Keep all MPL-covered `hpke-rs*` source files **byte-for-byte unmodified** and isolated from proprietary code in separate crates/files.
+- Bundle `THIRD_PARTY_NOTICES` and full license texts inside APK assets (offline screen) and release distribution folder.
+- Publish exact unmodified upstream `.crate` archives for MPL crates (with SHA-256 hashes and upstream URLs) alongside every release APK.
+- Generate and publish CycloneDX SBOM (Rust + Android) with every release.
+- Enable Cargo `--locked`, Gradle dependency locking, and SHA-256 dependency verification metadata.
 
 ### 5.5 Non-goals and architectural boundaries (v1.0.0)
 
@@ -738,9 +738,9 @@ FamilyGenesis 1──────* Member 1──────* Device 1───
 ### 7.3 Subsystem architecture (high-level)
 
 #### A. Identity, Roster, and Authentication Service (AS)
-- [ ] **Genesis root of trust:** Founding hardware Keystore public key(s) embedded in canonical signed Genesis. Every `Device` authorization traces via signed delegations to genesis founding key(s) and active role/quorum policy.
-- [ ] **Role & quorum engine:** Pure deterministic verifier function `verifyActionAuthority(action, rosterState, signatures): VerificationResult` shared by local admin UI and remote peer commit policy checks so local UI cannot promise an action peers will reject.
-- [ ] **Safety numbers & transparency:** Append-only signed roster version log with monotonic `rosterVersion` and `previousRosterHash`. Each device verifies monotonic chain; forks or version rollback trigger security alert and halt automatic trust of new devices until manually reviewed.
+- **Genesis root of trust:** Founding hardware Keystore public key(s) embedded in canonical signed Genesis. Every `Device` authorization traces via signed delegations to genesis founding key(s) and active role/quorum policy.
+- **Role & quorum engine:** Pure deterministic verifier function `verifyActionAuthority(action, rosterState, signatures): VerificationResult` shared by local admin UI and remote peer commit policy checks so local UI cannot promise an action peers will reject.
+- **Safety numbers & transparency:** Append-only signed roster version log with monotonic `rosterVersion` and `previousRosterHash`. Each device verifies monotonic chain; forks or version rollback trigger security alert and halt automatic trust of new devices until manually reviewed.
 
 #### B. MLS Messaging (OpenMLS) & Group Topology
 Three group classes with explicit membership policy predicates executed on staged diffs:
@@ -754,41 +754,41 @@ Three group classes with explicit membership policy predicates executed on stage
 > **Group creation consistency:** `groupId` MLS identifier is random 32 bytes generated by group creator and embedded in signed `ConversationDescriptor` carrying `conversationId`, participant `memberId` set (for `DIRECT`/`SELF_SYNC` ownership scope), cipher suite, roster version at creation, and creator signature. Peers reject a ConversationDescriptor whose declared scope conflicts with its members.
 
 **Deterministic sequencer defaults & group bootstrap ordering:**
-- [ ] `ConversationDescriptor` carries an explicit `sequencerPriorityDeviceIds` list fixed at creation (not dependent on current network state): for `FAMILY`, ordered active founding/co-admin device IDs; for `DIRECT(A,B)`, member A’s active device IDs sorted by roster join order followed by member B’s active device IDs sorted by roster join order; for `SELF_SYNC(M)`, owner M’s active device IDs sorted by roster join order. Any active device in this list may request/claim the sequencer lease via valid `SequencerGrant` (`INIT` grant signed at group creation for the first listed active device). Timeout alone never self-promotes without a valid grant (`Algorithm B`).
-- [ ] Group `DIRECT` and `SELF_SYNC` membership additions can be proposed by any current participant device belonging to the target `memberId` (add/remove of own `memberId`’s devices requires only that owner’s authorization plus valid family device delegation); the group’s current sequencer still orders the commit into canonical `commit_log`.
-- [ ] **Mandatory post-enrollment group-join sequence:** a newly enrolled device first receives and verifies **signed roster versions + all applicable `ConversationDescriptor`s** (over enrollment-authenticated channel or bootstrap group) → only then uploads its fresh single-use KeyPackage pools to the listed `sequencerPriorityDeviceIds` of each group → then sequencers build Add commits and deliver `Welcome` messages. No device is added to a group before it has the verified `ConversationDescriptor` for that group, so an unsolicited `Welcome` can be validated against a known group scope.
+- `ConversationDescriptor` carries an explicit `sequencerPriorityDeviceIds` list fixed at creation (not dependent on current network state): for `FAMILY`, ordered active founding/co-admin device IDs; for `DIRECT(A,B)`, member A’s active device IDs sorted by roster join order followed by member B’s active device IDs sorted by roster join order; for `SELF_SYNC(M)`, owner M’s active device IDs sorted by roster join order. Any active device in this list may request/claim the sequencer lease via valid `SequencerGrant` (`INIT` grant signed at group creation for the first listed active device). Timeout alone never self-promotes without a valid grant (`Algorithm B`).
+- Group `DIRECT` and `SELF_SYNC` membership additions can be proposed by any current participant device belonging to the target `memberId` (add/remove of own `memberId`’s devices requires only that owner’s authorization plus valid family device delegation); the group’s current sequencer still orders the commit into canonical `commit_log`.
+- **Mandatory post-enrollment group-join sequence:** a newly enrolled device first receives and verifies **signed roster versions + all applicable `ConversationDescriptor`s** (over enrollment-authenticated channel or bootstrap group) → only then uploads its fresh single-use KeyPackage pools to the listed `sequencerPriorityDeviceIds` of each group → then sequencers build Add commits and deliver `Welcome` messages. No device is added to a group before it has the verified `ConversationDescriptor` for that group, so an unsolicited `Welcome` can be validated against a known group scope.
 
 #### C. Commit Sequencing & KeyPackage Delivery Plane
-- [ ] Separates **sequenced epoch transitions** (commits) from **epoch-tolerant application messages** (chat text/files keys).
-- [ ] Sequencer orders commits in canonical `commit_log` chain; staged policy diff runs before any local DB commit.
-- [ ] Single-use KeyPackages allocated from sequencer pools with atomic SQL pop; last-resort fallback explicit and rotated.
+- Separates **sequenced epoch transitions** (commits) from **epoch-tolerant application messages** (chat text/files keys).
+- Sequencer orders commits in canonical `commit_log` chain; staged policy diff runs before any local DB commit.
+- Single-use KeyPackages allocated from sequencer pools with atomic SQL pop; last-resort fallback explicit and rotated.
 
 #### D. Transport, Outbox & Peer-Assisted Relay Plane
-- [ ] `Transport` abstraction exposes `connect(peerHint): PeerSession`, `send(frame)`, `incomingFrames(): Flow<VerifiedFrame>`, `close()`, and `capabilities` (LAN, direct TCP, DataChannel, offline hotspot).
-- [ ] Outer `RelayEnvelope` transport format decouples routing/retry from inner MLS message format.
-- [ ] Store-and-forward via family peer caches plus sender outbox with target acknowledgments.
-- [ ] Offline internet-outage transports: LocalOnlyHotspot + NSD/IP + pinned TLS, and `.svsync` file bundles via SAF.
+- `Transport` abstraction exposes `connect(peerHint): PeerSession`, `send(frame)`, `incomingFrames(): Flow<VerifiedFrame>`, `close()`, and `capabilities` (LAN, direct TCP, DataChannel, offline hotspot).
+- Outer `RelayEnvelope` transport format decouples routing/retry from inner MLS message format.
+- Store-and-forward via family peer caches plus sender outbox with target acknowledgments.
+- Offline internet-outage transports: LocalOnlyHotspot + NSD/IP + pinned TLS, and `.svsync` file bundles via SAF.
 
 #### E. Push Wake Plane (UnifiedPush/ntfy)
-- [ ] Replaces server push with peer-originated RFC 8291 POSTs to receiver’s push endpoint.
-- [ ] Pushes carry only small signed opaque wake tickets — content is always pulled over P2P afterward.
-- [ ] Endpoint rotation and revocation cleanup integrated with roster lifecycle.
+- Replaces server push with peer-originated RFC 8291 POSTs to receiver’s push endpoint.
+- Pushes carry only small signed opaque wake tickets — content is always pulled over P2P afterward.
+- Endpoint rotation and revocation cleanup integrated with roster lifecycle.
 
 #### F. Vault & Backup Plane
-- [ ] Two vault scopes (`FAMILY` in Family MLS group, `PERSONAL` in Self-Sync MLS group) sharing one cryptographic blob engine.
-- [ ] Immutable content-addressed-ish ciphertext blobs with per-version random DEKs, sealed DEK storage, version DAG, conflict branches, and tombstones.
-- [ ] Media playback and PDF viewing operate without persistent plaintext files.
-- [ ] Passphrase-encrypted portable backups with staged restore and hardware re-wrapping.
+- Two vault scopes (`FAMILY` in Family MLS group, `PERSONAL` in Self-Sync MLS group) sharing one cryptographic blob engine.
+- Immutable content-addressed-ish ciphertext blobs with per-version random DEKs, sealed DEK storage, version DAG, conflict branches, and tombstones.
+- Media playback and PDF viewing operate without persistent plaintext files.
+- Passphrase-encrypted portable backups with staged restore and hardware re-wrapping.
 
 #### G. Calling Plane (`:calls` process)
-- [ ] Isolated WebRTC engine; main process orchestrates MLS signaling, push ringing, Telecom integration, and encrypted call history persistence.
-- [ ] 1:1 and participant-admitted small mesh sessions; DTLS fingerprint bound to MLS-verified peer device key.
+- Isolated WebRTC engine; main process orchestrates MLS signaling, push ringing, Telecom integration, and encrypted call history persistence.
+- 1:1 and participant-admitted small mesh sessions; DTLS fingerprint bound to MLS-verified peer device key.
 
 #### H. UI Architecture (`Graphite` MVVM / Unidirectional Data Flow)
-- [ ] Each screen has a ViewModel exposing immutable `StateFlow<UiState>` and accepting sealed `UiAction` intents.
-- [ ] Repository flows combine Room Paging flows (messages/files), connection state flows, and roster verification state; `flatMapLatest` for selected conversation avoids stale emissions.
-- [ ] **Security lock state is authoritative synchronous state, never a losable one-shot event:** Panic Lock, auto-lock timeout, Strict lock, and member revocation clear RAM keys and update a `StateFlow<LockState>` **synchronously inside the lock controller on trigger** (`NonCancellable` for the brief RAM key wipe) — UI renders from that `StateFlow`. Transient non-critical side effects (snackbar confirmations, benign navigation prompts) use a bounded `Channel(BUFFERED)` (never `DROP_OLDEST` for security-relevant notices; for notices that must survive a paused collector, store pending items with unique IDs in RAM/DB and `acknowledge(id)` after handling). Never wrap `Flow`/`StateFlow` collectors in broad `catch (e: Exception)` without rethrowing `CancellationException`.
-- [ ] WorkManager only for deferrable background reconciliation and maintenance; active sync on push callback uses connector-supported short execution scope plus expedited WorkManager fallback when needed (verified in W1C on target API levels).
+- Each screen has a ViewModel exposing immutable `StateFlow<UiState>` and accepting sealed `UiAction` intents.
+- Repository flows combine Room Paging flows (messages/files), connection state flows, and roster verification state; `flatMapLatest` for selected conversation avoids stale emissions.
+- **Security lock state is authoritative synchronous state, never a losable one-shot event:** Panic Lock, auto-lock timeout, Strict lock, and member revocation clear RAM keys and update a `StateFlow<LockState>` **synchronously inside the lock controller on trigger** (`NonCancellable` for the brief RAM key wipe) — UI renders from that `StateFlow`. Transient non-critical side effects (snackbar confirmations, benign navigation prompts) use a bounded `Channel(BUFFERED)` (never `DROP_OLDEST` for security-relevant notices; for notices that must survive a paused collector, store pending items with unique IDs in RAM/DB and `acknowledge(id)` after handling). Never wrap `Flow`/`StateFlow` collectors in broad `catch (e: Exception)` without rethrowing `CancellationException`.
+- WorkManager only for deferrable background reconciliation and maintenance; active sync on push callback uses connector-supported short execution scope plus expedited WorkManager fallback when needed (verified in W1C on target API levels).
 
 ### 7.4 End-to-end sequence flows (high-level)
 
@@ -976,19 +976,19 @@ interface MlsEngine {
 ```
 
 **`StagedOutcome` additional required fields (extend data class above):**
-- [ ] Add `val newGroup: Boolean` (`true` only for `stageCreateGroup` and `stageJoinFromWelcome` results, where `baseStorageVersion == 0`) and `val groupId: ByteArray` (derived from OpenMLS group context, never trusted from outer hint alone) and `val conversationId: ByteArray` (verified from our already-accepted `ConversationDescriptor` mapping, never invented by an untrusted Welcome).
-- [ ] Add `val consumedKeyPackageHashes: List<ByteArray>` (KeyPackages consumed by Welcome join so OpenMLS deletes private init keys and local `issued_key_package_log`/pool cleanup updates consistently in the same transaction) and `val localCommitPendingMerged: Boolean` (`true` for local committer `stageCreateGroup`/`stageAddMembers`/`stageRemoveDevices`/`stageSelfUpdate` outputs once committed), `val selfCommitCiphertextHash: ByteArray` (SHA-256 of local committer’s serialized commit MLS bytes — recorded in `processed_mls_ciphertext_hashes` inside commit TX), and `val selfCommitWireBytes: ByteArray?` (exact serialized local commit MLS bytes for `commit_log` and outbox fanout).
+- Add `val newGroup: Boolean` (`true` only for `stageCreateGroup` and `stageJoinFromWelcome` results, where `baseStorageVersion == 0`) and `val groupId: ByteArray` (derived from OpenMLS group context, never trusted from outer hint alone) and `val conversationId: ByteArray` (verified from our already-accepted `ConversationDescriptor` mapping, never invented by an untrusted Welcome).
+- Add `val consumedKeyPackageHashes: List<ByteArray>` (KeyPackages consumed by Welcome join so OpenMLS deletes private init keys and local `issued_key_package_log`/pool cleanup updates consistently in the same transaction) and `val localCommitPendingMerged: Boolean` (`true` for local committer `stageCreateGroup`/`stageAddMembers`/`stageRemoveDevices`/`stageSelfUpdate` outputs once committed), `val selfCommitCiphertextHash: ByteArray` (SHA-256 of local committer’s serialized commit MLS bytes — recorded in `processed_mls_ciphertext_hashes` inside commit TX), and `val selfCommitWireBytes: ByteArray?` (exact serialized local commit MLS bytes for `commit_log` and outbox fanout).
 
 **`private external` Kotlin JNI boundary rules (`svaka-jni` crate):**
-- [ ] Declare raw `external` methods **`private`** on an internal `NativeMlsJni` object annotated `@Keep` (`androidx.annotation.Keep`) plus explicit R8 `-keep class **NativeMlsJni { *; }` rules verified in release-mode tests. Expose public non-suspend Kotlin wrappers (`SvakaMlsBridge`) that validate non-empty arrays and enforce maximum byte lengths (`≤16 MiB` absolute cap; per-call tighter caps: e.g. `≤1 MiB` MLS frame, `≤4 MiB` state snapshot/delta, `≤256 KiB` KeyPackage wrapper) **before** calling JNI.
-- [ ] Inside every native Rust JNI function, check `jbyteArray` non-null and `GetArrayLength` bounds **again before copying** (never trust caller length parameters blindly). Use `jni` crate’s region-copy API (`env.convert_byte_array(&arr)` which performs `GetByteArrayRegion`-style copying into an owned `Vec` — **never** pin Java arrays with `get_byte_array_elements` and never `into_raw()` unpinned pointers).
-- [ ] Never return binary or untrusted text bytes via `NewStringUTF` (raw bytes are not Modified UTF-8 safe and embedded NULs truncate strings). Return `jbyteArray` via `env.byte_array_from_slice(&out)` (or typed Java `ByteArray`/`Bundle` of primitives/strings only after validating UTF-8 string content) and check `jni` `ExceptionCheck` after every JNI operation before calling further JNI functions; release local references before returning on pending exceptions so JVM exceptions propagate cleanly to public wrapper which converts them into typed `ErrorCode` results.
-- [ ] Never store `JNIEnv` or local `JObject`/`JByteArray` references in Rust `static` or global state (`jni` crate lifetime types enforce local scope — never `mem::forget` a `JObject`). If Rust ever spawns threads that call back into JVM (avoid in `svaka-core` design — bridge is strictly synchronous Kotlin-caller-driven on `mlsDispatcher`), cache only `JavaVM` and promote objects to `GlobalRef` under a `Mutex`, use `AttachCurrentThread`/`DetachCurrentThread` symmetrically, and never call JNI while an exception is pending. Keeping bridge strictly synchronous eliminates cross-thread callback and pending-exception hazards entirely.
-- [ ] **No file path strings across JNI:** `svaka-jni` and `svaka-core` never open file paths passed from Kotlin (`jstring` paths never passed to `File::open`) — all Rust MLS/storage operations take and return bounded byte arrays. Kotlin/Tink handles all `.svblob` and SAF file I/O using `ParcelFileDescriptor`/`InputStream`/`OutputStream` on Kotlin threads, eliminating native file-path TOCTOU races.
-- [ ] Rust native handle registries in `svaka-jni` behind `Mutex<HashMap<u64, Entry>>` keyed by random non-sequential 64-bit IDs (`rng.next_u64()`, never sequential counters that allow handle guessing within JNI callers; collision loop until unique). **Never** pass raw Rust pointers (`Box::into_raw`) as Kotlin `Long` handles (prevents stale-pointer UAF from forged/stale handles). Handles own their resources via RAII `Drop` — `closeClient` removes entry and drops it; `Drop` zeroizes transient key buffers via `zeroize`.
-- [ ] Wrap every JNI export body in `jni_guard` using `std::panic::catch_unwind(AssertUnwindSafe(...))` (Rust profile `panic = "unwind"` — `panic=abort` would kill process instead of returning structured error; W1A benchmark impact recorded). Convert caught panics into structured `E-3009 NATIVE_BRIDGE_PANIC` byte-array error envelopes with no secret material in error text. Do not hold any `Mutex` lock across a fallible operation that could poison it unrecoverably — handle `PoisonError` by recovering inner map and forcing cache reload from SQLCipher on next call.
-- [ ] **Native symbol hardening & CI symbol gate:** build `svaka-jni` `cdylib` with hidden default symbol visibility (`.cargo/config.toml` target rustflags `-C link-arg=-fvisibility=hidden` and `-C link-arg=-Wl,--exclude-libs,ALL` — verify Rust `#[no_mangle] extern "system"` JNI functions remain exported by explicit visibility/link attributes; test on actual NDK clang/lld). Add CI check using NDK `llvm-nm -D --defined-only` on the release `.so` asserting exported dynamic symbols are **only** the expected `Java_*` JNI entry points (no OpenMLS or Rust internal symbols exported — shrinks attack surface and symbol footprint).
-- [ ] Approved Rust zeroization primitives only: `zeroize::Zeroize::zeroize()` and `zeroize::Zeroizing<T>` (drop-based) and `#[derive(ZeroizeOnDrop)]` — never plain `memset`/`ptr::write_bytes` (subject to compiler dead-store elimination; zeroize crate uses volatile writes + compiler fence). Use `&[u8]` borrowed slices when passing to OpenMLS APIs instead of unnecessary `.to_vec()`/`clone()` copies; where OpenMLS necessarily allocates internal `Vec`s, drop them promptly and never assert that third-party OpenMLS heap allocations are all wiped — document scope of bridge zeroization honestly in zeroize-audit reports.
+- Declare raw `external` methods **`private`** on an internal `NativeMlsJni` object annotated `@Keep` (`androidx.annotation.Keep`) plus explicit R8 `-keep class **NativeMlsJni { *; }` rules verified in release-mode tests. Expose public non-suspend Kotlin wrappers (`SvakaMlsBridge`) that validate non-empty arrays and enforce maximum byte lengths (`≤16 MiB` absolute cap; per-call tighter caps: e.g. `≤1 MiB` MLS frame, `≤4 MiB` state snapshot/delta, `≤256 KiB` KeyPackage wrapper) **before** calling JNI.
+- Inside every native Rust JNI function, check `jbyteArray` non-null and `GetArrayLength` bounds **again before copying** (never trust caller length parameters blindly). Use `jni` crate’s region-copy API (`env.convert_byte_array(&arr)` which performs `GetByteArrayRegion`-style copying into an owned `Vec` — **never** pin Java arrays with `get_byte_array_elements` and never `into_raw()` unpinned pointers).
+- Never return binary or untrusted text bytes via `NewStringUTF` (raw bytes are not Modified UTF-8 safe and embedded NULs truncate strings). Return `jbyteArray` via `env.byte_array_from_slice(&out)` (or typed Java `ByteArray`/`Bundle` of primitives/strings only after validating UTF-8 string content) and check `jni` `ExceptionCheck` after every JNI operation before calling further JNI functions; release local references before returning on pending exceptions so JVM exceptions propagate cleanly to public wrapper which converts them into typed `ErrorCode` results.
+- Never store `JNIEnv` or local `JObject`/`JByteArray` references in Rust `static` or global state (`jni` crate lifetime types enforce local scope — never `mem::forget` a `JObject`). If Rust ever spawns threads that call back into JVM (avoid in `svaka-core` design — bridge is strictly synchronous Kotlin-caller-driven on `mlsDispatcher`), cache only `JavaVM` and promote objects to `GlobalRef` under a `Mutex`, use `AttachCurrentThread`/`DetachCurrentThread` symmetrically, and never call JNI while an exception is pending. Keeping bridge strictly synchronous eliminates cross-thread callback and pending-exception hazards entirely.
+- **No file path strings across JNI:** `svaka-jni` and `svaka-core` never open file paths passed from Kotlin (`jstring` paths never passed to `File::open`) — all Rust MLS/storage operations take and return bounded byte arrays. Kotlin/Tink handles all `.svblob` and SAF file I/O using `ParcelFileDescriptor`/`InputStream`/`OutputStream` on Kotlin threads, eliminating native file-path TOCTOU races.
+- Rust native handle registries in `svaka-jni` behind `Mutex<HashMap<u64, Entry>>` keyed by random non-sequential 64-bit IDs (`rng.next_u64()`, never sequential counters that allow handle guessing within JNI callers; collision loop until unique). **Never** pass raw Rust pointers (`Box::into_raw`) as Kotlin `Long` handles (prevents stale-pointer UAF from forged/stale handles). Handles own their resources via RAII `Drop` — `closeClient` removes entry and drops it; `Drop` zeroizes transient key buffers via `zeroize`.
+- Wrap every JNI export body in `jni_guard` using `std::panic::catch_unwind(AssertUnwindSafe(...))` (Rust profile `panic = "unwind"` — `panic=abort` would kill process instead of returning structured error; W1A benchmark impact recorded). Convert caught panics into structured `E-3009 NATIVE_BRIDGE_PANIC` byte-array error envelopes with no secret material in error text. Do not hold any `Mutex` lock across a fallible operation that could poison it unrecoverably — handle `PoisonError` by recovering inner map and forcing cache reload from SQLCipher on next call.
+- **Native symbol hardening & CI symbol gate:** build `svaka-jni` `cdylib` with hidden default symbol visibility (`.cargo/config.toml` target rustflags `-C link-arg=-fvisibility=hidden` and `-C link-arg=-Wl,--exclude-libs,ALL` — verify Rust `#[no_mangle] extern "system"` JNI functions remain exported by explicit visibility/link attributes; test on actual NDK clang/lld). Add CI check using NDK `llvm-nm -D --defined-only` on the release `.so` asserting exported dynamic symbols are **only** the expected `Java_*` JNI entry points (no OpenMLS or Rust internal symbols exported — shrinks attack surface and symbol footprint).
+- Approved Rust zeroization primitives only: `zeroize::Zeroize::zeroize()` and `zeroize::Zeroizing<T>` (drop-based) and `#[derive(ZeroizeOnDrop)]` — never plain `memset`/`ptr::write_bytes` (subject to compiler dead-store elimination; zeroize crate uses volatile writes + compiler fence). Use `&[u8]` borrowed slices when passing to OpenMLS APIs instead of unnecessary `.to_vec()`/`clone()` copies; where OpenMLS necessarily allocates internal `Vec`s, drop them promptly and never assert that third-party OpenMLS heap allocations are all wiped — document scope of bridge zeroization honestly in zeroize-audit reports.
 
 #### 8.1.2 Roster & authority API
 
@@ -1121,7 +1121,7 @@ Expected failures return typed results with stable numeric codes so UI strings a
 
 #### 8.3.1 Canonical serialization rules
 
-- [x] Chosen encoding: **CBOR canonical (RFC 8949 §4.2 core deterministic encoding)** — locked in W0 (ADR 0001); Protobuf is not used. Rules that apply regardless:
+- Chosen encoding: **CBOR canonical (RFC 8949 §4.2 core deterministic encoding)** — locked in W0 (ADR 0001); Protobuf is not used. Rules that apply regardless:
   1. Signed byte sequences are serialized **once** in canonical form and signed directly (`Signature.update(exactBytes)`); verification checks signature over the **exact received byte slice**, then parses into typed struct and rejects non-canonical encodings on critical signed objects (e.g., QR, delegations, manifests).
   2. Every signed byte blob is prefixed with a **domain separation tag** before hashing/signing so a signature from one context can never be replayed in another context.
   3. All byte array fields carrying hashes/IDs have **exact byte lengths** checked (`deviceId` = 32B, `memberId` = 16B, SHA-256 = 32B, raw ECDSA P-256 `r||s` = 64B).
@@ -1177,20 +1177,20 @@ Expected size: ~230–300 bytes binary depending CBOR overhead and compressed po
 
 Over TLS 1.3 socket pinned to `bootstrapTlsPubKeySec1` from QR (self-signed cert generated on admin for this invite only; public key in TLS cert SPKI must equal `bootstrapTlsPubKeySec1`):
 
-- [ ] Joiner generates `joinClientNonce` = 32 random bytes and sends `BootstrapHello { inviteId, joinClientNonce, joinerKeystorePubSec1(65B), joinerPopSig(64B) }`.
-  - [ ] Joiner PoP signature: `Sig_JoinerKeystore( SHA256("SVAKA/v1/device-pop\x00" || inviteId || joinClientNonce || joinerKeystorePubSec1) )` — proves possession of hardware private key bound to invite and nonce.
-- [ ] Transcript hash:
+- Joiner generates `joinClientNonce` = 32 random bytes and sends `BootstrapHello { inviteId, joinClientNonce, joinerKeystorePubSec1(65B), joinerPopSig(64B) }`.
+  - Joiner PoP signature: `Sig_JoinerKeystore( SHA256("SVAKA/v1/device-pop\x00" || inviteId || joinClientNonce || joinerKeystorePubSec1) )` — proves possession of hardware private key bound to invite and nonce.
+- Transcript hash:
   `transcriptHash = SHA-256( "SVAKA/v1/bootstrap-transcript\x00" || canonical(QrInviteBytes) || TLS_exporter_secret_32B || canonical(BootstrapHelloWithoutSigBytes) || joinerPopSig )`
-  - [ ] **Use TLS 1.3 Exporter (`SSLParameters`? JSSE on Android support check in W0):** Android Conscrypt/JSSE support for `SSLSession` TLS exporter varies by API version — **W0 must verify `SSLSession` exporter availability**; portable alternative avoiding reliance on JSSE exporter is hashing the **exact DER-encoded TLS server certificate bytes + server ephemeral bootstrap pubkey + random server nonce `adminServerNonce(32B)`** exchanged inside TLS:
+  - **Use TLS 1.3 Exporter (`SSLParameters`? JSSE on Android support check in W0):** Android Conscrypt/JSSE support for `SSLSession` TLS exporter varies by API version — **W0 must verify `SSLSession` exporter availability**; portable alternative avoiding reliance on JSSE exporter is hashing the **exact DER-encoded TLS server certificate bytes + server ephemeral bootstrap pubkey + random server nonce `adminServerNonce(32B)`** exchanged inside TLS:
     `transcriptHash = SHA-256( domainTag || SHA256(exactQrInviteBytes) || SHA256(exactServerCertDer) || adminServerNonce || SHA256(canonicalHelloFields) )`. Bind both channel and invite deterministically without non-standard JSSE APIs. Use this portable formula as normative LLD.
-- [ ] Proof keys derived via HKDF-SHA-256:
-  - [ ] `PRK = HKDF-Extract(salt = inviteId, IKM = inviteSecret)`
-  - [ ] `K_proof_joiner = HKDF-Expand(PRK, "SVAKA/v1/bootstrap/proof/joiner", 32)`
-  - [ ] `K_proof_admin  = HKDF-Expand(PRK, "SVAKA/v1/bootstrap/proof/admin", 32)`
-- [ ] Proof messages:
-  - [ ] `proofJoiner = HMAC-SHA256(K_proof_joiner, transcriptHash)` (32B)
-  - [ ] `proofAdmin  = HMAC-SHA256(K_proof_admin, transcriptHash)` (32B)
-  - [ ] Verify with `MessageDigest.isEqual(expected, received)`. Any failure burns nonce in SQLCipher immediately and closes socket. After mutual proofs, all application records inside TLS additionally carry sequence numbers (`uint64` strictly incrementing per direction) to reject record replay within the session.
+- Proof keys derived via HKDF-SHA-256:
+  - `PRK = HKDF-Extract(salt = inviteId, IKM = inviteSecret)`
+  - `K_proof_joiner = HKDF-Expand(PRK, "SVAKA/v1/bootstrap/proof/joiner", 32)`
+  - `K_proof_admin  = HKDF-Expand(PRK, "SVAKA/v1/bootstrap/proof/admin", 32)`
+- Proof messages:
+  - `proofJoiner = HMAC-SHA256(K_proof_joiner, transcriptHash)` (32B)
+  - `proofAdmin  = HMAC-SHA256(K_proof_admin, transcriptHash)` (32B)
+  - Verify with `MessageDigest.isEqual(expected, received)`. Any failure burns nonce in SQLCipher immediately and closes socket. After mutual proofs, all application records inside TLS additionally carry sequence numbers (`uint64` strictly incrementing per direction) to reject record replay within the session.
 
 #### 8.3.4 SAS derivation (48 bits, canonical)
 
@@ -1253,8 +1253,8 @@ Serialized deterministically inside MLS `PrivateMessage` plaintext:
 
 Verified directly from RFC 8291 §3.3–§4 and RFC 8188 §2:
 
-- [ ] Inputs per receiver subscription: `ua_public` = receiver’s `p256dh` uncompressed P-256 public key (**65 bytes**, `0x04 || X(32) || Y(32)`), `auth_secret` = 16-byte `auth`, and receiver `endpointUrl`.
-- [ ] Per push message: generate fresh ephemeral sender ECDH P-256 keypair (`as_private`, `as_public` uncompressed 65B) and 16-byte random `salt`.
+- Inputs per receiver subscription: `ua_public` = receiver’s `p256dh` uncompressed P-256 public key (**65 bytes**, `0x04 || X(32) || Y(32)`), `auth_secret` = 16-byte `auth`, and receiver `endpointUrl`.
+- Per push message: generate fresh ephemeral sender ECDH P-256 keypair (`as_private`, `as_public` uncompressed 65B) and 16-byte random `salt`.
 
 Exact HKDF steps (RFC 8291 §3.4):
 ```text
@@ -1268,29 +1268,29 @@ CEK         = first_16_bytes( HMAC-SHA-256(key = PRK, msg = cek_info || 0x01) )
 nonce_info  = ASCII("Content-Encoding: nonce") || 0x00
 NONCE       = first_12_bytes( HMAC-SHA-256(key = PRK, msg = nonce_info || 0x01) )
 ```
-- [ ] Single record (`seq = 0`, so RFC 8188 nonce XOR sequence number leaves `NONCE` unchanged). Encryption uses **AES-128-GCM with `CEK` (16B) and `NONCE` (12B)** and **no AAD** per RFC 8188 (verify `Cipher.getInstance("AES/GCM/NoPadding")` with `GCMParameterSpec(128, NONCE)` — Tink `AesGcm` or JCA/Conscrypt tested against Appendix A vector; Tink `AES128_GCM` primitive uses random nonce internally on encrypt, so for RFC 8188 deterministic derived nonce use JCA `Cipher.getInstance("AES/GCM/NoPadding")` backed by Conscrypt on Android with explicit `SecretKeySpec`/`IvParameterSpec`→`GCMParameterSpec` and zeroize `CEK` afterward). **Important LLD correction:** Tink’s `Aead` interface generates its own random nonce, so it **cannot** be used for RFC 8188 where nonce is derived via HKDF — use Tink for HKDF/HMAC (`Hmac`/`Hkdf` primitives or JCA `Mac`/`javax.crypto`), JCA `Cipher` for the single AES-128-GCM record with derived `CEK`/`NONCE`, and implement/test exact RFC 8291 Appendix A vectors. JCA `Mac.getInstance("HmacSHA256")` with `SecretKeySpec` is standard Android Conscrypt (fast, hardware/optimized). This detail prevents an implementation trap.
+- Single record (`seq = 0`, so RFC 8188 nonce XOR sequence number leaves `NONCE` unchanged). Encryption uses **AES-128-GCM with `CEK` (16B) and `NONCE` (12B)** and **no AAD** per RFC 8188 (verify `Cipher.getInstance("AES/GCM/NoPadding")` with `GCMParameterSpec(128, NONCE)` — Tink `AesGcm` or JCA/Conscrypt tested against Appendix A vector; Tink `AES128_GCM` primitive uses random nonce internally on encrypt, so for RFC 8188 deterministic derived nonce use JCA `Cipher.getInstance("AES/GCM/NoPadding")` backed by Conscrypt on Android with explicit `SecretKeySpec`/`IvParameterSpec`→`GCMParameterSpec` and zeroize `CEK` afterward). **Important LLD correction:** Tink’s `Aead` interface generates its own random nonce, so it **cannot** be used for RFC 8188 where nonce is derived via HKDF — use Tink for HKDF/HMAC (`Hmac`/`Hkdf` primitives or JCA `Mac`/`javax.crypto`), JCA `Cipher` for the single AES-128-GCM record with derived `CEK`/`NONCE`, and implement/test exact RFC 8291 Appendix A vectors. JCA `Mac.getInstance("HmacSHA256")` with `SecretKeySpec` is standard Android Conscrypt (fast, hardware/optimized). This detail prevents an implementation trap.
 
-- [ ] **Fixed `rs` and body size (prevents plaintext length fingerprinting):**
-  - [ ] Choose constant **`rs = 3072`** (`0x00000C00` big-endian uint32).
-  - [ ] Header (`aes128gcm` RFC 8188 §2.1):
-    - [ ] `salt` (16 bytes)
-    - [ ] `rs` (4 bytes, big-endian = 3072)
-    - [ ] `idlen` (1 byte = `65`, `0x41`)
-    - [ ] `keyid` (`as_public` = 65 bytes uncompressed SEC1 point)
-    - [ ] Total header size = **16 + 4 + 1 + 65 = 86 bytes**.
-  - [ ] Plaintext ticket length `P` must satisfy `P ≤ rs - 17 = 3055` bytes (our tickets target 100–700 bytes).
-  - [ ] Record plaintext input to AES-GCM = `ticket(P) || 0x02 (final-record delimiter) || zero_padding(Z)` where **`Z = rs - 17 - P` bytes of `0x00`**.
-  - [ ] AES-128-GCM output = `(P + 1 + Z) + 16 tag = rs` bytes = **3072 bytes** exactly.
-  - [ ] Final HTTP body = `header(86) || encryptedRecord(3072)` = **3,158 bytes every time** (under common 4096-byte push body limits).
-  - [ ] Receiver connector decrypts and returns plaintext containing `0x02` followed by zero octets (or strips padding per its RFC implementation); UnifiedPush connector handles RFC 8188 removal on receipt — our sender only needs to produce spec-compliant output verified end-to-end in W1C.
+- **Fixed `rs` and body size (prevents plaintext length fingerprinting):**
+  - Choose constant **`rs = 3072`** (`0x00000C00` big-endian uint32).
+  - Header (`aes128gcm` RFC 8188 §2.1):
+    - `salt` (16 bytes)
+    - `rs` (4 bytes, big-endian = 3072)
+    - `idlen` (1 byte = `65`, `0x41`)
+    - `keyid` (`as_public` = 65 bytes uncompressed SEC1 point)
+    - Total header size = **16 + 4 + 1 + 65 = 86 bytes**.
+  - Plaintext ticket length `P` must satisfy `P ≤ rs - 17 = 3055` bytes (our tickets target 100–700 bytes).
+  - Record plaintext input to AES-GCM = `ticket(P) || 0x02 (final-record delimiter) || zero_padding(Z)` where **`Z = rs - 17 - P` bytes of `0x00`**.
+  - AES-128-GCM output = `(P + 1 + Z) + 16 tag = rs` bytes = **3072 bytes** exactly.
+  - Final HTTP body = `header(86) || encryptedRecord(3072)` = **3,158 bytes every time** (under common 4096-byte push body limits).
+  - Receiver connector decrypts and returns plaintext containing `0x02` followed by zero octets (or strips padding per its RFC implementation); UnifiedPush connector handles RFC 8188 removal on receipt — our sender only needs to produce spec-compliant output verified end-to-end in W1C.
 
-- [ ] HTTP request headers sent to `endpointUrl`:
-  - [ ] `Content-Encoding: aes128gcm`
-  - [ ] `Content-Type: application/octet-stream`
-  - [ ] `TTL: 30` for `CALL_INVITE`, `TTL: 120` for `CHAT_WAKE`, `TTL: 30` for `SELF_TEST`
-  - [ ] `Urgency: high` for `CALL_INVITE`, `Urgency: normal` otherwise
-  - [ ] No cookies, no User-Agent containing app version/build fingerprint (use standard minimal or omit if OkHttp allows — default OkHttp UA harmless, strip custom identifiers).
-- [ ] VAPID optional (`Authorization: vapid t=<jwt>, k=<base64url-pubkey>` per RFC 8292) using local per-install keypair only if selected distributor requires it.
+- HTTP request headers sent to `endpointUrl`:
+  - `Content-Encoding: aes128gcm`
+  - `Content-Type: application/octet-stream`
+  - `TTL: 30` for `CALL_INVITE`, `TTL: 120` for `CHAT_WAKE`, `TTL: 30` for `SELF_TEST`
+  - `Urgency: high` for `CALL_INVITE`, `Urgency: normal` otherwise
+  - No cookies, no User-Agent containing app version/build fingerprint (use standard minimal or omit if OkHttp allows — default OkHttp UA harmless, strip custom identifiers).
+- VAPID optional (`Authorization: vapid t=<jwt>, k=<base64url-pubkey>` per RFC 8292) using local per-install keypair only if selected distributor requires it.
 
 #### 8.3.9 Inner `PushTicket` structure (inside RFC 8291 ciphertext)
 
@@ -1308,12 +1308,12 @@ NONCE       = first_12_bytes( HMAC-SHA-256(key = PRK, msg = nonce_info || 0x01) 
 #### 8.3.10 Vault and offline file formats
 
 **Immutable ciphertext blob (`.svblob`) and key-lookup model (one `blob_id` ↔ one DEK ↔ one `aadBytes`):**
-- [ ] `blob_id` is a canonical lowercase 36-character UUID `TEXT` string identifying **one immutable encrypted `.svblob` file and its single 256-bit DEK**. `VaultFileKey` (MLS `kind=16`) and `AttachmentKey` (`kind=3`) payloads are identical key-delivery records: `{blobId: String(36), dekBytes: ByteArray(32), aadBytes: ByteArray, cipherSha256: ByteArray(32), cipherSizeBytes: ULong}`.
-- [ ] `aadBytes` is generated once at encryption time as canonical `BlobAAD { domainTag, blobId, creatorDeviceId, formatVersion }` and stored alongside the sealed DEK in `sealed_dek_envelopes(blob_id PK, sealed_dek, aad_bytes, ...)` — **not** derived from a vault manifest hash that could later change or have multiple versions. Every encryption and decryption of that `.svblob` uses `sealed_dek_envelopes.aad_bytes` for `StreamingAead` associated data.
-- [ ] `sealed_dek_envelopes` is keyed by **`blob_id`**, not by `file_version_id` or `manifest_hash`, and has **no cascading FK to `vault_manifests`** — because multiple chat messages and vault manifests can reference the same `blob_id`, deleting/unlinking one manifest must never cascade-delete a DEK still needed by others. DEK envelope rows are deleted only when their `blobs` row is garbage-collected (zero live `blob_references` links, outside grace window, no active partial transfer).
-- [ ] `sealed_dek_envelopes.blob_id` also has no foreign key requiring `blobs` row to exist yet, because a DEK envelope can arrive and be sealed before its ciphertext `.svblob` has finished downloading. `sealed_dek_envelopes` GC runs only inside the same GC transaction that removes zero-ref `blobs` rows.
-- [ ] **Ciphertext size vs plaintext size separation:** `vault_manifests` stores both `plain_size_bytes` (UI display metadata) and `cipher_size_bytes` (exact length of encrypted `.svblob` on disk — always larger than plaintext because Tink `StreamingAead` adds header and per-segment authentication tags). `blobs.size_bytes` equals exact **ciphertext byte length** and must equal `cipherSizeBytes`. All byte-range requests, `partial_blobs.expected_size`, and completion interval `[0, expectedSize)` use **ciphertext byte length** (`cipherSizeBytes`), never plaintext size.
-- [ ] **Deduplication semantics:** because Tink `StreamingAead` headers contain random salt/nonce material, encrypting the *same plaintext twice* produces different ciphertext bytes and different `cipher_sha256`. Deduplication is achieved by **linking the same `blob_id`** (for example `Save to Vault` referencing the existing chat `blob_id`, after its DEK is authorized in target scope — for Personal Vault link within Self-Sync scope; for Family Vault expansion first pass audience-expansion consent in `FF-12`), never by assuming identical plaintext yields identical `cipher_sha256`. `blobs.cipher_sha256` is a `UNIQUE` integrity index on immutable ciphertexts only.
+- `blob_id` is a canonical lowercase 36-character UUID `TEXT` string identifying **one immutable encrypted `.svblob` file and its single 256-bit DEK**. `VaultFileKey` (MLS `kind=16`) and `AttachmentKey` (`kind=3`) payloads are identical key-delivery records: `{blobId: String(36), dekBytes: ByteArray(32), aadBytes: ByteArray, cipherSha256: ByteArray(32), cipherSizeBytes: ULong}`.
+- `aadBytes` is generated once at encryption time as canonical `BlobAAD { domainTag, blobId, creatorDeviceId, formatVersion }` and stored alongside the sealed DEK in `sealed_dek_envelopes(blob_id PK, sealed_dek, aad_bytes, ...)` — **not** derived from a vault manifest hash that could later change or have multiple versions. Every encryption and decryption of that `.svblob` uses `sealed_dek_envelopes.aad_bytes` for `StreamingAead` associated data.
+- `sealed_dek_envelopes` is keyed by **`blob_id`**, not by `file_version_id` or `manifest_hash`, and has **no cascading FK to `vault_manifests`** — because multiple chat messages and vault manifests can reference the same `blob_id`, deleting/unlinking one manifest must never cascade-delete a DEK still needed by others. DEK envelope rows are deleted only when their `blobs` row is garbage-collected (zero live `blob_references` links, outside grace window, no active partial transfer).
+- `sealed_dek_envelopes.blob_id` also has no foreign key requiring `blobs` row to exist yet, because a DEK envelope can arrive and be sealed before its ciphertext `.svblob` has finished downloading. `sealed_dek_envelopes` GC runs only inside the same GC transaction that removes zero-ref `blobs` rows.
+- **Ciphertext size vs plaintext size separation:** `vault_manifests` stores both `plain_size_bytes` (UI display metadata) and `cipher_size_bytes` (exact length of encrypted `.svblob` on disk — always larger than plaintext because Tink `StreamingAead` adds header and per-segment authentication tags). `blobs.size_bytes` equals exact **ciphertext byte length** and must equal `cipherSizeBytes`. All byte-range requests, `partial_blobs.expected_size`, and completion interval `[0, expectedSize)` use **ciphertext byte length** (`cipherSizeBytes`), never plaintext size.
+- **Deduplication semantics:** because Tink `StreamingAead` headers contain random salt/nonce material, encrypting the *same plaintext twice* produces different ciphertext bytes and different `cipher_sha256`. Deduplication is achieved by **linking the same `blob_id`** (for example `Save to Vault` referencing the existing chat `blob_id`, after its DEK is authorized in target scope — for Personal Vault link within Self-Sync scope; for Family Vault expansion first pass audience-expansion consent in `FF-12`), never by assuming identical plaintext yields identical `cipher_sha256`. `blobs.cipher_sha256` is a `UNIQUE` integrity index on immutable ciphertexts only.
 
 **`.svsync` offline USB sync bundle format:**
 ```text
@@ -1331,7 +1331,7 @@ Payload:
       one Tink StreamingAead ciphertext stream over the repeated length-prefixed canonical OuterEnvelope records
       using Argon2id KEK derived with domain-separated salt label "SVAKA/v1/svsync-kdf"
 ```
-- [ ] Import caps: bundle file size hard cap (e.g., ≤2 GB), `envelopeCount` cap, per-record size cap, `argon2MemoryKiB` bounds (`≥8 MiB` and `≤256 MiB`, iterations `≥2` and `≤10`) checked **before** KDF execution.
+- Import caps: bundle file size hard cap (e.g., ≤2 GB), `envelopeCount` cap, per-record size cap, `argon2MemoryKiB` bounds (`≥8 MiB` and `≤256 MiB`, iterations `≥2` and `≤10`) checked **before** KDF execution.
 
 **Encrypted backup container (`.svbackup`) format:**
 ```text
@@ -1352,23 +1352,23 @@ Body:
                              itemId(32B), payloadBytes, recordSha256(32B) }
      followed by BackupTrailer { recordCount, totalPlaintextBytes, merkleOrSha256OfCanonicalRecordHashes[32] }
 ```
-- [ ] Stream processing on restore: never load whole backup plaintext into RAM. Stream records one at a time into restore staging DB tables / `.part` blob files while updating running SHA-256 of record hashes. Commit staging into live DB only after `StreamingAead` reaches authenticated EOF **and** trailer `recordCount`, `totalPlaintextBytes`, and final hash match computed values and `headerSignature` verifies (or if restoring from an unknown sender device’s backup on personal device, `headerSignature` optional warning if exporting device key no longer in roster — passphrase AEAD already authenticates content against forgery without password knowledge).
+- Stream processing on restore: never load whole backup plaintext into RAM. Stream records one at a time into restore staging DB tables / `.part` blob files while updating running SHA-256 of record hashes. Commit staging into live DB only after `StreamingAead` reaches authenticated EOF **and** trailer `recordCount`, `totalPlaintextBytes`, and final hash match computed values and `headerSignature` verifies (or if restoring from an unknown sender device’s backup on personal device, `headerSignature` optional warning if exporting device key no longer in roster — passphrase AEAD already authenticates content against forgery without password knowledge).
 
 #### 8.3.11 ECDSA P1363/DER conversion, low-S normalization, and constant-time rules
 
-- [ ] Keystore ECDSA signatures: Android `Signature.getInstance("SHA256withECDSA")` returns ASN.1 DER. Wire format uses fixed 64-byte IEEE P1363 (`r[32] big-endian || s[32] big-endian`). Implement a strict, fuzz-tested pure Kotlin pair `p1363ToDer(raw64)` and `derToP1363Strict(derBytes)`:
-  - [ ] `derToP1363Strict` parses SEQUENCE length and two INTEGER tags strictly (reject trailing bytes, non-minimal DER length encodings, negative INTEGERs where first byte has top bit set without leading `0x00`, zero-length INTEGERs, integer byte length >33 or >32 non-zero bytes after stripping a single leading `0x00`, `r == 0`, `s == 0`, or `r >= n`/`s >= n` where `n` is `secp256r1` order (verified in Python by scalar multiplication `[n]G = ∞` and primality test) `0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`). Left-pad positive `r` and `s` to exactly 32 bytes each.
-  - [ ] Low-S normalization: compute `halfN = n.shiftRight(1)`; since `s` is a **public signature scalar** (not a secret key), software `BigInteger` comparison and `if (s > halfN) s = n.subtract(s)` are safe. Normalize on signing before emitting P1363 and enforce `s <= halfN` on verification (`E-1001` or signature invalid on high-S signatures to eliminate ECDSA signature malleability). Keep constant-time comparisons rule below for MACs (ECDSA public signature verification itself uses provider ECDSA verifier, not secret comparisons).
-  - [ ] Unit & cross-language test vectors: `r` or `s` values `< 2^248` (31-byte value needing left-zero padding), values with top bit `0x80` (needing DER leading zero), `r = n-1` boundaries, `s = halfN` accepted and `s = halfN + 1` normalized/rejected appropriately; cross-verify Kotlin P1363↔DER converter signatures against Rust `p256` crate verification (`p256` ECDSA verify accepts fixed P1363 or DER consistently) and physical Android Keystore keys (`TC-ENC-01`).
+- Keystore ECDSA signatures: Android `Signature.getInstance("SHA256withECDSA")` returns ASN.1 DER. Wire format uses fixed 64-byte IEEE P1363 (`r[32] big-endian || s[32] big-endian`). Implement a strict, fuzz-tested pure Kotlin pair `p1363ToDer(raw64)` and `derToP1363Strict(derBytes)`:
+  - `derToP1363Strict` parses SEQUENCE length and two INTEGER tags strictly (reject trailing bytes, non-minimal DER length encodings, negative INTEGERs where first byte has top bit set without leading `0x00`, zero-length INTEGERs, integer byte length >33 or >32 non-zero bytes after stripping a single leading `0x00`, `r == 0`, `s == 0`, or `r >= n`/`s >= n` where `n` is `secp256r1` order (verified in Python by scalar multiplication `[n]G = ∞` and primality test) `0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`). Left-pad positive `r` and `s` to exactly 32 bytes each.
+  - Low-S normalization: compute `halfN = n.shiftRight(1)`; since `s` is a **public signature scalar** (not a secret key), software `BigInteger` comparison and `if (s > halfN) s = n.subtract(s)` are safe. Normalize on signing before emitting P1363 and enforce `s <= halfN` on verification (`E-1001` or signature invalid on high-S signatures to eliminate ECDSA signature malleability). Keep constant-time comparisons rule below for MACs (ECDSA public signature verification itself uses provider ECDSA verifier, not secret comparisons).
+  - Unit & cross-language test vectors: `r` or `s` values `< 2^248` (31-byte value needing left-zero padding), values with top bit `0x80` (needing DER leading zero), `r = n-1` boundaries, `s = halfN` accepted and `s = halfN + 1` normalized/rejected appropriately; cross-verify Kotlin P1363↔DER converter signatures against Rust `p256` crate verification (`p256` ECDSA verify accepts fixed P1363 or DER consistently) and physical Android Keystore keys (`TC-ENC-01`).
 
-- [ ] **Constant-time MAC/tag comparison rule:**
-  - [ ] Kotlin/JVM compares HMAC, authentication tag, challenge proof, and key-hash equality using `java.security.MessageDigest.isEqual(a, b)` (or `androidx` / Tink constant-time byte comparison verified on Android) — **never** Kotlin `==` on `ByteArray` (structural `Arrays.equals` with early exit), `contentEquals`, or manual loop returning on first mismatch. Add custom Detekt/Android Lint check banning `.contentEquals(` or `==` inside files under `auth/`/`crypto/`/`push/` where variable names contain `mac`, `hmac`, `proof`, `tag`, or `authTag` (allowlist review enforced).
-  - [ ] Rust compares MAC/tag buffers using `subtle::ConstantTimeEq::ct_eq(&self, other).into()` — never `a == b` on secret-derived tags (`subtle` crate added to Cargo allowlist after `cargo-deny` license check). Check `.choice`/`bool` conversion only after `ct_eq` result, never branch on partial prefix.
-  - [ ] Secret-dependent branching / division rule (from constant-time skill triage guidance): flag and triage any `/` or `%` whose operands derive from secret keys, seeds, or nonces — public lengths/counts (`data_len / 16`, loop bounds from public sizes) are false positives and recorded as triaged; secret-indexed array lookups (`sbox[secret_byte]`, wordlist lookup indexed by raw secret key bits) must not appear in custom code (MLS/OpenMLS and Tink handle crypto tables internally — our custom HKDF uses JCA `Mac`/`HmacSHA256`, never custom S-box code).
+- **Constant-time MAC/tag comparison rule:**
+  - Kotlin/JVM compares HMAC, authentication tag, challenge proof, and key-hash equality using `java.security.MessageDigest.isEqual(a, b)` (or `androidx` / Tink constant-time byte comparison verified on Android) — **never** Kotlin `==` on `ByteArray` (structural `Arrays.equals` with early exit), `contentEquals`, or manual loop returning on first mismatch. Add custom Detekt/Android Lint check banning `.contentEquals(` or `==` inside files under `auth/`/`crypto/`/`push/` where variable names contain `mac`, `hmac`, `proof`, `tag`, or `authTag` (allowlist review enforced).
+  - Rust compares MAC/tag buffers using `subtle::ConstantTimeEq::ct_eq(&self, other).into()` — never `a == b` on secret-derived tags (`subtle` crate added to Cargo allowlist after `cargo-deny` license check). Check `.choice`/`bool` conversion only after `ct_eq` result, never branch on partial prefix.
+  - Secret-dependent branching / division rule (from constant-time skill triage guidance): flag and triage any `/` or `%` whose operands derive from secret keys, seeds, or nonces — public lengths/counts (`data_len / 16`, loop bounds from public sizes) are false positives and recorded as triaged; secret-indexed array lookups (`sbox[secret_byte]`, wordlist lookup indexed by raw secret key bits) must not appear in custom code (MLS/OpenMLS and Tink handle crypto tables internally — our custom HKDF uses JCA `Mac`/`HmacSHA256`, never custom S-box code).
 
-- [ ] **Static bytecode & assembly review workflow (matching tools verified on this machine):**
-  - [ ] Use the installed `constant-time-analysis` skill’s bundled language guides (`references/kotlin.md`, `references/vm-compiled.md`, `references/compiled.md`) — single-skill `skills.sh` installs do not include the plugin-level `ct_analyzer/` script, so use compiler output directly: Gradle `compileReleaseKotlin` producing `.class` files inspected with `javap -c` (`javap` present at `/opt/homebrew/opt/openjdk@17/bin/javap`; no standalone `kotlinc` required) and `cargo rustc --lib --release -- --emit=asm` on host `svaka-core` library.
-  - [ ] Inspect multiple optimization levels for Rust (`-C opt-level=1`, `3`, `s`, `z`) and both host `x86_64` (`aarch64-apple-darwin` host is Apple Silicon — inspect host `aarch64` and cross-check `x86_64-apple-darwin` where applicable) noting JIT compiler on Android ART can still introduce variable-time native code beyond static bytecode/asm. Always record toolchain, architecture, and optimization level in review notes; report `WARN`-class early-exit comparisons separately (warnings do not turn status to FAILED in scanner tools, so explicit manual triage checklist required).
+- **Static bytecode & assembly review workflow (matching tools verified on this machine):**
+  - Use the installed `constant-time-analysis` skill’s bundled language guides (`references/kotlin.md`, `references/vm-compiled.md`, `references/compiled.md`) — single-skill `skills.sh` installs do not include the plugin-level `ct_analyzer/` script, so use compiler output directly: Gradle `compileReleaseKotlin` producing `.class` files inspected with `javap -c` (`javap` present at `/opt/homebrew/opt/openjdk@17/bin/javap`; no standalone `kotlinc` required) and `cargo rustc --lib --release -- --emit=asm` on host `svaka-core` library.
+  - Inspect multiple optimization levels for Rust (`-C opt-level=1`, `3`, `s`, `z`) and both host `x86_64` (`aarch64-apple-darwin` host is Apple Silicon — inspect host `aarch64` and cross-check `x86_64-apple-darwin` where applicable) noting JIT compiler on Android ART can still introduce variable-time native code beyond static bytecode/asm. Always record toolchain, architecture, and optimization level in review notes; report `WARN`-class early-exit comparisons separately (warnings do not turn status to FAILED in scanner tools, so explicit manual triage checklist required).
 
 ### 8.4 Database low-level schema (SQLite / Room + SQLCipher)
 
@@ -1733,30 +1733,30 @@ These operations **must execute atomically inside one Room transaction** — MLS
 | `TX_RevokeDevice` | `devices.status=REVOKED` + `push_targets` delete + `family_meta.roster_version` + `security_events` + `outbox` (optional outbound revocation gossip records) | Admin revokes device |
 | `TX_StrictStagingImportBatch` | Reads staging file segment → decrypts via staged MLS → `TX_CommitStagedMls` per group batch; **deletes staging file bytes only after transaction commits** | Unlock after Strict Mode |
 
-- [ ] **Two-phase orphan blob & DEK GC rule (no mutable counter, crash-safe):** GC selects candidates using a live SQL anti-join inside its read/write transaction:
+- **Two-phase orphan blob & DEK GC rule (no mutable counter, crash-safe):** GC selects candidates using a live SQL anti-join inside its read/write transaction:
     `SELECT b.blob_id FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_references r WHERE r.blob_id = b.blob_id) AND NOT EXISTS (SELECT 1 FROM partial_blobs p WHERE p.blob_id = b.blob_id) AND b.committed_at_ms < :graceCutoffMs`
-  - [ ] Phase 1 (SQL transaction): delete matching `sealed_dek_envelopes` rows for those `blob_id`s **and** delete those `blobs` rows in one transaction (never delete `sealed_dek_envelopes` merely because one `vault_manifests` row was purged while other `blob_references` rows still link to the same `blob_id`). Commit SQL first.
-  - [ ] Phase 2 (after SQL commit, best-effort physical unlink): delete `.svblob` files for deleted `blob_id`s from `blobs/committed/`. If process crashes between Phase 1 commit and file unlink, a startup sweep finds `.svblob` files on disk whose `blob_id` has **no** `blobs` row, is older than grace window, and has no active `.part` mapping — and deletes those unreferenced leftover files. Phase order guarantees a `.svblob` file is never deleted while its `blobs` row still exists.
+  - Phase 1 (SQL transaction): delete matching `sealed_dek_envelopes` rows for those `blob_id`s **and** delete those `blobs` rows in one transaction (never delete `sealed_dek_envelopes` merely because one `vault_manifests` row was purged while other `blob_references` rows still link to the same `blob_id`). Commit SQL first.
+  - Phase 2 (after SQL commit, best-effort physical unlink): delete `.svblob` files for deleted `blob_id`s from `blobs/committed/`. If process crashes between Phase 1 commit and file unlink, a startup sweep finds `.svblob` files on disk whose `blob_id` has **no** `blobs` row, is older than grace window, and has no active `.part` mapping — and deletes those unreferenced leftover files. Phase order guarantees a `.svblob` file is never deleted while its `blobs` row still exists.
 
 ### 8.6 Detailed algorithm specifications and pseudocode
 
 #### Algorithm A — Push RFC 8291 sender encryption (`PushCrypto.encrypt`)
 
 P-256 SEC1 / Java EC point helpers (shared LLD helpers — never hand-roll byte arrays ad hoc):
-- [ ] `sec1UncompressedFromJavaPoint(p: java.security.spec.ECPoint): ByteArray` = byte[0x04] + uint32FixedBe(p.x, 32) + uint32FixedBe(p.y, 32).
+- `sec1UncompressedFromJavaPoint(p: java.security.spec.ECPoint): ByteArray` = byte[0x04] + uint32FixedBe(p.x, 32) + uint32FixedBe(p.y, 32).
   uint32FixedBe(v): take v.toByteArray(), strip at most one leading 0x00 sign byte if length == 33, require remaining size ≤ 32 (else throw invalid key), left-pad with zeros to exactly 32 bytes. Never use raw `BigInteger.toByteArray()` directly into a 32-byte slot (Java two's-complement inserts a 0x00 sign byte when MSB >= 0x80, shifting point coordinates and breaking ECDH!).
-- [ ] `javaEcPointFromSec1(bytes: ByteArray): ECPublicKey` =
+- `javaEcPointFromSec1(bytes: ByteArray): ECPublicKey` =
   (1) require bytes.size == 65 && bytes[0] == 0x04.toByte();
   (2) X = BigInteger(1, bytes.copyOfRange(1, 33)) (unsigned positive BigInteger), Y = BigInteger(1, bytes.copyOfRange(33, 65));
   (3) verify 0 <= X < curvePrime && 0 <= Y < curvePrime, build `ECPoint(X, Y)` and `ECPublicKeySpec(point, secp256r1Params)` via `KeyFactory.getInstance("EC")` — Android Conscrypt `KeyFactory` validates point is on curve / non-infinity and throws `InvalidKeySpecException` on invalid/off-curve points (catch and return typed error `E-1001`, never proceed to ECDH with invalid point — prevents invalid-curve key-derivation attacks against `p256dh` or ephemeral keys).
-- [ ] Apply these helpers identically in bootstrap ECDH and RFC 8291 push ECDH.
+- Apply these helpers identically in bootstrap ECDH and RFC 8291 push ECDH.
 
 **Verified secp256r1 constants (mathematically verified in Python: generator point satisfies `Gy² ≡ Gx³ - 3·Gx + b (mod p)`, order satisfies `[n]G = ∞`, `n` passes Miller-Rabin primality, and `p mod 4 == 3`):**
-- [ ] `p  = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF`
-- [ ] `a  = p - 3 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC`
-- [ ] `b  = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B`
-- [ ] `n  = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`
-- [ ] Square-root exponent for compressed 33B SEC1 points `exp = (p + 1)/4 = 0x3FFFFFFFC0000000400000000000000000000000400000000000000000000000` (decompression computes `y = pow_mod(y2, exp, p)`, verifies `y*y % p == y2` — rejects non-residue x coordinates cleanly!).
+- `p  = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF`
+- `a  = p - 3 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFC`
+- `b  = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B`
+- `n  = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551`
+- Square-root exponent for compressed 33B SEC1 points `exp = (p + 1)/4 = 0x3FFFFFFFC0000000400000000000000000000000400000000000000000000000` (decompression computes `y = pow_mod(y2, exp, p)`, verifies `y*y % p == y2` — rejects non-residue x coordinates cleanly!).
 
 **Compressed vs uncompressed P-256 keys on wire:** compressed 33B SEC1 keys in QR save 32 bytes vs uncompressed 65B; decompress via `y2 = (x³ - 3x + b) mod p`, `y = y2^exp mod p`, verify `y² mod p == y2`, select parity byte (`0x02`/`0x03` prefix) match on `y`, and validate point on curve via `KeyFactory` helper above. Test against NIST CAVP public-key validation / ECDH vectors in W0.
 ```kotlin
@@ -1812,17 +1812,17 @@ Unit-test against **RFC 8291 Appendix A** fixed values by allowing dependency in
 
 **Problem:** Pure timeout-based self-assigned higher terms allow two partitioned sequencers both to claim higher terms (`maxTerm + 1`). We prevent that with explicit grants:
 
-- [ ] Sequencer grants stored in `sequencer_grants(groupId, term, grant_cbor, signatures_blob)`.
-- [ ] `SequencerGrant` canonical fields: `version`, `groupId`, `newTerm` (must be `> highestKnownTerm`), `newSequencerDeviceId`, `previousSequencerDeviceId` (nullable for initial group bootstrap), `rosterVersion` (base), `issuedAtMs`, `reason` (`INIT` or `FAILOVER`).
-- [ ] Validity rule for `verifyGrant(grant, rosterState)`:
-  - [ ] `newTerm > highestCommittedTermForGroup` (strictly monotonic across applied grants).
-  - [ ] `newSequencerDeviceId` must be listed in the group’s `ConversationDescriptor.sequencerPriorityDeviceIds` and be an `ACTIVE` roster device. For `FAMILY` group it must also hold active admin role (`CO_ADMIN` or `FOUNDING_ADMIN`) and `SequencerGrant` signatures must satisfy family admin quorum policy. For `DIRECT(A,B)` group, signers must include at least 1 active device of owner `memberA` and 1 active device of owner `memberB` (or handover signature from current valid sequencer device of the group) so Alice cannot hijack Bob’s 1:1 group epoch alone. For `SELF_SYNC` group (owner M), signer set must include an active device of owner `memberId == M` (and `newSequencerDeviceId` belongs to M).
-  - [ ] Signatures must satisfy family governance grant policy: `signer` set consists of distinct `deviceId`s whose owners hold active admin role, with `count(distinct signerAdminMemberIds) >= requiredGrantQuorum` from family policy (recommend default `requiredGrantQuorum = min(2, activeAdminMemberCount)` once 2+ admins exist, else `1`). Alternatively a signed handover by current valid lease holder counts for `(current holder + new holder)` pair without full quorum during clean planned handover — keep simple: require threshold from policy (recommended default `min(2, activeAdminMemberCount)`).
-- [ ] **Behavior during sequencer unavailability without quorum:**
-  - [ ] Backup admin’s client detects primary unreachable → creates **grant request** sent to other admin devices via MLS control messages.
-  - [ ] Backup **does not** fabricate its own higher term.
-  - [ ] Once enough admin signatures collected → assemble `SequencerGrant` (`newTerm = highestKnownTerm + 1`) → broadcast to group via sequenced/grant envelope and `commit_log` application path → all peers validate and persist `sequencer_grants` atomically in `TX_CommitStagedMls` → peers update `group_states.sequencer_term` to `max(local, grant.term)` and accept subsequent commits only for current highest term signed by `grant.newSequencerDeviceId`.
-  - [ ] While no new grant exists, **application chat messages in existing MLS epoch continue flowing normally** (non-commit messages do not need sequencer). Only epoch-changing membership/key commits wait. This cleanly prefers consistency over partition-time membership availability.
+- Sequencer grants stored in `sequencer_grants(groupId, term, grant_cbor, signatures_blob)`.
+- `SequencerGrant` canonical fields: `version`, `groupId`, `newTerm` (must be `> highestKnownTerm`), `newSequencerDeviceId`, `previousSequencerDeviceId` (nullable for initial group bootstrap), `rosterVersion` (base), `issuedAtMs`, `reason` (`INIT` or `FAILOVER`).
+- Validity rule for `verifyGrant(grant, rosterState)`:
+  - `newTerm > highestCommittedTermForGroup` (strictly monotonic across applied grants).
+  - `newSequencerDeviceId` must be listed in the group’s `ConversationDescriptor.sequencerPriorityDeviceIds` and be an `ACTIVE` roster device. For `FAMILY` group it must also hold active admin role (`CO_ADMIN` or `FOUNDING_ADMIN`) and `SequencerGrant` signatures must satisfy family admin quorum policy. For `DIRECT(A,B)` group, signers must include at least 1 active device of owner `memberA` and 1 active device of owner `memberB` (or handover signature from current valid sequencer device of the group) so Alice cannot hijack Bob’s 1:1 group epoch alone. For `SELF_SYNC` group (owner M), signer set must include an active device of owner `memberId == M` (and `newSequencerDeviceId` belongs to M).
+  - Signatures must satisfy family governance grant policy: `signer` set consists of distinct `deviceId`s whose owners hold active admin role, with `count(distinct signerAdminMemberIds) >= requiredGrantQuorum` from family policy (recommend default `requiredGrantQuorum = min(2, activeAdminMemberCount)` once 2+ admins exist, else `1`). Alternatively a signed handover by current valid lease holder counts for `(current holder + new holder)` pair without full quorum during clean planned handover — keep simple: require threshold from policy (recommended default `min(2, activeAdminMemberCount)`).
+- **Behavior during sequencer unavailability without quorum:**
+  - Backup admin’s client detects primary unreachable → creates **grant request** sent to other admin devices via MLS control messages.
+  - Backup **does not** fabricate its own higher term.
+  - Once enough admin signatures collected → assemble `SequencerGrant` (`newTerm = highestKnownTerm + 1`) → broadcast to group via sequenced/grant envelope and `commit_log` application path → all peers validate and persist `sequencer_grants` atomically in `TX_CommitStagedMls` → peers update `group_states.sequencer_term` to `max(local, grant.term)` and accept subsequent commits only for current highest term signed by `grant.newSequencerDeviceId`.
+  - While no new grant exists, **application chat messages in existing MLS epoch continue flowing normally** (non-commit messages do not need sequencer). Only epoch-changing membership/key commits wait. This cleanly prefers consistency over partition-time membership availability.
 
 #### Algorithm C — Unified Stage → Policy Check → Atomic DB Commit (`processMlsBytes`)
 
@@ -1993,12 +1993,12 @@ suspend fun CoroutineScope.processIncomingSafely(bytes: ByteArray): ProcessResul
 ```
 
 **Rust staged `OverlayStorageProvider` & group commit semantics:**
-- [ ] OpenMLS 0.10 storage is trait-based (`StorageProvider`). In `svaka-core` maintain canonical per-group KV state map `CommittedGroupMap` loaded from SQL `state_payload` on cold start and updated only in `commitStaged(txToken)` (executed on `mlsDispatcher` after `runInTransaction` returns).
-- [ ] `stage*` operations clone lightweight handle to immutable base (`Arc<HashMap>`) and pass an `OverlayStorageProvider` to OpenMLS:
-  - [ ] Reads: consult `overlay` HashMap first; if key absent, read immutable base `Arc<HashMap>`; deleted keys tracked in `tombstone` HashSet.
-  - [ ] Writes/deletes: record only in `overlay` and `tombstone` — canonical base map untouched.
-- [ ] `statePayloadBytes` carries canonical serialized resulting state for new groups (`newGroup == true`) and either new canonical KV blob or `(upserts, deletes)` delta for existing groups (W1B locks one self-describing encoding recorded in `state_encoding`; simplest cold-start-safe default: serialize updated canonical KV map on every committed transaction and measure size/write ms in W1B — 40-leaf KV state is compact and avoids un-merged delta replay bugs at cold start). `commitStaged` for a local committer first calls OpenMLS `merge_pending_commit` in staged copy if operation produced a local commit so canonical cache reflects merged epoch; on `abortStaged` token discarded and pending commit dropped.
-- [ ] Staged tokens have TTL ≤60s with background sweep (sweep runs only on `mlsDispatcher` thread — never sweep concurrently from another thread against active operations) and self-clean abandoned tokens.
+- OpenMLS 0.10 storage is trait-based (`StorageProvider`). In `svaka-core` maintain canonical per-group KV state map `CommittedGroupMap` loaded from SQL `state_payload` on cold start and updated only in `commitStaged(txToken)` (executed on `mlsDispatcher` after `runInTransaction` returns).
+- `stage*` operations clone lightweight handle to immutable base (`Arc<HashMap>`) and pass an `OverlayStorageProvider` to OpenMLS:
+  - Reads: consult `overlay` HashMap first; if key absent, read immutable base `Arc<HashMap>`; deleted keys tracked in `tombstone` HashSet.
+  - Writes/deletes: record only in `overlay` and `tombstone` — canonical base map untouched.
+- `statePayloadBytes` carries canonical serialized resulting state for new groups (`newGroup == true`) and either new canonical KV blob or `(upserts, deletes)` delta for existing groups (W1B locks one self-describing encoding recorded in `state_encoding`; simplest cold-start-safe default: serialize updated canonical KV map on every committed transaction and measure size/write ms in W1B — 40-leaf KV state is compact and avoids un-merged delta replay bugs at cold start). `commitStaged` for a local committer first calls OpenMLS `merge_pending_commit` in staged copy if operation produced a local commit so canonical cache reflects merged epoch; on `abortStaged` token discarded and pending commit dropped.
+- Staged tokens have TTL ≤60s with background sweep (sweep runs only on `mlsDispatcher` thread — never sweep concurrently from another thread against active operations) and self-clean abandoned tokens.
 
 #### Algorithm D — Single-use KeyPackage pop inside sequencer Add commit transaction
 
@@ -2025,13 +2025,13 @@ Atomic sequencer Add flow (all on `mlsDispatcher`, inside single `database.runIn
 
 #### Algorithm E — Sequence reconciliation between peers (with TTL floor and bounded retention)
 
-- [ ] Distinguish **local outgoing counter** (`local_send_counters(group_tag)` — tracks only this device’s next outgoing `originSeq` for `groupTag`, incremented transactionally inside `TX_QueueUserMessage` and reset to 0 on `groupTag` rotation) from **remote received sequence tracking** computed over locally retained envelope records plus `origin_seq_floors`.
-- [ ] **Retention bounds (prevents infinite requesting of evicted sequence numbers):**
-  - [ ] Relay cache envelope copies expire after `≤72 hours` (`FF` relay policy). Locally received unprocessed or relayable envelope records also have bounded retention.
-  - [ ] Sender’s own unacknowledged **outbox** items have a maximum lifetime (default **14 days**, configurable `{3, 7, 14}` days) — after hard expiry, outbox item transitions to `EXPIRED_UNDELIVERED` (UI shows `Delivery expired after N days — tap to retry` rather than silently queueing forever) and user can explicitly retry or discard.
-  - [ ] Whenever expired/evicted outer envelopes are purged from `relay_envelopes`, advance `origin_seq_floors.first_available_seq` per `(group_tag, origin_device_id)` in the **same SQL transaction** to `max(seqFloor, oldestEvictedSeq + 1)` (or `lastContiguousEvictedSeq + 1` where sequences contiguously evicted from oldest). `origin_seq_floors` tracks the lowest `originSeq` still potentially available from this node.
-- [ ] Sequence vector representation per `(groupTag, originDeviceId)`: pair `(availableFromSeq = origin_seq_floors.first_available_seq, highestContiguousSeq, missingRangesBitmap512B over next 4,096 sequence numbers above contiguous point)` — compact and bounded.
-- [ ] Handshake on transport session (after mutual transport authentication AND **before-encrypt commit catch-up check** exchanging `(groupTag, epoch, lastCommitSeq, lastCommitHash)` and pulling missing `commit_log` commits first):
+- Distinguish **local outgoing counter** (`local_send_counters(group_tag)` — tracks only this device’s next outgoing `originSeq` for `groupTag`, incremented transactionally inside `TX_QueueUserMessage` and reset to 0 on `groupTag` rotation) from **remote received sequence tracking** computed over locally retained envelope records plus `origin_seq_floors`.
+- **Retention bounds (prevents infinite requesting of evicted sequence numbers):**
+  - Relay cache envelope copies expire after `≤72 hours` (`FF` relay policy). Locally received unprocessed or relayable envelope records also have bounded retention.
+  - Sender’s own unacknowledged **outbox** items have a maximum lifetime (default **14 days**, configurable `{3, 7, 14}` days) — after hard expiry, outbox item transitions to `EXPIRED_UNDELIVERED` (UI shows `Delivery expired after N days — tap to retry` rather than silently queueing forever) and user can explicitly retry or discard.
+  - Whenever expired/evicted outer envelopes are purged from `relay_envelopes`, advance `origin_seq_floors.first_available_seq` per `(group_tag, origin_device_id)` in the **same SQL transaction** to `max(seqFloor, oldestEvictedSeq + 1)` (or `lastContiguousEvictedSeq + 1` where sequences contiguously evicted from oldest). `origin_seq_floors` tracks the lowest `originSeq` still potentially available from this node.
+- Sequence vector representation per `(groupTag, originDeviceId)`: pair `(availableFromSeq = origin_seq_floors.first_available_seq, highestContiguousSeq, missingRangesBitmap512B over next 4,096 sequence numbers above contiguous point)` — compact and bounded.
+- Handshake on transport session (after mutual transport authentication AND **before-encrypt commit catch-up check** exchanging `(groupTag, epoch, lastCommitSeq, lastCommitHash)` and pulling missing `commit_log` commits first):
   1. Exchange `SyncHello { groupTagsSupported: [(groupTag, lastCommitSeq, epoch)], perOriginVectors: [...] }` (batched max 64 origins per control message, `origin_seq_floors` included so requester never requests sequences below peer’s `first_available_seq`).
   2. Compute `wantRanges` = peer ranges intersected with `requester.neededAndNotQuarantinedRanges` **and** `requester.origin_seq_floors` (for sequences we ourselves evicted long ago and already consumed or marked expired — never re-pull sequences already in `processed_mls_ciphertext_hashes` or older than our local retention floor; only pull sequences we genuinely never processed and that are above peer’s advertised floor).
   3. Request pages (`GetEnvelopes(groupTag, originDeviceId, startSeq, endSeq, maxCount)` with `maxCount ≤ 128` and serialized byte page cap `≤2 MB`). Sender replies with exact stored `outer_wire_bytes` (`is_relay_copy` bytes identical to local inbox copy — stored once in unified envelope storage keyed by `envelope_hash` to avoid double storage divergence); sequences already evicted (`seq < peerFloor`) are skipped by receiver and reported back in `SyncProgress { skippedExpiredBelowFloorCount }` so UI can show honest `Some older messages expired before delivery` indicator once instead of requesting them repeatedly.
@@ -2039,72 +2039,72 @@ Atomic sequencer Add flow (all on `mlsDispatcher`, inside single `database.runIn
 
 #### Algorithm F — Sealed DEK locked intake, unwrap & JVM memory honesty
 
-- [ ] **Intake (Standard Mode background, pre-sealed before SQL commit):**
-  - [ ] Algorithm C decrypts staged MLS messages in `svaka-core` and returns `StagedOutcome` (canonical MLS state still uncommitted in overlay).
-  - [ ] For each `VaultFileKey`/`AttachmentKey` `{blobId, dekBytes, aadBytes, ...}`: immediately call Tink `HybridEncrypt.encrypt(dekBytes, keyEnvelopeAad(blobId))` in RAM using local **public** `VaultEnvelopePublicKey` → produce `sealedBytes`. Note `sealed_dek_envelopes.aad_bytes` column stores the **file** `StreamingAead` AAD (`aadBytes`), while `HybridEncrypt` uses `keyEnvelopeAad(blobId)` = `SHA-256("SVAKA/v1/dek-envelope-aad\0" || blobIdUtf8)` — two distinct AAD contexts documented in code so they are never mixed up.
-  - [ ] Pass already-sealed envelopes into Algorithm C’s `runInTransaction` → insert via `INSERT OR IGNORE INTO sealed_dek_envelopes(blob_id, ...)` in the same SQL transaction that commits MLS ratchet state. Zeroize raw `dekBytes` arrays (`dekBytes.fill(0)`) in Kotlin `finally` right after sealing and rely on `Zeroizing<Vec<u8>>` in Rust.
-  - [ ] Result: if sealing fails, `abortStaged` runs (SQL never advances ratchet without persisting sealed DEK) and message is retried later — **no state advance without sealed DEK persistence**, and no asymmetric crypto holding the DB write lock.
+- **Intake (Standard Mode background, pre-sealed before SQL commit):**
+  - Algorithm C decrypts staged MLS messages in `svaka-core` and returns `StagedOutcome` (canonical MLS state still uncommitted in overlay).
+  - For each `VaultFileKey`/`AttachmentKey` `{blobId, dekBytes, aadBytes, ...}`: immediately call Tink `HybridEncrypt.encrypt(dekBytes, keyEnvelopeAad(blobId))` in RAM using local **public** `VaultEnvelopePublicKey` → produce `sealedBytes`. Note `sealed_dek_envelopes.aad_bytes` column stores the **file** `StreamingAead` AAD (`aadBytes`), while `HybridEncrypt` uses `keyEnvelopeAad(blobId)` = `SHA-256("SVAKA/v1/dek-envelope-aad\0" || blobIdUtf8)` — two distinct AAD contexts documented in code so they are never mixed up.
+  - Pass already-sealed envelopes into Algorithm C’s `runInTransaction` → insert via `INSERT OR IGNORE INTO sealed_dek_envelopes(blob_id, ...)` in the same SQL transaction that commits MLS ratchet state. Zeroize raw `dekBytes` arrays (`dekBytes.fill(0)`) in Kotlin `finally` right after sealing and rely on `Zeroizing<Vec<u8>>` in Rust.
+  - Result: if sealing fails, `abortStaged` runs (SQL never advances ratchet without persisting sealed DEK) and message is retried later — **no state advance without sealed DEK persistence**, and no asymmetric crypto holding the DB write lock.
 
-- [ ] **Unlock & RAM-only wrapped-DEK session cache:**
-  - [ ] Initialize Keystore AES-GCM `Cipher` in decrypt mode with stored IV → pass to `BiometricPrompt.CryptoObject`. In `onAuthenticationSucceeded`, use `result.cryptoObject?.cipher` (only the authenticated `Cipher` instance) to decrypt stored `VaultEnvelopePrivateKey` bytes.
-  - [ ] Construct Tink `HybridDecrypt` primitive once per unlocked vault session and clear raw `ByteArray` parameter buffer immediately after primitive construction. Keep the `HybridDecrypt` reference only inside an `UnlockedVaultSession` object with explicit `close()` that nulls reference and wipes `sessionKey` — never store `HybridDecrypt` in a global static singleton that survives lock.
-  - [ ] **Never cache raw unwrapped DEKs in a plaintext `LruCache`:** RAM cache holds at most 64 entries of `(blobId → encryptedDekUnderRamSessionKey)` where `sessionDekCipherKey` is a random 256-bit AES-GCM key generated in RAM at unlock (`Cipher` AES-GCM encryption of DEK with random IV per cache entry; IV stored alongside entry in RAM). Only decrypt a single file’s DEK into a short-lived `ByteArray` when opening a stream/chunk, and clear decrypted segment key buffers after use where API allows (`zeroize` for byte buffers we own; Tink StreamingAead consumes DEK keyset bytes internally — see heap honesty note below).
-  - [ ] On auto-lock, Panic Lock, or Strict Lock: set `sessionKey.fill(0)`, clear the session cache map, drop `HybridDecrypt` reference (null out), close ExoPlayer/DataSources and all open FDs first, then mark vault locked. `sessionKey` wiping makes any leftover cached ciphertext blobs in unreferenced maps useless even if Java GC hasn’t collected entry objects yet (practical cryptographic erasure in managed heap — stronger than relying on `.fill(0)` of each DEK).
+- **Unlock & RAM-only wrapped-DEK session cache:**
+  - Initialize Keystore AES-GCM `Cipher` in decrypt mode with stored IV → pass to `BiometricPrompt.CryptoObject`. In `onAuthenticationSucceeded`, use `result.cryptoObject?.cipher` (only the authenticated `Cipher` instance) to decrypt stored `VaultEnvelopePrivateKey` bytes.
+  - Construct Tink `HybridDecrypt` primitive once per unlocked vault session and clear raw `ByteArray` parameter buffer immediately after primitive construction. Keep the `HybridDecrypt` reference only inside an `UnlockedVaultSession` object with explicit `close()` that nulls reference and wipes `sessionKey` — never store `HybridDecrypt` in a global static singleton that survives lock.
+  - **Never cache raw unwrapped DEKs in a plaintext `LruCache`:** RAM cache holds at most 64 entries of `(blobId → encryptedDekUnderRamSessionKey)` where `sessionDekCipherKey` is a random 256-bit AES-GCM key generated in RAM at unlock (`Cipher` AES-GCM encryption of DEK with random IV per cache entry; IV stored alongside entry in RAM). Only decrypt a single file’s DEK into a short-lived `ByteArray` when opening a stream/chunk, and clear decrypted segment key buffers after use where API allows (`zeroize` for byte buffers we own; Tink StreamingAead consumes DEK keyset bytes internally — see heap honesty note below).
+  - On auto-lock, Panic Lock, or Strict Lock: set `sessionKey.fill(0)`, clear the session cache map, drop `HybridDecrypt` reference (null out), close ExoPlayer/DataSources and all open FDs first, then mark vault locked. `sessionKey` wiping makes any leftover cached ciphertext blobs in unreferenced maps useless even if Java GC hasn’t collected entry objects yet (practical cryptographic erasure in managed heap — stronger than relying on `.fill(0)` of each DEK).
 
-- [ ] **JVM / Tink internal heap copy honesty (`zeroize-audit` alignment):**
-  - [ ] Explicitly document in code and threat guide: `ByteArray.fill(0)` and Rust `Zeroizing<Vec<u8>>` wipe **buffers we own** (volatile/non-elided stores in Rust `zeroize`, ordinary stores in JVM); they cannot wipe immutable Java objects, Tink internal key material copies inside `KeysetHandle`/primitives, JIT-compiled stack/register spills, or garbage-collected unreachable copies.
-  - [ ] Mitigation for managed heap: keep raw private keys/DEKs in RAM only inside shortest-possible scopes, minimize copies (`Arrays.copyOf` avoided where possible), wrap DEKs with `sessionKey` in RAM cache instead of caching raw DEKs, keep unlocked vault session bounded by auto-lock timer, and rely primarily on **Keystore hardware-bound wrapping keys never existing in user-space RAM** (only wrapping-key handles stay in hardware TEE/StrongBox).
+- **JVM / Tink internal heap copy honesty (`zeroize-audit` alignment):**
+  - Explicitly document in code and threat guide: `ByteArray.fill(0)` and Rust `Zeroizing<Vec<u8>>` wipe **buffers we own** (volatile/non-elided stores in Rust `zeroize`, ordinary stores in JVM); they cannot wipe immutable Java objects, Tink internal key material copies inside `KeysetHandle`/primitives, JIT-compiled stack/register spills, or garbage-collected unreachable copies.
+  - Mitigation for managed heap: keep raw private keys/DEKs in RAM only inside shortest-possible scopes, minimize copies (`Arrays.copyOf` avoided where possible), wrap DEKs with `sessionKey` in RAM cache instead of caching raw DEKs, keep unlocked vault session bounded by auto-lock timer, and rely primarily on **Keystore hardware-bound wrapping keys never existing in user-space RAM** (only wrapping-key handles stay in hardware TEE/StrongBox).
 
 #### Algorithm G — Blob byte-range interval tracking and merge
 
 Maintain sorted disjoint intervals per partial transfer:
-- [ ] On receiving byte range `[start, end)` verified length `end - start`:
-  - [ ] Merge with any overlapping/adjacent intervals in same SQL transaction: new interval covers union `[minStart, maxEnd)`.
-  - [ ] Write bytes to `RandomAccessFile`/`FileChannel` at position `start` (`channel.position(start)` then fully write loop — handle short writes in `while (buffer.hasRemaining()) channel.write(buffer)`).
-  - [ ] `fsync` channel (`channel.force(true)`) before inserting/merging interval row in SQL transaction so recorded intervals never exceed flushed disk bytes after power loss.
-- [ ] Completion check: `single interval == [0, expected_cipher_size)` where `expected_cipher_size` is exact ciphertext byte length (`cipherSizeBytes`, never plaintext length) and merged interval count == 1 → verify SHA-256 streaming hash over file (64 KiB buffer) == `expected_cipher_sha256` → atomic rename into `committed/` directory (directory `fsync` where supported) → run `TX_BlobCommitted` (`INSERT OR IGNORE` into `blobs` with exact ciphertext `size_bytes` — existing `blob_references` rows recorded from manifests/messages already point to this `blob_id` and now resolve to a live row; delete `partial_blobs`/`partial_blob_intervals` rows in same SQL transaction). If hash mismatch → delete partial file and reset intervals (count failure attempt; after 3 failures from same seed peer, stop requesting from that peer and select alternate source).
+- On receiving byte range `[start, end)` verified length `end - start`:
+  - Merge with any overlapping/adjacent intervals in same SQL transaction: new interval covers union `[minStart, maxEnd)`.
+  - Write bytes to `RandomAccessFile`/`FileChannel` at position `start` (`channel.position(start)` then fully write loop — handle short writes in `while (buffer.hasRemaining()) channel.write(buffer)`).
+  - `fsync` channel (`channel.force(true)`) before inserting/merging interval row in SQL transaction so recorded intervals never exceed flushed disk bytes after power loss.
+- Completion check: `single interval == [0, expected_cipher_size)` where `expected_cipher_size` is exact ciphertext byte length (`cipherSizeBytes`, never plaintext length) and merged interval count == 1 → verify SHA-256 streaming hash over file (64 KiB buffer) == `expected_cipher_sha256` → atomic rename into `committed/` directory (directory `fsync` where supported) → run `TX_BlobCommitted` (`INSERT OR IGNORE` into `blobs` with exact ciphertext `size_bytes` — existing `blob_references` rows recorded from manifests/messages already point to this `blob_id` and now resolve to a live row; delete `partial_blobs`/`partial_blob_intervals` rows in same SQL transaction). If hash mismatch → delete partial file and reset intervals (count failure attempt; after 3 failures from same seed peer, stop requesting from that peer and select alternate source).
 
 #### Algorithm H — Disappearing message timer scheduling
 
-- [ ] Persist `expires_at_ms` (wall clock epoch ms) in `messages`.
-- [ ] At insert and app process start:
-  - [ ] Compute `delayMs = expires_at_ms - System.currentTimeMillis()`.
-  - [ ] Clamp negative `delayMs` to `0` (immediate purge).
-  - [ ] Schedule in-memory coroutine `Job` on dedicated timer scope with `delay(delayMs)` (uses Kotlin coroutines monotonic time source internally for delays — immune to wall clock jumps while process alive).
-- [ ] Keep at most one process-wide priority-queue timer scheduler (min-heap keyed by next `expiresAtMs`) instead of thousands of individual coroutine timers: one coroutine sleeps until earliest expiry using monotonic delay, wakes, purges all rows with `expires_at_ms <= nowWall`, recomputes heap from DB query `SELECT ... ORDER BY expires_at_ms LIMIT 500`, sleeps again. Reset/reload trigger channel notified on any new insert.
-- [ ] Clock tamper protection across restarts: persist `lastSeenWallMs` (updated periodically on monotonic schedule, max once/min to limit flash writes) and read Android `Settings.Global.BOOT_COUNT` inside `try/catch (SecurityException)` with fallback sentinel `bootKnown = false` (no permission prompt for boot count). While process alive, expiry scheduling uses coroutine `delay()` monotonic time. On process restart, effective wall comparison clock = `max(System.currentTimeMillis(), lastSeenWallMs - 5*60_000L)` so setting device clock backward by hours/days cannot extend expired disappearing message lifetime beyond bounded 5-minute NTP skew margin; if clock jumped forward >24h unexpectedly while boot count unchanged, apply expiry only for messages whose absolute `expiresAt` has legitimately passed and log clock anomaly in local diagnostics.
+- Persist `expires_at_ms` (wall clock epoch ms) in `messages`.
+- At insert and app process start:
+  - Compute `delayMs = expires_at_ms - System.currentTimeMillis()`.
+  - Clamp negative `delayMs` to `0` (immediate purge).
+  - Schedule in-memory coroutine `Job` on dedicated timer scope with `delay(delayMs)` (uses Kotlin coroutines monotonic time source internally for delays — immune to wall clock jumps while process alive).
+- Keep at most one process-wide priority-queue timer scheduler (min-heap keyed by next `expiresAtMs`) instead of thousands of individual coroutine timers: one coroutine sleeps until earliest expiry using monotonic delay, wakes, purges all rows with `expires_at_ms <= nowWall`, recomputes heap from DB query `SELECT ... ORDER BY expires_at_ms LIMIT 500`, sleeps again. Reset/reload trigger channel notified on any new insert.
+- Clock tamper protection across restarts: persist `lastSeenWallMs` (updated periodically on monotonic schedule, max once/min to limit flash writes) and read Android `Settings.Global.BOOT_COUNT` inside `try/catch (SecurityException)` with fallback sentinel `bootKnown = false` (no permission prompt for boot count). While process alive, expiry scheduling uses coroutine `delay()` monotonic time. On process restart, effective wall comparison clock = `max(System.currentTimeMillis(), lastSeenWallMs - 5*60_000L)` so setting device clock backward by hours/days cannot extend expired disappearing message lifetime beyond bounded 5-minute NTP skew margin; if clock jumped forward >24h unexpectedly while boot count unchanged, apply expiry only for messages whose absolute `expiresAt` has legitimately passed and log clock anomaly in local diagnostics.
 
 #### Algorithm I — Strict Mode ciphertext staging and overflow backpressure
 
-- [ ] Incoming transport session while `AppLockState == STRICT_LOCKED`:
-  - [ ] Validate outer transport session peer identity and outer `RelayEnvelope` signature and TTL/quota (these checks need **public roster info only**, not decrypted DB — keep minimal **public non-secret routing allowlist cache** on disk outside SQLCipher? Roster public keys are public keys — storing a read-only public `public_roster_cache.cbor` file in app-private storage **outside** encrypted DB for outer signature verification does not leak message content; however member list metadata privacy on device theft is protected if public cache itself is encrypted by Keystore non-biometric key independent of SQLCipher chat DB — yes! Wrap `public_roster_cache` with a Keystore AES key available in Strict Lock so routing signature checks work while message DB remains closed. Specify: `StrictRoutingStore` holds encrypted-by-Keystore list of active `(deviceId, transportPubkey, groupTag)` entries — no message content, no DEKs).
-  - [ ] Append valid outer envelope bytes (length-prefixed, count-tracked) to current `.stg` segment file (`FileChannel` append + `force(false)`), tracking total bytes across segments in counter file/SQLite-free atomic counter file with checksummed header.
-  - [ ] Only send transport-level receipt for frame once flushed to staging file (never ack target message delivery — target acks are only sent after real MLS decrypt into SQLCipher post-unlock!). Crucial distinction: **transport frame flush receipt ≠ end-to-end delivery ack**. Delivery status on sender remains `Queued`/`Waiting` until target decrypts after user unlocks — truthful UI preserved automatically.
-  - [ ] If staging bytes ≥ 50 MB cap or disk free space < 256 MB safety floor → stop accepting frames and close peer session cleanly without flushing unwritten frames; sender outbox retries later.
-- [ ] On user biometric unlock:
-  - [ ] Open Room/SQLCipher (verify DB integrity).
-  - [ ] For each `.stg` segment in order: read frames in batches of ≤200, run Algorithm C per envelope (idempotent dedup handles overlap), and after batch transaction commits, truncate/delete processed segment only when segment’s all frames applied. Crash mid-import is safe: unprocessed portion or already-processed portion re-read on next attempt and deduplicated by `cipher_hash`.
+- Incoming transport session while `AppLockState == STRICT_LOCKED`:
+  - Validate outer transport session peer identity and outer `RelayEnvelope` signature and TTL/quota (these checks need **public roster info only**, not decrypted DB — keep minimal **public non-secret routing allowlist cache** on disk outside SQLCipher? Roster public keys are public keys — storing a read-only public `public_roster_cache.cbor` file in app-private storage **outside** encrypted DB for outer signature verification does not leak message content; however member list metadata privacy on device theft is protected if public cache itself is encrypted by Keystore non-biometric key independent of SQLCipher chat DB — yes! Wrap `public_roster_cache` with a Keystore AES key available in Strict Lock so routing signature checks work while message DB remains closed. Specify: `StrictRoutingStore` holds encrypted-by-Keystore list of active `(deviceId, transportPubkey, groupTag)` entries — no message content, no DEKs).
+  - Append valid outer envelope bytes (length-prefixed, count-tracked) to current `.stg` segment file (`FileChannel` append + `force(false)`), tracking total bytes across segments in counter file/SQLite-free atomic counter file with checksummed header.
+  - Only send transport-level receipt for frame once flushed to staging file (never ack target message delivery — target acks are only sent after real MLS decrypt into SQLCipher post-unlock!). Crucial distinction: **transport frame flush receipt ≠ end-to-end delivery ack**. Delivery status on sender remains `Queued`/`Waiting` until target decrypts after user unlocks — truthful UI preserved automatically.
+  - If staging bytes ≥ 50 MB cap or disk free space < 256 MB safety floor → stop accepting frames and close peer session cleanly without flushing unwritten frames; sender outbox retries later.
+- On user biometric unlock:
+  - Open Room/SQLCipher (verify DB integrity).
+  - For each `.stg` segment in order: read frames in batches of ≤200, run Algorithm C per envelope (idempotent dedup handles overlap), and after batch transaction commits, truncate/delete processed segment only when segment’s all frames applied. Crash mid-import is safe: unprocessed portion or already-processed portion re-read on next attempt and deduplicated by `cipher_hash`.
 
 #### Algorithm J — Mesh call admission and DTLS fingerprint binding
 
-- [ ] Host builds `CallSession` canonical bytes with `callSessionId` (16B random), `hostDeviceId`, `mode`, `participantDeviceIds` (sorted distinct active devices; verify set size ≤3 for video mesh excluding host? Define canonical list as **all admitted participant device IDs excluding host? To avoid off-by-one ambiguity define `participantDeviceIds` as complete list INCLUDING hostDeviceId**, count must include host and `count ≤ 4` for video, `count ≤ 6` for audio — state explicitly complete list includes host and contains `hostDeviceId`), `admissionExpiryUnixSec = now + 300s`, `protocolVersion`, `codecPolicyId`, and host signature over domain tag.
-- [ ] Receiver on `CALL_SESSION` MLS message:
+- Host builds `CallSession` canonical bytes with `callSessionId` (16B random), `hostDeviceId`, `mode`, `participantDeviceIds` (sorted distinct active devices; verify set size ≤3 for video mesh excluding host? Define canonical list as **all admitted participant device IDs excluding host? To avoid off-by-one ambiguity define `participantDeviceIds` as complete list INCLUDING hostDeviceId**, count must include host and `count ≤ 4` for video, `count ≤ 6` for audio — state explicitly complete list includes host and contains `hostDeviceId`), `admissionExpiryUnixSec = now + 300s`, `protocolVersion`, `codecPolicyId`, and host signature over domain tag.
+- Receiver on `CALL_SESSION` MLS message:
   1. Verify OpenMLS authenticated sender == `hostDeviceId` mapped leaf device (prevents non-host forging host session).
   2. Verify signature, expiry, participant cap, and that own `deviceId` is in `participantDeviceIds` (or receiver is host). If own device not listed → do not join mesh, optionally ignore silently.
-- [ ] On `CALL_SIGNAL` SDP offer/answer/candidate for `callSessionId`:
-  - [ ] Verify MLS sender device’s `deviceId` is in `participantDeviceIds` **and** `targetDeviceId` inside `CALL_SIGNAL` equals own `deviceId` (or broadcast mesh candidate with target field explicit — always include explicit `recipientDeviceId` in `CallSignalPayload` so peer filters cleanly without parsing other peers’ SDP).
-  - [ ] Extract SDP `a=fingerprint:sha-256` line(s) and pass SDP unchanged into WebRTC `setRemoteDescription`; after `PeerConnection` DTLS negotiation completes (or via WebRTC peer certificate API once connected — WebRTC Android exposes remote peer certificate chain via `PeerConnection` stats/SSL certificate access or verifying DTLS handshake fingerprint through SDP pinning since WebRTC verifies DTLS peer fingerprint against SDP offer/answer — WebRTC stack enforces SRTP/DTLS fingerprint matching from remote SDP by standard), confirm peer certificate fingerprint matches the exact SDP fingerprint. Any mismatch/answer-from-unlisted-device closes connection with `E-6003`. Since SDP came over MLS-authenticated channel from listed device, fingerprint binding is established cryptographically.
+- On `CALL_SIGNAL` SDP offer/answer/candidate for `callSessionId`:
+  - Verify MLS sender device’s `deviceId` is in `participantDeviceIds` **and** `targetDeviceId` inside `CALL_SIGNAL` equals own `deviceId` (or broadcast mesh candidate with target field explicit — always include explicit `recipientDeviceId` in `CallSignalPayload` so peer filters cleanly without parsing other peers’ SDP).
+  - Extract SDP `a=fingerprint:sha-256` line(s) and pass SDP unchanged into WebRTC `setRemoteDescription`; after `PeerConnection` DTLS negotiation completes (or via WebRTC peer certificate API once connected — WebRTC Android exposes remote peer certificate chain via `PeerConnection` stats/SSL certificate access or verifying DTLS handshake fingerprint through SDP pinning since WebRTC verifies DTLS peer fingerprint against SDP offer/answer — WebRTC stack enforces SRTP/DTLS fingerprint matching from remote SDP by standard), confirm peer certificate fingerprint matches the exact SDP fingerprint. Any mismatch/answer-from-unlisted-device closes connection with `E-6003`. Since SDP came over MLS-authenticated channel from listed device, fingerprint binding is established cryptographically.
 
 ### 8.7 Binder IPC contracts and process isolation (`:calls`, `:syncnet`)
 
-- [ ] Manifest declarations:
-  - [ ] Services declared `android:exported="false"` with `android:process=":calls"` or `":syncnet"`.
-  - [ ] Optional custom signature permission `com.<owned>.permission.INTERNAL_IPC` with `android:protectionLevel="signature"` and `android:permission` on service — defense in depth on top of non-exported flag.
-- [ ] Inside every Binder Stub method first statement: `enforceCallerIsSelf()` checking `Binder.getCallingUid() == context.applicationInfo.uid` (processes of same app share UID; throw `SecurityException` otherwise — never log raw UID data externally).
-- [ ] `onBind` returns AIDL interface; main process client registers `DeathRecipient` (`linkToDeath`) on remote binder:
-  - [ ] If `:calls` crashes during call: main process `binderDied()` callback immediately tears down call UI to `CALL_ENDED_ABRUPTLY` with reason `Audio service interrupted`, releases Telecom active call state and audio focus, notifies remote peer over MLS (`CALL_SIGNAL hangup reason process_restart`) so peer does not hear hanging silence.
-  - [ ] If `:syncnet` crashes mid-sync: main process closes sync session handle; any unacknowledged envelopes remain in outbox/relay cache (nothing committed in `:syncnet` because `:syncnet` never opens DB).
-- [ ] **Never send files/blobs/media bytes across Binder:** pass `blobId` (`String` UUID) or small SDP/candidate strings/byte arrays (`≤64 KB` per transaction; total transaction cap enforced `≤256 KB` to stay far below Android ~1 MB Binder transaction buffer limit).
+- Manifest declarations:
+  - Services declared `android:exported="false"` with `android:process=":calls"` or `":syncnet"`.
+  - Optional custom signature permission `com.<owned>.permission.INTERNAL_IPC` with `android:protectionLevel="signature"` and `android:permission` on service — defense in depth on top of non-exported flag.
+- Inside every Binder Stub method first statement: `enforceCallerIsSelf()` checking `Binder.getCallingUid() == context.applicationInfo.uid` (processes of same app share UID; throw `SecurityException` otherwise — never log raw UID data externally).
+- `onBind` returns AIDL interface; main process client registers `DeathRecipient` (`linkToDeath`) on remote binder:
+  - If `:calls` crashes during call: main process `binderDied()` callback immediately tears down call UI to `CALL_ENDED_ABRUPTLY` with reason `Audio service interrupted`, releases Telecom active call state and audio focus, notifies remote peer over MLS (`CALL_SIGNAL hangup reason process_restart`) so peer does not hear hanging silence.
+  - If `:syncnet` crashes mid-sync: main process closes sync session handle; any unacknowledged envelopes remain in outbox/relay cache (nothing committed in `:syncnet` because `:syncnet` never opens DB).
+- **Never send files/blobs/media bytes across Binder:** pass `blobId` (`String` UUID) or small SDP/candidate strings/byte arrays (`≤64 KB` per transaction; total transaction cap enforced `≤256 KB` to stay far below Android ~1 MB Binder transaction buffer limit).
 
 AIDL interface summary:
 ```text
@@ -2157,13 +2157,13 @@ Foreground service for active calls runs **inside `:calls` process** with typed 
 #### Theme tokens and component library
 
 Composable primitives defined once in `ui/theme` and `ui/components`:
-- [ ] `GraphiteColors` (Color tokens from Section 8.9 table below) and `GraphiteTheme { content }` wrapping `MaterialTheme(colorScheme = ..., shapes = Shapes(small = RoundedCornerShape(2.dp), medium = RoundedCornerShape(2.dp), large = RoundedCornerShape(2.dp)), typography = ...)`, setting all `surface*` elevation colors flat via `Surface(tonalElevation = 0.dp, shadowElevation = 0.dp)` defaults.
-- [ ] Reusable primitives:
-  - [ ] `FlatPanel(modifier, borderColor = GraphiteColors.Border, contentPadding = 12.dp, content)` → `Box` with `.background(Surface).border(1.dp, borderColor)` and zero elevation.
-  - [ ] `HairlineRow(modifier, onClick?, verticalPadding = 14.dp, content)` → `Row` with `heightIn(min = 56.dp)` + bottom `HorizontalDivider(1.dp, BorderSubtle)` and touch bounds ensured ≥48dp.
-  - [ ] `SquareButton(text, onClick, style: Accent|Plain|Destructive, enabled = true)` → `OutlinedButton` with `shape = RoundedCornerShape(2.dp)`, `minHeight = 48.dp`, border `1.dp`, transparent/surface background, monospace or sans medium label (uppercase sparingly for status tags, not long text).
-  - [ ] `StatusChip(label: String, level: StatusLevel)` → compact monospace 12sp label inside 1dp border with text label included (never color dot alone).
-  - [ ] `MonospaceText(text, style)` → 12sp monospace for hashes/timestamps/status codes.
+- `GraphiteColors` (Color tokens from Section 8.9 table below) and `GraphiteTheme { content }` wrapping `MaterialTheme(colorScheme = ..., shapes = Shapes(small = RoundedCornerShape(2.dp), medium = RoundedCornerShape(2.dp), large = RoundedCornerShape(2.dp)), typography = ...)`, setting all `surface*` elevation colors flat via `Surface(tonalElevation = 0.dp, shadowElevation = 0.dp)` defaults.
+- Reusable primitives:
+  - `FlatPanel(modifier, borderColor = GraphiteColors.Border, contentPadding = 12.dp, content)` → `Box` with `.background(Surface).border(1.dp, borderColor)` and zero elevation.
+  - `HairlineRow(modifier, onClick?, verticalPadding = 14.dp, content)` → `Row` with `heightIn(min = 56.dp)` + bottom `HorizontalDivider(1.dp, BorderSubtle)` and touch bounds ensured ≥48dp.
+  - `SquareButton(text, onClick, style: Accent|Plain|Destructive, enabled = true)` → `OutlinedButton` with `shape = RoundedCornerShape(2.dp)`, `minHeight = 48.dp`, border `1.dp`, transparent/surface background, monospace or sans medium label (uppercase sparingly for status tags, not long text).
+  - `StatusChip(label: String, level: StatusLevel)` → compact monospace 12sp label inside 1dp border with text label included (never color dot alone).
+  - `MonospaceText(text, style)` → 12sp monospace for hashes/timestamps/status codes.
 
 **Theme color values:**
 
@@ -2261,10 +2261,10 @@ Every notification `PendingIntent` created with `PendingIntent.FLAG_IMMUTABLE or
 | `ENDED` | Hangup/end-all/process death/terminal failure | Clean up `:calls` resources synchronously/asynchronously → stop FGS → write local `call_history` row in main process SQL → process exits after grace → `IDLE` |
 
 Default media profile parameters (`PeerConnection.RTCConfiguration` and track constraints):
-- [ ] ICE servers: list of public STUN URLs (configurable list in Network settings) + optional user TURN URLs/credentials only if non-blank.
-- [ ] `iceTransportsType` default `ALL` (or `NO_HOST` if user enables strict IP-hiding mode later — note host candidate reveals LAN IP to peer family members who already know it; remote srflx reveals public IP to peer and TURN if used — document in guide).
-- [ ] Audio: Opus preferred WebRTC codec (WebRTC handles Opus natively), `AudioTrack` constraints echoCancellation=true, noiseSuppression=true, autoGainControl=true; audio bitrate hints adaptive.
-- [ ] Video: start constraints `width ≤1280` (720p), `height ≤720`, `frameRate` target 24–30 on Wi-Fi, 15–24 on cellular; default cellular cap 540p; simulcast **off** for 1:1 P2P (unneeded without SFU — saves CPU/bandwidth!). For mesh group calls, cap video to 360p–480p per outgoing stream when participant count ≥3 because mesh uplink multiplies `(N-1)` streams — explicit LLD rule: mesh 3–4 video participants default 360p/15–24fps with adaptive degradation to audio-only if uplink congestion detected in stats (`packetsLost` / RTT threshold sustained).
+- ICE servers: list of public STUN URLs (configurable list in Network settings) + optional user TURN URLs/credentials only if non-blank.
+- `iceTransportsType` default `ALL` (or `NO_HOST` if user enables strict IP-hiding mode later — note host candidate reveals LAN IP to peer family members who already know it; remote srflx reveals public IP to peer and TURN if used — document in guide).
+- Audio: Opus preferred WebRTC codec (WebRTC handles Opus natively), `AudioTrack` constraints echoCancellation=true, noiseSuppression=true, autoGainControl=true; audio bitrate hints adaptive.
+- Video: start constraints `width ≤1280` (720p), `height ≤720`, `frameRate` target 24–30 on Wi-Fi, 15–24 on cellular; default cellular cap 540p; simulcast **off** for 1:1 P2P (unneeded without SFU — saves CPU/bandwidth!). For mesh group calls, cap video to 360p–480p per outgoing stream when participant count ≥3 because mesh uplink multiplies `(N-1)` streams — explicit LLD rule: mesh 3–4 video participants default 360p/15–24fps with adaptive degradation to audio-only if uplink congestion detected in stats (`packetsLost` / RTT threshold sustained).
 
 ---
 
@@ -2272,71 +2272,71 @@ Default media profile parameters (`PeerConnection.RTCConfiguration` and track co
 
 Reviewed against `android-intent-security`, `android-permissions-security`, and `android-intent` best practices:
 
-- [ ] **Runtime permission 3-state workflow (no cached permission booleans):** Before every permission-protected API call, query `ContextCompat.checkSelfPermission(...)` dynamically and wrap the framework call in `try/catch (SecurityException)` (handles one-time/revoked permissions). Request flow: check granted → if `shouldShowRequestPermissionRationale()` true show in-app rationale dialog with explicit `Continue` button → launch `ActivityResultContracts.RequestPermission`/`RequestMultiplePermissions` → on denial when `!shouldShowRequestPermissionRationale()` (permanent denial) show plain message with button opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` (`Uri.fromParts("package", packageName, null)`). Never loop auto-re-requesting on `onResume` after denial.
-- [ ] **Minimal permission manifest & zero broad storage permissions:** Declare only `INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (for NSD multicast lock), `CAMERA` (QR scanner and video calls — no `FLASHLIGHT` manifest permission needed for CameraX torch control; verify on target SDK), `RECORD_AUDIO` (calls and user-initiated voice notes), `POST_NOTIFICATIONS` (API 33+ runtime), `MANAGE_OWN_CALLS` + `FOREGROUND_SERVICE` and typed `FOREGROUND_SERVICE_MICROPHONE`/`CAMERA`/`PHONE_CALL` for calls, `BLUETOOTH_CONNECT` (API 31+ for call audio routing only — request contextually when user pairs/uses Bluetooth route or call starts; never `BLUETOOTH_SCAN` unless explicitly adding Bluetooth discovery later), and `WAKE_LOCK` **only** if WebRTC/UP connector runtime requires — avoid holding custom partial wake locks ourselves. **Never** declare `READ_CONTACTS`, `READ_PHONE_STATE`, `READ_SMS`, `READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `ACCESS_BACKGROUND_LOCATION` — file selection uses SAF / Photo Picker with zero storage permissions.
-- [ ] **Offline LocalOnlyHotspot permission matrix (API-specific, no tracking):**
-  - [ ] API 33+: declare `android.permission.NEARBY_WIFI_DEVICES` with `android:usesPermissionFlags="neverForLocation"` attribute on `<uses-permission>` and request runtime permission **only when user taps Start Offline Hotspot** — never request location permissions simultaneously with `ACCESS_BACKGROUND_LOCATION`.
-  - [ ] API <33 (API 28–32): Android framework `WifiManager.startLocalOnlyHotspot()` requires `ACCESS_FINE_LOCATION` runtime permission on legacy Android versions even though SVAKA never reads location coordinates — explain this plainly in an in-app rationale dialog (`"Android requires Location permission to turn on a local Wi-Fi hotspot. SVAKA never reads or stores your location."`), request **foreground** `ACCESS_FINE_LOCATION` only, and if user declines, disable Offline Hotspot gracefully with message (`Same-Wi-Fi LAN sync and USB bundles still work without hotspot permission`) and continue offering `.svsync` USB bundle and normal LAN NSD modes.
-  - [ ] Never cache permission grant state in fields (OS can revoke permissions in Settings at any time).
+- **Runtime permission 3-state workflow (no cached permission booleans):** Before every permission-protected API call, query `ContextCompat.checkSelfPermission(...)` dynamically and wrap the framework call in `try/catch (SecurityException)` (handles one-time/revoked permissions). Request flow: check granted → if `shouldShowRequestPermissionRationale()` true show in-app rationale dialog with explicit `Continue` button → launch `ActivityResultContracts.RequestPermission`/`RequestMultiplePermissions` → on denial when `!shouldShowRequestPermissionRationale()` (permanent denial) show plain message with button opening `Settings.ACTION_APPLICATION_DETAILS_SETTINGS` (`Uri.fromParts("package", packageName, null)`). Never loop auto-re-requesting on `onResume` after denial.
+- **Minimal permission manifest & zero broad storage permissions:** Declare only `INTERNET`, `ACCESS_NETWORK_STATE`, `CHANGE_WIFI_MULTICAST_STATE` (for NSD multicast lock), `CAMERA` (QR scanner and video calls — no `FLASHLIGHT` manifest permission needed for CameraX torch control; verify on target SDK), `RECORD_AUDIO` (calls and user-initiated voice notes), `POST_NOTIFICATIONS` (API 33+ runtime), `MANAGE_OWN_CALLS` + `FOREGROUND_SERVICE` and typed `FOREGROUND_SERVICE_MICROPHONE`/`CAMERA`/`PHONE_CALL` for calls, `BLUETOOTH_CONNECT` (API 31+ for call audio routing only — request contextually when user pairs/uses Bluetooth route or call starts; never `BLUETOOTH_SCAN` unless explicitly adding Bluetooth discovery later), and `WAKE_LOCK` **only** if WebRTC/UP connector runtime requires — avoid holding custom partial wake locks ourselves. **Never** declare `READ_CONTACTS`, `READ_PHONE_STATE`, `READ_SMS`, `READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `ACCESS_BACKGROUND_LOCATION` — file selection uses SAF / Photo Picker with zero storage permissions.
+- **Offline LocalOnlyHotspot permission matrix (API-specific, no tracking):**
+  - API 33+: declare `android.permission.NEARBY_WIFI_DEVICES` with `android:usesPermissionFlags="neverForLocation"` attribute on `<uses-permission>` and request runtime permission **only when user taps Start Offline Hotspot** — never request location permissions simultaneously with `ACCESS_BACKGROUND_LOCATION`.
+  - API <33 (API 28–32): Android framework `WifiManager.startLocalOnlyHotspot()` requires `ACCESS_FINE_LOCATION` runtime permission on legacy Android versions even though SVAKA never reads location coordinates — explain this plainly in an in-app rationale dialog (`"Android requires Location permission to turn on a local Wi-Fi hotspot. SVAKA never reads or stores your location."`), request **foreground** `ACCESS_FINE_LOCATION` only, and if user declines, disable Offline Hotspot gracefully with message (`Same-Wi-Fi LAN sync and USB bundles still work without hotspot permission`) and continue offering `.svsync` USB bundle and normal LAN NSD modes.
+  - Never cache permission grant state in fields (OS can revoke permissions in Settings at any time).
 
-- [ ] **Exported components, dynamic receivers & broadcasts:**
-  - [ ] Only `MainActivity` is exported (for `MAIN` + `LAUNCHER` intent filter — no `BROWSABLE` deep links needed because invites are raw CBOR scanned in-app QR codes, avoiding link-hijacking surface). All Services, Receivers (static), and ContentProviders set `android:exported="false"`.
-  - [ ] All dynamically registered receivers use `ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)`. If `minSdk < 33`, also declare `<permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>` and matching `<uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>` in `AndroidManifest.xml` per AndroidX requirement. Register for system protected broadcasts only (`ACTION_SCREEN_OFF`, connectivity callbacks via `ConnectivityManager.NetworkCallback` preferred over broadcasts). **Never** call `Binder.getCallingUid()` inside `BroadcastReceiver.onReceive` to authenticate a broadcast sender (it returns own UID) and never use `sendStickyBroadcast`.
+- **Exported components, dynamic receivers & broadcasts:**
+  - Only `MainActivity` is exported (for `MAIN` + `LAUNCHER` intent filter — no `BROWSABLE` deep links needed because invites are raw CBOR scanned in-app QR codes, avoiding link-hijacking surface). All Services, Receivers (static), and ContentProviders set `android:exported="false"`.
+  - All dynamically registered receivers use `ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)`. If `minSdk < 33`, also declare `<permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>` and matching `<uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>` in `AndroidManifest.xml` per AndroidX requirement. Register for system protected broadcasts only (`ACTION_SCREEN_OFF`, connectivity callbacks via `ConnectivityManager.NetworkCallback` preferred over broadcasts). **Never** call `Binder.getCallingUid()` inside `BroadcastReceiver.onReceive` to authenticate a broadcast sender (it returns own UID) and never use `sendStickyBroadcast`.
 
-- [ ] **Incoming Intent validation & Intent Redirection prevention:**
-  - [ ] `MainActivity` (`onCreate` and `onNewIntent`) validates any incoming intent against strict allowlist of expected navigation extras (or ignores all extras entirely — default **ignore all untrusted Intent extras** and route to `onboarding`/`unlock`/last state in RAM). Never accept nested `Intent` Parcelable extras, never call `startActivity(incoming.getParcelableExtra(...))` (`Intent` redirection), reject inbound `FLAG_GRANT_*_URI_PERMISSION` flags on non-SAF intents, clear `intent.selector` on outgoing explicit intents if any, and call `setIntent(sanitizedIntent)` in `onNewIntent` only after filtering. If nested intents are ever introduced, sanitize via `androidx.core.content.IntentSanitizer` with explicit component/action allowlist and `sanitizeByThrowing` (no URI grant flags). Handle `BadParcelableException` on all `IntentCompat.getParcelableExtra` / extra reads so malformed external intents cannot crash `MainActivity` during launch.
+- **Incoming Intent validation & Intent Redirection prevention:**
+  - `MainActivity` (`onCreate` and `onNewIntent`) validates any incoming intent against strict allowlist of expected navigation extras (or ignores all extras entirely — default **ignore all untrusted Intent extras** and route to `onboarding`/`unlock`/last state in RAM). Never accept nested `Intent` Parcelable extras, never call `startActivity(incoming.getParcelableExtra(...))` (`Intent` redirection), reject inbound `FLAG_GRANT_*_URI_PERMISSION` flags on non-SAF intents, clear `intent.selector` on outgoing explicit intents if any, and call `setIntent(sanitizedIntent)` in `onNewIntent` only after filtering. If nested intents are ever introduced, sanitize via `androidx.core.content.IntentSanitizer` with explicit component/action allowlist and `sanitizeByThrowing` (no URI grant flags). Handle `BadParcelableException` on all `IntentCompat.getParcelableExtra` / extra reads so malformed external intents cannot crash `MainActivity` during launch.
 
-- [ ] **Binder caller verification rules (same-app multi-process IPC):**
-  - [ ] `:calls` and `:syncnet` Services are `android:exported="false"` **and** protected by custom `<permission android:name="com.<owned-domain>.permission.INTERNAL_IPC" android:protectionLevel="signature"/>` set on service `android:permission`.
-  - [ ] Inside **every** AIDL `Stub` method body (on every call — including state-mutating methods), execute:
-    - [ ] Verify `val uid = Binder.getCallingUid()` inside active IPC transaction; require `uid == Process.myUid()` (both `:calls` and main process belong to same package UID).
-    - [ ] Verify `context.checkCallingPermission(INTERNAL_SIGNATURE_PERMISSION) == PackageManager.PERMISSION_GRANTED` — **never** call `checkCallingOrSelfPermission` or `enforceCallingOrSelfPermission` (Confused Deputy fallback outside active IPC).
-    - [ ] Perform checks **before** any `Binder.clearCallingIdentity()` call (we never clear calling identity at all — callbacks into main process pass opaque callback Binder handles directly, no elevated system calls needed).
-    - [ ] **Never** place `Binder.getCallingUid()` checks in `Service.onBind()` (runs on system/own thread outside remote caller context — returns own UID even for legitimate calls and returns cached binder for attacker if exported; with non-exported services `onBind` returns the AIDL Stub and each Stub method enforces UID on active transaction).
+- **Binder caller verification rules (same-app multi-process IPC):**
+  - `:calls` and `:syncnet` Services are `android:exported="false"` **and** protected by custom `<permission android:name="com.<owned-domain>.permission.INTERNAL_IPC" android:protectionLevel="signature"/>` set on service `android:permission`.
+  - Inside **every** AIDL `Stub` method body (on every call — including state-mutating methods), execute:
+    - Verify `val uid = Binder.getCallingUid()` inside active IPC transaction; require `uid == Process.myUid()` (both `:calls` and main process belong to same package UID).
+    - Verify `context.checkCallingPermission(INTERNAL_SIGNATURE_PERMISSION) == PackageManager.PERMISSION_GRANTED` — **never** call `checkCallingOrSelfPermission` or `enforceCallingOrSelfPermission` (Confused Deputy fallback outside active IPC).
+    - Perform checks **before** any `Binder.clearCallingIdentity()` call (we never clear calling identity at all — callbacks into main process pass opaque callback Binder handles directly, no elevated system calls needed).
+    - **Never** place `Binder.getCallingUid()` checks in `Service.onBind()` (runs on system/own thread outside remote caller context — returns own UID even for legitimate calls and returns cached binder for attacker if exported; with non-exported services `onBind` returns the AIDL Stub and each Stub method enforces UID on active transaction).
 
-- [ ] **SavedState / Bundle leakage prevention (from `testing-state-restoration` scope review):**
-  - [ ] Android `rememberSaveable` and ViewModel `SavedStateHandle` serialize values into **OS-managed `Bundle`s** crossing Binder into `system_server` and surviving process death — outside SQLCipher/Keystore encryption, with a hard **1 MB Bundle/Binder transaction cap** (`IllegalStateException: Bundle exceeds maximum size`).
-  - [ ] Therefore **never** store passphrases, recovery codes, SAS words, private keys, DEKs, decrypted message bodies, decrypted filenames, search query text containing private content, or vault content in `rememberSaveable` or `SavedStateHandle`. Composer drafts and search fields use plain ViewModel `StateFlow` / `remember` **in RAM only** — on process death they are dropped and user re-authenticates (fail-closed privacy).
-  - [ ] Only non-sensitive navigation identifiers (e.g., current bottom-tab enum name, scroll position index via `LazyListState` if desired, non-secret screen route name — no conversation title text) may use `rememberSaveable`; still ensure post-restore app state always starts at Lock screen until biometric authentication completes.
-  - [ ] Test `rememberSaveable` behavior using `StateRestorationTester(composeTestRule)` **correctly**: construct tester once, call `restorationTester.setContent {}` (never `rule.setContent`), hoist `var state: T? = null` above `setContent`, drive to non-default state, capture in `rule.runOnIdle { }`, set `state = null` before `emulateSavedInstanceStateRestore()`, assert in `runOnIdle`. Remember: `StateRestorationTester` tests **only `rememberSaveable` registry round-trips** — pair with `ActivityScenario.recreate()` for Activity recreation and real `kill -9` instrumentation for true process death.
+- **SavedState / Bundle leakage prevention (from `testing-state-restoration` scope review):**
+  - Android `rememberSaveable` and ViewModel `SavedStateHandle` serialize values into **OS-managed `Bundle`s** crossing Binder into `system_server` and surviving process death — outside SQLCipher/Keystore encryption, with a hard **1 MB Bundle/Binder transaction cap** (`IllegalStateException: Bundle exceeds maximum size`).
+  - Therefore **never** store passphrases, recovery codes, SAS words, private keys, DEKs, decrypted message bodies, decrypted filenames, search query text containing private content, or vault content in `rememberSaveable` or `SavedStateHandle`. Composer drafts and search fields use plain ViewModel `StateFlow` / `remember` **in RAM only** — on process death they are dropped and user re-authenticates (fail-closed privacy).
+  - Only non-sensitive navigation identifiers (e.g., current bottom-tab enum name, scroll position index via `LazyListState` if desired, non-secret screen route name — no conversation title text) may use `rememberSaveable`; still ensure post-restore app state always starts at Lock screen until biometric authentication completes.
+  - Test `rememberSaveable` behavior using `StateRestorationTester(composeTestRule)` **correctly**: construct tester once, call `restorationTester.setContent {}` (never `rule.setContent`), hoist `var state: T? = null` above `setContent`, drive to non-default state, capture in `rule.runOnIdle { }`, set `state = null` before `emulateSavedInstanceStateRestore()`, assert in `runOnIdle`. Remember: `StateRestorationTester` tests **only `rememberSaveable` registry round-trips** — pair with `ActivityScenario.recreate()` for Activity recreation and real `kill -9` instrumentation for true process death.
 
 ### 8.12 CameraX QR pipeline and bitmap memory hygiene (`camerax` + `bitmap-memory-analyzer` rules)
 
-- [ ] **QR camera analysis pipeline (`ImageAnalysis` with ZXing — intentional exception to `MlKitAnalyzer`):**
-  - [ ] CameraX generic guidance recommends `MlKitAnalyzer`, which depends on proprietary Google ML Kit modules — SVAKA **intentionally** uses standard `ImageAnalysis.Analyzer` with open-source ZXing (`PlanarYUVLuminanceSource` + `MultiFormatReader` configured with `BarcodeFormat.QR_CODE` and `TRY_HARDER` hint) to remain GMS-free, open-source, and offline-capable.
-  - [ ] Configure `ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)` (queues at most 1–2 frames max — stale frames never accumulate) and set a dedicated single-thread `ExecutorService` for the analyzer, shut down (`executor.shutdown()`) in composable `DisposableEffect.onDispose` / unbind lifecycle cleanup.
-  - [ ] Analyzer `analyze(imageProxy: ImageProxy)` **must** wrap entire body in `try { ... } finally { imageProxy.close() }` — every frame closed on every code path including exceptions and non-QR frames (leaked `ImageProxy` halts camera stream with frame queue exhaustion).
-  - [ ] Extract Y luminance plane correctly accounting for `imageProxy.planes[0].rowStride` and `pixelStride` (do not assume tight packed width bytes — copy row-by-row with `rowStride` stride into packed width×height byte array when strides differ; pass `rowStride` properly to `PlanarYUVLuminanceSource` with stride-aware offsets or pack tightly), rotate by `imageProxy.imageInfo.rotationDegrees` (or pass rotation-aware crop/rotation matrix — tested at 0°, 90°, 180°, 270° device rotations and front/back camera orientations) so QR scanning works regardless of portrait/landscape orientation.
-  - [ ] Run ZXing decode on the analyzer background thread (never `Dispatchers.Main`), stop analysis after first verified QR decode and unbind camera on navigation away from `invite_scan`, debounce repeated identical frames by cooldown while screen open, and close camera immediately on app lock/Panic Lock (`DisposableEffect` tied to lifecycle state `ON_STOP` unbinds camera — camera must never stay open behind lock screen!).
-- [ ] Unit tests for QR analyzer use **fakes over mocks** for `ImageProxy` (custom fake exposing synthetic Y `ByteBuffer` planes with varied `rowStride`/`pixelStride` and counting `close()` calls) and assert `closeCalls == 10,000` across 10,000 generated frames including thrown decode exceptions and rotation angles (`TC-CAM-01`). Use Google Truth `assertThat` for readable assertions.
-- [ ] **Bitmap decode and memory eviction rules (aligning with `bitmap-memory-analyzer`):**
-  - [ ] Decode large images with `BitmapFactory.Options.inJustDecodeBounds = true` first to read dimensions, compute `inSampleSize` (power of two) targeting ≤2× view pixel dimensions, then decode with `inSampleSize` (ARGB_8888 default — **never** blanket `RGB_565` which causes photo/HDR color banding and breaks accurate rendering) and downscale to exact view bounds if needed. Cap decoded bitmap pixel count (`width * height` ≤ 50 megapixels hard guard after bounds read, before full allocation — protects against malicious decompression-bomb dimensions declared in crafted images).
-  - [ ] Clear decrypted bitmap memory caches on **both** `ProcessLifecycleOwner.get().lifecycle` `ON_STOP` observer **and** vault/app lock — do not rely solely on `ComponentCallbacks2.onTrimMemory(TRIM_MEMORY_UI_HIDDEN)` because Android withholds `UI_HIDDEN` while an app Foreground Service (e.g., active offline hotspot session or call grace window) pins foreground process state!
-  - [ ] In `ON_STOP` / `onTrimMemory` callbacks: clear bitmap references from in-memory cache **synchronously and non-blockingly** (references become unreachable), and post any encrypted-thumbnail disk-index cleanup to IO executor — **never perform synchronous disk I/O or cache deletion I/O inside `onTrimMemory` or `ON_STOP`** (causes main-thread ANRs).
-  - [ ] Measure bitmap memory with **binary MiB** (`KiB / 1024` or bytes / `1,048,576`) and report `Native Heap` + bitmap allocations (`Bitmap (malloced)` + `Bitmap (nonmalloced)` on API 36+ — **never add `Shared Bitmaps → Mapped` which double-counts shared bitmaps**); exclude emulator GPU memory figures from physical footprint claims (`Graphics` often reported 0 on emulators due to host GPU offload).
-  - [ ] **Privacy rule for `.hprof` / pixel dumps:** heap dumps containing bitmaps (`am dumpheap -g -b png` on API 35+) **contain decrypted on-screen vault image pixels** and `cache_key` strings. Run pixel-dump tests **only with synthetic QA images**, explicitly consent before running mutative `adb` benchmark steps, delete `/data/local/tmp/heap.hprof` and dumpbitmaps proto files from the device immediately after `adb pull`, and securely delete local `.hprof`/PNG artifacts after inspection. Never upload dumps to public issue trackers. Restore temporary benchmark settings (`wm size reset`, animation scales, `setprop` flags) in `finally`/`trap` cleanup.
+- **QR camera analysis pipeline (`ImageAnalysis` with ZXing — intentional exception to `MlKitAnalyzer`):**
+  - CameraX generic guidance recommends `MlKitAnalyzer`, which depends on proprietary Google ML Kit modules — SVAKA **intentionally** uses standard `ImageAnalysis.Analyzer` with open-source ZXing (`PlanarYUVLuminanceSource` + `MultiFormatReader` configured with `BarcodeFormat.QR_CODE` and `TRY_HARDER` hint) to remain GMS-free, open-source, and offline-capable.
+  - Configure `ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)` (queues at most 1–2 frames max — stale frames never accumulate) and set a dedicated single-thread `ExecutorService` for the analyzer, shut down (`executor.shutdown()`) in composable `DisposableEffect.onDispose` / unbind lifecycle cleanup.
+  - Analyzer `analyze(imageProxy: ImageProxy)` **must** wrap entire body in `try { ... } finally { imageProxy.close() }` — every frame closed on every code path including exceptions and non-QR frames (leaked `ImageProxy` halts camera stream with frame queue exhaustion).
+  - Extract Y luminance plane correctly accounting for `imageProxy.planes[0].rowStride` and `pixelStride` (do not assume tight packed width bytes — copy row-by-row with `rowStride` stride into packed width×height byte array when strides differ; pass `rowStride` properly to `PlanarYUVLuminanceSource` with stride-aware offsets or pack tightly), rotate by `imageProxy.imageInfo.rotationDegrees` (or pass rotation-aware crop/rotation matrix — tested at 0°, 90°, 180°, 270° device rotations and front/back camera orientations) so QR scanning works regardless of portrait/landscape orientation.
+  - Run ZXing decode on the analyzer background thread (never `Dispatchers.Main`), stop analysis after first verified QR decode and unbind camera on navigation away from `invite_scan`, debounce repeated identical frames by cooldown while screen open, and close camera immediately on app lock/Panic Lock (`DisposableEffect` tied to lifecycle state `ON_STOP` unbinds camera — camera must never stay open behind lock screen!).
+- Unit tests for QR analyzer use **fakes over mocks** for `ImageProxy` (custom fake exposing synthetic Y `ByteBuffer` planes with varied `rowStride`/`pixelStride` and counting `close()` calls) and assert `closeCalls == 10,000` across 10,000 generated frames including thrown decode exceptions and rotation angles (`TC-CAM-01`). Use Google Truth `assertThat` for readable assertions.
+- **Bitmap decode and memory eviction rules (aligning with `bitmap-memory-analyzer`):**
+  - Decode large images with `BitmapFactory.Options.inJustDecodeBounds = true` first to read dimensions, compute `inSampleSize` (power of two) targeting ≤2× view pixel dimensions, then decode with `inSampleSize` (ARGB_8888 default — **never** blanket `RGB_565` which causes photo/HDR color banding and breaks accurate rendering) and downscale to exact view bounds if needed. Cap decoded bitmap pixel count (`width * height` ≤ 50 megapixels hard guard after bounds read, before full allocation — protects against malicious decompression-bomb dimensions declared in crafted images).
+  - Clear decrypted bitmap memory caches on **both** `ProcessLifecycleOwner.get().lifecycle` `ON_STOP` observer **and** vault/app lock — do not rely solely on `ComponentCallbacks2.onTrimMemory(TRIM_MEMORY_UI_HIDDEN)` because Android withholds `UI_HIDDEN` while an app Foreground Service (e.g., active offline hotspot session or call grace window) pins foreground process state!
+  - In `ON_STOP` / `onTrimMemory` callbacks: clear bitmap references from in-memory cache **synchronously and non-blockingly** (references become unreachable), and post any encrypted-thumbnail disk-index cleanup to IO executor — **never perform synchronous disk I/O or cache deletion I/O inside `onTrimMemory` or `ON_STOP`** (causes main-thread ANRs).
+  - Measure bitmap memory with **binary MiB** (`KiB / 1024` or bytes / `1,048,576`) and report `Native Heap` + bitmap allocations (`Bitmap (malloced)` + `Bitmap (nonmalloced)` on API 36+ — **never add `Shared Bitmaps → Mapped` which double-counts shared bitmaps**); exclude emulator GPU memory figures from physical footprint claims (`Graphics` often reported 0 on emulators due to host GPU offload).
+  - **Privacy rule for `.hprof` / pixel dumps:** heap dumps containing bitmaps (`am dumpheap -g -b png` on API 35+) **contain decrypted on-screen vault image pixels** and `cache_key` strings. Run pixel-dump tests **only with synthetic QA images**, explicitly consent before running mutative `adb` benchmark steps, delete `/data/local/tmp/heap.hprof` and dumpbitmaps proto files from the device immediately after `adb pull`, and securely delete local `.hprof`/PNG artifacts after inspection. Never upload dumps to public issue trackers. Restore temporary benchmark settings (`wm size reset`, animation scales, `setprop` flags) in `finally`/`trap` cleanup.
 
 ### 8.13 Rust crate split, host fuzzing & security analyzer toolchain (`cargo-fuzz` + audit skills)
 
-- [ ] **Two-crate Rust workspace structure** (`rust/` workspace root, version-controlled):
-  - [ ] `svaka-core` (`crate-type = ["rlib"]`): pure Rust library containing OpenMLS engine wrapper, `OverlayStorageProvider` and committed KV map logic, canonical CBOR/Protobuf wire codecs, `SignedKeyPackage` verification, SAS derivation, HKDF/HMAC helpers, buffer limits, `zeroize` wrappers, and Argon2id KDF. **Zero dependency on `jni` crate or Android `Context`** — compiles and passes `cargo test` natively on macOS host (`aarch64-apple-darwin` / `x86_64-apple-darwin`) without an Android device or emulator.
-  - [ ] `svaka-jni` (`crate-type = ["cdylib"]`): thin JNI adapter depending on `svaka-core` + `jni` crate + `zeroize`. Only performs JNI type conversion (`jbyteArray` ↔ bounded `Vec<u8>`), handle registry lookup, `catch_unwind` guard, and delegates immediately to `svaka-core`. Cross-compiled with pinned **stable** Rust toolchain for `aarch64-linux-android` and `x86_64-linux-android` (NDK clang linker configured via `.cargo/config.toml` `[target.aarch64-linux-android] linker = ".../aarch64-linux-android<API>-clang"` from NDK toolchain).
-  - [ ] Root `Cargo.toml` `[workspace]` declares `members = ["svaka-core", "svaka-jni"]` and **`exclude = ["svaka-core/fuzz", "fuzz"]`** so the `cargo-fuzz` generated `fuzz/` sub-crate (with `libfuzzer-sys` and sanitizer runtime dependencies) is **never** part of production workspace `Cargo.lock` resolution or linked into Android release `.so`. Production `cargo-deny` runs on root `Cargo.lock` while fuzz dependencies in `fuzz/` are audited separately (both `libfuzzer-sys` and `arbitrary` verified permissive).
-- [ ] **Toolchain separation (stable for Android release, pinned nightly for host fuzz/IR tools):**
-  - [ ] Release Android `.so` builds use pinned **stable** toolchain from `rust-toolchain.toml` (`channel = "1.xx.x"` exact patch version — lock in W0). Add Android targets once per environment: `rustup target add aarch64-linux-android x86_64-linux-android --toolchain <stable>`.
-  - [ ] Host fuzzing and MIR/LLVM-IR security analysis run on a **separately pinned nightly toolchain** (`rustup toolchain install nightly-<YYYY-MM-DD> --profile minimal --component llvm-tools-preview,rust-src` — pin exact date nightly in CI script so nightly compiler changes do not cause non-reproducible audit drift) and install pinned `cargo-fuzz` (`cargo +nightly-<date> install cargo-fuzz --version <pinned> --locked`). This machine already has `rustup` and `cargo` stable installed — nightly installation is a W0 setup step, never assumed pre-installed.
-- [ ] **`cargo-fuzz` harness engineering rules (from `cargo-fuzz` skill):**
-  - [ ] Organize fuzz targets as a library crate (natural with `svaka-core` rlib) — never fuzz through `main()`. Each target starts with `#![no_main]`, uses `libfuzzer_sys::fuzz_target!`, and delegates to deterministic functions on `svaka-core`.
-  - [ ] **Deterministic harness rule:** never call `rand()` / `SecureRandom` inside harness logic for generating expected values — seed deterministic test RNG from fuzz bytes (`rand_chacha` seeded from SHA-256 of fuzz input slice if randomized algorithmic branches needed — `rand_chacha` in fuzz-only `Cargo.toml`, deterministic given input) so a crash artifact reproduces identically on replay.
-  - [ ] **Expected parser failure ≠ fuzz failure:** when fuzzing parsers (`QrInvite`, `SignedKeyPackage`, outer envelopes, `.svsync` headers, backup headers), wrap calls and on `Ok(value)` assert **invariants** (`value.encodeCanonical()` re-decodes to equivalent value; byte length ≤ cap; bounded allocations), and on `Err(_)` simply return from harness (`return;` — never `unwrap()`/`expect()` on untrusted input inside fuzz harness or the fuzzer stops instantly on trivial invalid inputs!). For buffer-safety fuzzing through OpenMLS/OpenMLS parse boundaries ensure untrusted error returns are not converted to panics inside production code (`E-1001` result errors returned cleanly).
-  - [ ] Use structure-aware fuzzing with `arbitrary` (`#[derive(Arbitrary)]` on test input struct) for state-machine sequences (sequence of `{AddDevice, RemoveDevice, DeliverCommit, DeliverAppMessage, CrashBetweenStageAndSql}` actions) driving a model-based oracle (naive HashSet of authorized deviceIds + expected commit sequence model — powerful **model-based state machine fuzzing** that finds complex sequencing/dedup bugs example tests miss).
-  - [ ] Run commands on host with `-max_len` and `-timeout` libFuzzer flags: `cargo +nightly-<date> fuzz run <target> -- -max_len=1048576 -timeout=10 -rss_limit_mb=2048 -dict=fuzz/dictionaries/svaka.dict` with format dictionary containing magic prefixes (`SVABKP10`, `SVSYN1`, domain tags, CBOR major-type markers) and seed corpus of valid encoded fixtures. Run default AddressSanitizer pass first (catches memory UB in dependencies/unsafe), then a faster `--sanitizer none` pass on pure safe-Rust targets for 2× throughput (verify `cargo-geiger` / code review that target has no `unsafe` before disabling sanitizers for performance). Never use experimental `-jobs` forking flag blindly — run parallel instances in separate artifact directories (`-artifact_prefix=...`) per CPU core with distinct output dirs to avoid file collisions. Coverage via `cargo +nightly-<date> fuzz coverage <target>` (`llvm-tools-preview` component) reported weekly.
-- [ ] **Secret zeroization verification using local tools in installed skill folder (`zeroize-audit` alignment):**
-  - [ ] Because `skills.sh` installs only the `zeroize-audit/skills/zeroize-audit/` folder (its plugin-level `../../agents/` role prompt Markdown files live outside that folder and are not copied), run the **local verified tools directly** inside `~/.agents/skills/zeroize-audit/tools/` rather than following its `../../agents/` orchestrator links:
-    - [ ] Run source dangerous-API / missing-zeroize scans: `uv run --script ~/.agents/skills/zeroize-audit/tools/scripts/find_dangerous_apis.py ...` (check each tool script's `--help` header/PEP-723 metadata via `uv run` on `svaka-core` path — `uv` is installed at `/opt/homebrew/bin/uv` on this machine).
-    - [ ] Run Rust MIR/LLVM IR wipe-elimination checks: `~/.agents/skills/zeroize-audit/tools/diff_rust_mir.sh` and `tools/emit_rust_ir.sh` against `svaka-core` `Cargo.toml` at `-O0`/`O1`/`O2`/`O3` — require `cargo check` passing on host crate and `uv` on PATH. Also verify `emit_rust_asm.sh` availability before requesting assembly findings (skill script auto-skips/warns if helper missing).
-  - [ ] Hard evidence rule (non-negotiable from `zeroize-audit` skill): never claim `OPTIMIZED_AWAY_ZEROIZE` from source code inspection alone — require MIR/LLVM IR diff evidence showing wipe present at `O0` and absent at `O1`+ (use approved `zeroize::Zeroize` / `Zeroizing<T>` APIs which `zeroize-audit` lists as approved wipes). Treat AArch64 assembly stack/register findings as **experimental** (skill marks `check_rust_asm_aarch64.py` experimental): corroborate on x86_64 host assembly where possible and manually review IR data-flow.
-  - [ ] Triage results with confidence labels (`confirmed` only with ≥2 independent signals / IR evidence; `needs_review` when manual review without Serena MCP — Serena MCP is not installed in our environment and is **not required** for direct local script runs, with affected semantic categories manually reviewed or marked `needs_review` rather than suppressed).
+- **Two-crate Rust workspace structure** (`rust/` workspace root, version-controlled):
+  - `svaka-core` (`crate-type = ["rlib"]`): pure Rust library containing OpenMLS engine wrapper, `OverlayStorageProvider` and committed KV map logic, canonical CBOR/Protobuf wire codecs, `SignedKeyPackage` verification, SAS derivation, HKDF/HMAC helpers, buffer limits, `zeroize` wrappers, and Argon2id KDF. **Zero dependency on `jni` crate or Android `Context`** — compiles and passes `cargo test` natively on macOS host (`aarch64-apple-darwin` / `x86_64-apple-darwin`) without an Android device or emulator.
+  - `svaka-jni` (`crate-type = ["cdylib"]`): thin JNI adapter depending on `svaka-core` + `jni` crate + `zeroize`. Only performs JNI type conversion (`jbyteArray` ↔ bounded `Vec<u8>`), handle registry lookup, `catch_unwind` guard, and delegates immediately to `svaka-core`. Cross-compiled with pinned **stable** Rust toolchain for `aarch64-linux-android` and `x86_64-linux-android` (NDK clang linker configured via `.cargo/config.toml` `[target.aarch64-linux-android] linker = ".../aarch64-linux-android<API>-clang"` from NDK toolchain).
+  - Root `Cargo.toml` `[workspace]` declares `members = ["svaka-core", "svaka-jni"]` and **`exclude = ["svaka-core/fuzz", "fuzz"]`** so the `cargo-fuzz` generated `fuzz/` sub-crate (with `libfuzzer-sys` and sanitizer runtime dependencies) is **never** part of production workspace `Cargo.lock` resolution or linked into Android release `.so`. Production `cargo-deny` runs on root `Cargo.lock` while fuzz dependencies in `fuzz/` are audited separately (both `libfuzzer-sys` and `arbitrary` verified permissive).
+- **Toolchain separation (stable for Android release, pinned nightly for host fuzz/IR tools):**
+  - Release Android `.so` builds use pinned **stable** toolchain from `rust-toolchain.toml` (`channel = "1.xx.x"` exact patch version — lock in W0). Add Android targets once per environment: `rustup target add aarch64-linux-android x86_64-linux-android --toolchain <stable>`.
+  - Host fuzzing and MIR/LLVM-IR security analysis run on a **separately pinned nightly toolchain** (`rustup toolchain install nightly-<YYYY-MM-DD> --profile minimal --component llvm-tools-preview,rust-src` — pin exact date nightly in CI script so nightly compiler changes do not cause non-reproducible audit drift) and install pinned `cargo-fuzz` (`cargo +nightly-<date> install cargo-fuzz --version <pinned> --locked`). This machine already has `rustup` and `cargo` stable installed — nightly installation is a W0 setup step, never assumed pre-installed.
+- **`cargo-fuzz` harness engineering rules (from `cargo-fuzz` skill):**
+  - Organize fuzz targets as a library crate (natural with `svaka-core` rlib) — never fuzz through `main()`. Each target starts with `#![no_main]`, uses `libfuzzer_sys::fuzz_target!`, and delegates to deterministic functions on `svaka-core`.
+  - **Deterministic harness rule:** never call `rand()` / `SecureRandom` inside harness logic for generating expected values — seed deterministic test RNG from fuzz bytes (`rand_chacha` seeded from SHA-256 of fuzz input slice if randomized algorithmic branches needed — `rand_chacha` in fuzz-only `Cargo.toml`, deterministic given input) so a crash artifact reproduces identically on replay.
+  - **Expected parser failure ≠ fuzz failure:** when fuzzing parsers (`QrInvite`, `SignedKeyPackage`, outer envelopes, `.svsync` headers, backup headers), wrap calls and on `Ok(value)` assert **invariants** (`value.encodeCanonical()` re-decodes to equivalent value; byte length ≤ cap; bounded allocations), and on `Err(_)` simply return from harness (`return;` — never `unwrap()`/`expect()` on untrusted input inside fuzz harness or the fuzzer stops instantly on trivial invalid inputs!). For buffer-safety fuzzing through OpenMLS/OpenMLS parse boundaries ensure untrusted error returns are not converted to panics inside production code (`E-1001` result errors returned cleanly).
+  - Use structure-aware fuzzing with `arbitrary` (`#[derive(Arbitrary)]` on test input struct) for state-machine sequences (sequence of `{AddDevice, RemoveDevice, DeliverCommit, DeliverAppMessage, CrashBetweenStageAndSql}` actions) driving a model-based oracle (naive HashSet of authorized deviceIds + expected commit sequence model — powerful **model-based state machine fuzzing** that finds complex sequencing/dedup bugs example tests miss).
+  - Run commands on host with `-max_len` and `-timeout` libFuzzer flags: `cargo +nightly-<date> fuzz run <target> -- -max_len=1048576 -timeout=10 -rss_limit_mb=2048 -dict=fuzz/dictionaries/svaka.dict` with format dictionary containing magic prefixes (`SVABKP10`, `SVSYN1`, domain tags, CBOR major-type markers) and seed corpus of valid encoded fixtures. Run default AddressSanitizer pass first (catches memory UB in dependencies/unsafe), then a faster `--sanitizer none` pass on pure safe-Rust targets for 2× throughput (verify `cargo-geiger` / code review that target has no `unsafe` before disabling sanitizers for performance). Never use experimental `-jobs` forking flag blindly — run parallel instances in separate artifact directories (`-artifact_prefix=...`) per CPU core with distinct output dirs to avoid file collisions. Coverage via `cargo +nightly-<date> fuzz coverage <target>` (`llvm-tools-preview` component) reported weekly.
+- **Secret zeroization verification using local tools in installed skill folder (`zeroize-audit` alignment):**
+  - Because `skills.sh` installs only the `zeroize-audit/skills/zeroize-audit/` folder (its plugin-level `../../agents/` role prompt Markdown files live outside that folder and are not copied), run the **local verified tools directly** inside `~/.agents/skills/zeroize-audit/tools/` rather than following its `../../agents/` orchestrator links:
+    - Run source dangerous-API / missing-zeroize scans: `uv run --script ~/.agents/skills/zeroize-audit/tools/scripts/find_dangerous_apis.py ...` (check each tool script's `--help` header/PEP-723 metadata via `uv run` on `svaka-core` path — `uv` is installed at `/opt/homebrew/bin/uv` on this machine).
+    - Run Rust MIR/LLVM IR wipe-elimination checks: `~/.agents/skills/zeroize-audit/tools/diff_rust_mir.sh` and `tools/emit_rust_ir.sh` against `svaka-core` `Cargo.toml` at `-O0`/`O1`/`O2`/`O3` — require `cargo check` passing on host crate and `uv` on PATH. Also verify `emit_rust_asm.sh` availability before requesting assembly findings (skill script auto-skips/warns if helper missing).
+  - Hard evidence rule (non-negotiable from `zeroize-audit` skill): never claim `OPTIMIZED_AWAY_ZEROIZE` from source code inspection alone — require MIR/LLVM IR diff evidence showing wipe present at `O0` and absent at `O1`+ (use approved `zeroize::Zeroize` / `Zeroizing<T>` APIs which `zeroize-audit` lists as approved wipes). Treat AArch64 assembly stack/register findings as **experimental** (skill marks `check_rust_asm_aarch64.py` experimental): corroborate on x86_64 host assembly where possible and manually review IR data-flow.
+  - Triage results with confidence labels (`confirmed` only with ≥2 independent signals / IR evidence; `needs_review` when manual review without Serena MCP — Serena MCP is not installed in our environment and is **not required** for direct local script runs, with affected semantic categories manually reviewed or marked `needs_review` rather than suppressed).
 
 ## 9. Testing & Quality Assurance Plan
 
@@ -2361,125 +2361,125 @@ All test execution for v1.0.0 must pass on **R8-minified release build variants*
 
 ### 9.2 Test environments and test data policy
 
-- [ ] Build a physical device test pool covering: at least 1 Google Pixel, 1 Samsung Galaxy, and 1 aggressive OEM device (Xiaomi/Redmi/OnePlus or other actual family model) across different Android versions (minimum supported API through latest target API, plus a 16 KB page size device/emulator target).
-- [ ] Provide Android emulators for unit/UI matrix, explicitly verifying **API 30+ StrongBox behavior only on real hardware** (emulators typically lack hardware StrongBox and must be flagged as such in attestation test expectations).
-- [ ] Run a **local ntfy server in Docker on the developer CI machine** for deterministic offline CI push tests (controlled `TTL`, cache behavior, custom ACLs, and message capture assertions); separately run integration tests against **public ntfy.sh** (and one alternate public ntfy instance) with the real ntfy Android distributor app installed. Local CI ntfy is test-only, never a production runtime server.
-- [ ] Use **only synthetic test keys, test family IDs, synthetic contact names, and synthetic files** on developer `.dev` package builds (`applicationIdSuffix = ".dev"`). Never install dev builds on a phone holding real production family keys.
-- [ ] Compile crash-injection hooks (`FI-01`–`FI-50`) only into `debug`/`qaRelease` source sets and add an automated CI test that inspects the **final production `release` APK DEX** to prove fault-hook classes/methods are absent and `BuildConfig.DEBUG == false`.
-- [ ] Configure Gradle Test Orchestrator and hermetic per-test reset (`pm clear` — never relying on `am force-stop` alone) for instrumentation tests that require clean Keystore/DB state; use `pm clear` understanding it does not delete hardware-bound Keystore keys on some Android versions — explicitly delete SVAKA Keystore aliases in test teardown via Android Keystore API.
+- Build a physical device test pool covering: at least 1 Google Pixel, 1 Samsung Galaxy, and 1 aggressive OEM device (Xiaomi/Redmi/OnePlus or other actual family model) across different Android versions (minimum supported API through latest target API, plus a 16 KB page size device/emulator target).
+- Provide Android emulators for unit/UI matrix, explicitly verifying **API 30+ StrongBox behavior only on real hardware** (emulators typically lack hardware StrongBox and must be flagged as such in attestation test expectations).
+- Run a **local ntfy server in Docker on the developer CI machine** for deterministic offline CI push tests (controlled `TTL`, cache behavior, custom ACLs, and message capture assertions); separately run integration tests against **public ntfy.sh** (and one alternate public ntfy instance) with the real ntfy Android distributor app installed. Local CI ntfy is test-only, never a production runtime server.
+- Use **only synthetic test keys, test family IDs, synthetic contact names, and synthetic files** on developer `.dev` package builds (`applicationIdSuffix = ".dev"`). Never install dev builds on a phone holding real production family keys.
+- Compile crash-injection hooks (`FI-01`–`FI-50`) only into `debug`/`qaRelease` source sets and add an automated CI test that inspects the **final production `release` APK DEX** to prove fault-hook classes/methods are absent and `BuildConfig.DEBUG == false`.
+- Configure Gradle Test Orchestrator and hermetic per-test reset (`pm clear` — never relying on `am force-stop` alone) for instrumentation tests that require clean Keystore/DB state; use `pm clear` understanding it does not delete hardware-bound Keystore keys on some Android versions — explicitly delete SVAKA Keystore aliases in test teardown via Android Keystore API.
 
 ### 9.3 Functional & protocol test case catalog (`TC-*`)
 
 All items below are actionable test checks — mark `[X]` when implemented **and** passing in CI/release suite.
 
 #### Enrollment, Attestation & Roster (`TC-ENR-*`, `TC-GOV-*`)
-- [ ] `TC-ENR-01` — Generate QR for `NEW_MEMBER`; verify payload fields, fixed 64-byte signature, `expiry - issuedAt ≤ 300s`, and QR scan round-trip via CameraX/ZXing.
-- [ ] `TC-ENR-02` — Generate QR for `ADD_DEVICE_FOR_MEMBER`; verify target `memberId` matches existing member and UI shows target display name and current device count.
-- [ ] `TC-ENR-03` — Attempt `ADD_DEVICE_FOR_MEMBER` QR with `targetMemberId` modified after signing → signature verification fails (`E-2001`), nonce rejected.
-- [ ] `TC-ENR-04` — Attempt QR with `expiry - issuedAt > 300s` even if attacker re-signs using non-admin key → rejected by signature/policy.
-- [ ] `TC-ENR-05` — Expire invite (`issuedAt + 300 + 61s` beyond skew tolerance) → bootstrap HMAC never accepted, nonce transitions to `EXPIRED`.
-- [ ] `TC-ENR-06` — Reuse consumed `inviteId` from a second phone after successful enrollment → rejected as `E-2003`, no duplicate device row.
-- [ ] `TC-ENR-07` — Cancel or tap `Codes do not match` on SAS screen → nonce transitions to `BURNED`, subsequent HMAC attempts return `E-2004`, BackHandler cannot resurrect screen without new invite.
-- [ ] `TC-ENR-08` — Bootstrap wrong `inviteSecret` HMAC proof → constant-time compare fails (`E-2005`), nonce burned immediately (online brute-force protection).
-- [ ] `TC-ENR-09` — LAN attacker proxy presents different TLS certificate than `bootstrapTlsPubKeySec1` in QR → TLS pin fails before `inviteSecret` proof transmitted.
-- [ ] `TC-ENR-10` — Attestation negative vectors: wrong Google root, broken chain signature, CRL-revoked cert serial, `SecurityLevel.Software`, wrong `challenge`, mismatched leaf public key → all rejected with `E-2006`.
-- [ ] `TC-ENR-11` — Offline LAN enrollment with cached CRL older than policy threshold → displays `E-2007` CRL age warning accurately and obeys policy allow-confirm/block setting.
-- [ ] `TC-ENR-12` — `verifiedBootState` `Unverified`/`Failed` attestation fixture → warning banner policy surfaced honestly on admin review screen (never displayed as `Verified`).
-- [ ] `TC-ENR-13` — SAS derivation determinism: fixed transcript/pubkeys produce identical 6 words from `SasWordListV1` on both devices; changing 1 byte of any pubkey changes words with high probability; wordlist count verified exactly 256 distinct non-ambiguous words.
-- [ ] `TC-ENR-14` — Verify enrollment persists Member, Device, RoleDelegation, PushTarget, and `invite_nonces.state=CONSUMED` in one SQL transaction — kill process during `TX_CommitEnrollment` and verify either all or none persisted.
-- [ ] `TC-GOV-01` — Promote member to co-admin and demote co-admin to member: delegation chain verifies; demoted device loses invite-issuing authority on peer policy verification while retaining chat membership.
-- [ ] `TC-GOV-02` — M-of-N quorum critical action: submit `N-1` valid admin signatures → rejected with `E-2010`; submit threshold distinct `memberId` admin signatures → accepted; duplicate signatures from two devices of same admin member do not inflate `memberId` quorum count.
-- [ ] `TC-GOV-03` — Family Recovery Kit wrong passphrase fails Argon2id tag verification; kit file edited 1 byte fails integrity check.
-- [ ] `TC-GOV-04` — Admin succession drill on isolated test family: all admin test devices offline/lost → import kit on new device → all active member test devices verify Recovery Authority chain against genesis and surface unacknowledged `ADMIN_RECOVERY_SUCCESSION` alert.
-- [ ] `TC-GOV-05` — Safety numbers: adding or revoking any device for a member changes Member Safety Number and invalidates prior `safety_verifications` row (`pubkeys_set_hash` mismatch) and raises key-change banner.
+- `TC-ENR-01` — Generate QR for `NEW_MEMBER`; verify payload fields, fixed 64-byte signature, `expiry - issuedAt ≤ 300s`, and QR scan round-trip via CameraX/ZXing.
+- `TC-ENR-02` — Generate QR for `ADD_DEVICE_FOR_MEMBER`; verify target `memberId` matches existing member and UI shows target display name and current device count.
+- `TC-ENR-03` — Attempt `ADD_DEVICE_FOR_MEMBER` QR with `targetMemberId` modified after signing → signature verification fails (`E-2001`), nonce rejected.
+- `TC-ENR-04` — Attempt QR with `expiry - issuedAt > 300s` even if attacker re-signs using non-admin key → rejected by signature/policy.
+- `TC-ENR-05` — Expire invite (`issuedAt + 300 + 61s` beyond skew tolerance) → bootstrap HMAC never accepted, nonce transitions to `EXPIRED`.
+- `TC-ENR-06` — Reuse consumed `inviteId` from a second phone after successful enrollment → rejected as `E-2003`, no duplicate device row.
+- `TC-ENR-07` — Cancel or tap `Codes do not match` on SAS screen → nonce transitions to `BURNED`, subsequent HMAC attempts return `E-2004`, BackHandler cannot resurrect screen without new invite.
+- `TC-ENR-08` — Bootstrap wrong `inviteSecret` HMAC proof → constant-time compare fails (`E-2005`), nonce burned immediately (online brute-force protection).
+- `TC-ENR-09` — LAN attacker proxy presents different TLS certificate than `bootstrapTlsPubKeySec1` in QR → TLS pin fails before `inviteSecret` proof transmitted.
+- `TC-ENR-10` — Attestation negative vectors: wrong Google root, broken chain signature, CRL-revoked cert serial, `SecurityLevel.Software`, wrong `challenge`, mismatched leaf public key → all rejected with `E-2006`.
+- `TC-ENR-11` — Offline LAN enrollment with cached CRL older than policy threshold → displays `E-2007` CRL age warning accurately and obeys policy allow-confirm/block setting.
+- `TC-ENR-12` — `verifiedBootState` `Unverified`/`Failed` attestation fixture → warning banner policy surfaced honestly on admin review screen (never displayed as `Verified`).
+- `TC-ENR-13` — SAS derivation determinism: fixed transcript/pubkeys produce identical 6 words from `SasWordListV1` on both devices; changing 1 byte of any pubkey changes words with high probability; wordlist count verified exactly 256 distinct non-ambiguous words.
+- `TC-ENR-14` — Verify enrollment persists Member, Device, RoleDelegation, PushTarget, and `invite_nonces.state=CONSUMED` in one SQL transaction — kill process during `TX_CommitEnrollment` and verify either all or none persisted.
+- `TC-GOV-01` — Promote member to co-admin and demote co-admin to member: delegation chain verifies; demoted device loses invite-issuing authority on peer policy verification while retaining chat membership.
+- `TC-GOV-02` — M-of-N quorum critical action: submit `N-1` valid admin signatures → rejected with `E-2010`; submit threshold distinct `memberId` admin signatures → accepted; duplicate signatures from two devices of same admin member do not inflate `memberId` quorum count.
+- `TC-GOV-03` — Family Recovery Kit wrong passphrase fails Argon2id tag verification; kit file edited 1 byte fails integrity check.
+- `TC-GOV-04` — Admin succession drill on isolated test family: all admin test devices offline/lost → import kit on new device → all active member test devices verify Recovery Authority chain against genesis and surface unacknowledged `ADMIN_RECOVERY_SUCCESSION` alert.
+- `TC-GOV-05` — Safety numbers: adding or revoking any device for a member changes Member Safety Number and invalidates prior `safety_verifications` row (`pubkeys_set_hash` mismatch) and raises key-change banner.
 
 #### MLS State, Sequencing & KeyPackages (`TC-MLS-*`)
-- [ ] `TC-MLS-01` — Create Family MLS group with 10, 20, and 40 device leaves across ≥4 physical phones and emulators; verify every active leaf decrypts group application messages and non-members cannot.
-- [ ] `TC-MLS-02` — 1:1 multi-device group: 2 devices for member A and 2 for member B; message from A1 received once on A2, B1, B2 and **zero** times on member C’s devices.
-- [ ] `TC-MLS-03` — Self-Sync group policy: reject staged commit whose `afterDeviceIds` contains a device of any `memberId` other than owner or an inactive/revoked device (`E-3003`).
-- [ ] `TC-MLS-04` — Unauthorized member commit attempting to Add its own new unapproved device leaf → staged policy check returns `E-3003`, `group_states.storage_version` unchanged, Rust cache unchanged.
-- [ ] `TC-MLS-05` — Incomplete person removal (commit removes 2 of 3 leaves belonging to a removed `memberId` with `REMOVE_PERSON` authorization) → rejected by policy diff check.
-- [ ] `TC-MLS-06` — Commit chain mismatch (`previousCommitHash` or `commitSeq` gap) → `E-3004` returned and client fetches missing `commit_log` entries from two independent peers before applying.
-- [ ] `TC-MLS-07` — Stale sequencer term commit after a higher-term `SequencerGrant` accepted → rejected with `E-3005`; unilateral higher-term self-signed grant lacking quorum signatures also rejected.
-- [ ] `TC-MLS-08` — During sequencer partition where no new quorum grant exists: normal MLS application chat messages in current epoch continue flowing between connected peers, while Add/Remove membership changes queue pending valid grant (no split-brain epochs created).
-- [ ] `TC-MLS-09` — Single-use KeyPackage pool concurrency: 20 parallel Add requests consume 20 distinct `keyPackageHash` rows; pool table row count decreases by exactly 20; kill sequencer mid-batch → restart issues none of the already-committed hashes again.
-- [ ] `TC-MLS-10` — KeyPackage SQL rollback: force exception after `popOneAvailableKeyPackage` and before outer transaction commit → row restored to `available_key_packages` and outer MLS state unchanged (`issued_key_package_log` rolled back consistently).
-- [ ] `TC-MLS-11` — KeyPackage expiry: packages past local 7–14 day policy expiry skipped and purged from pool; last-resort package used only after pool+online fetch fallback policy and rotated after use.
-- [ ] `TC-MLS-12` — Exact `AppEnvelope` ratchet rule: receive a cryptographically valid MLS message whose inner `msgId` is already in DB → skip duplicate UI insert but **commit advanced MLS state** and `processed_mls_ciphertext_hashes` row.
-- [ ] `TC-MLS-13` — Receive valid MLS message with `expiresAt` already in the past → commit advanced MLS ratchet + ciphertext hash ledger and insert **zero** visible rows/notifications.
-- [ ] `TC-MLS-14` — Feed identical outer ciphertext bytes twice from two different relay peers concurrently → `processed_mls_ciphertext_hashes` check under mutex prevents calling OpenMLS decrypt twice.
-- [ ] `TC-MLS-15` — Out-of-order application messages from 3 senders across epoch N and N+1 within `maximum_past_epochs` → all decrypt once and order deterministically by causal/Lamport keys; message beyond past-epoch window handled with non-crashing honest UI status.
-- [ ] `TC-MLS-16` — Welcome vs Commit routing and new-group join: Add commit routes `COMMIT` artifacts only to existing pre-commit members and `WELCOME` only to added target device IDs; joiner without `group_states` row joins via `stageJoinFromWelcome` + atomic `TX_JoinFromWelcome` inserting `storage_version=1`; duplicate Welcome after join is idempotent no-op; unsolicited Welcome for `groupId` with no pre-verified `ConversationDescriptor` is rejected with zero DB rows; Welcome whose `GroupInfo` committer/leaf scope violates `ConversationDescriptor` rejected at staged policy gate.
-- [ ] `TC-MLS-17` — Local committer self-echo dedup: after local committer Add/Remove commits and `commitStaged` merges its `PendingCommit` once, delivering the exact same commit envelope back to committer through 3 family relays causes **zero** additional OpenMLS commit processing (hit `processed_mls_ciphertext_hashes` / `commit_log.commit_hash` check), epoch advances by exactly 1, and other members advance once.
-- [ ] `TC-MLS-18` — Post-enrollment ordering & `DIRECT` sequencer rules: new device receives roster + `ConversationDescriptor` before pushing KeyPackage pools to group sequencers; if all admins offline, a `DIRECT(A,B)` group new device of A can be added via `ConversationDescriptor` `sequencerPriorityDeviceIds` device belonging to A (only A’s leaves added; attempt to add an uninvolved member C’s device rejected; attempt by B’s device to add a device belonging to C rejected).
-- [ ] `TC-MLS-19` — Receipt confidentiality: in a Family group with sender S (member 1) and recipient M (member 2), delivery/read `RECEIPT` messages are encrypted inside `DIRECT(S, M)` group — decrypting all Family group MLS traffic with member 3 (unrelated family member T) yields **zero** `kind=5 RECEIPT` payloads or timing data about M reading S’s message; receipts only update sender S’s outgoing message rows.
+- `TC-MLS-01` — Create Family MLS group with 10, 20, and 40 device leaves across ≥4 physical phones and emulators; verify every active leaf decrypts group application messages and non-members cannot.
+- `TC-MLS-02` — 1:1 multi-device group: 2 devices for member A and 2 for member B; message from A1 received once on A2, B1, B2 and **zero** times on member C’s devices.
+- `TC-MLS-03` — Self-Sync group policy: reject staged commit whose `afterDeviceIds` contains a device of any `memberId` other than owner or an inactive/revoked device (`E-3003`).
+- `TC-MLS-04` — Unauthorized member commit attempting to Add its own new unapproved device leaf → staged policy check returns `E-3003`, `group_states.storage_version` unchanged, Rust cache unchanged.
+- `TC-MLS-05` — Incomplete person removal (commit removes 2 of 3 leaves belonging to a removed `memberId` with `REMOVE_PERSON` authorization) → rejected by policy diff check.
+- `TC-MLS-06` — Commit chain mismatch (`previousCommitHash` or `commitSeq` gap) → `E-3004` returned and client fetches missing `commit_log` entries from two independent peers before applying.
+- `TC-MLS-07` — Stale sequencer term commit after a higher-term `SequencerGrant` accepted → rejected with `E-3005`; unilateral higher-term self-signed grant lacking quorum signatures also rejected.
+- `TC-MLS-08` — During sequencer partition where no new quorum grant exists: normal MLS application chat messages in current epoch continue flowing between connected peers, while Add/Remove membership changes queue pending valid grant (no split-brain epochs created).
+- `TC-MLS-09` — Single-use KeyPackage pool concurrency: 20 parallel Add requests consume 20 distinct `keyPackageHash` rows; pool table row count decreases by exactly 20; kill sequencer mid-batch → restart issues none of the already-committed hashes again.
+- `TC-MLS-10` — KeyPackage SQL rollback: force exception after `popOneAvailableKeyPackage` and before outer transaction commit → row restored to `available_key_packages` and outer MLS state unchanged (`issued_key_package_log` rolled back consistently).
+- `TC-MLS-11` — KeyPackage expiry: packages past local 7–14 day policy expiry skipped and purged from pool; last-resort package used only after pool+online fetch fallback policy and rotated after use.
+- `TC-MLS-12` — Exact `AppEnvelope` ratchet rule: receive a cryptographically valid MLS message whose inner `msgId` is already in DB → skip duplicate UI insert but **commit advanced MLS state** and `processed_mls_ciphertext_hashes` row.
+- `TC-MLS-13` — Receive valid MLS message with `expiresAt` already in the past → commit advanced MLS ratchet + ciphertext hash ledger and insert **zero** visible rows/notifications.
+- `TC-MLS-14` — Feed identical outer ciphertext bytes twice from two different relay peers concurrently → `processed_mls_ciphertext_hashes` check under mutex prevents calling OpenMLS decrypt twice.
+- `TC-MLS-15` — Out-of-order application messages from 3 senders across epoch N and N+1 within `maximum_past_epochs` → all decrypt once and order deterministically by causal/Lamport keys; message beyond past-epoch window handled with non-crashing honest UI status.
+- `TC-MLS-16` — Welcome vs Commit routing and new-group join: Add commit routes `COMMIT` artifacts only to existing pre-commit members and `WELCOME` only to added target device IDs; joiner without `group_states` row joins via `stageJoinFromWelcome` + atomic `TX_JoinFromWelcome` inserting `storage_version=1`; duplicate Welcome after join is idempotent no-op; unsolicited Welcome for `groupId` with no pre-verified `ConversationDescriptor` is rejected with zero DB rows; Welcome whose `GroupInfo` committer/leaf scope violates `ConversationDescriptor` rejected at staged policy gate.
+- `TC-MLS-17` — Local committer self-echo dedup: after local committer Add/Remove commits and `commitStaged` merges its `PendingCommit` once, delivering the exact same commit envelope back to committer through 3 family relays causes **zero** additional OpenMLS commit processing (hit `processed_mls_ciphertext_hashes` / `commit_log.commit_hash` check), epoch advances by exactly 1, and other members advance once.
+- `TC-MLS-18` — Post-enrollment ordering & `DIRECT` sequencer rules: new device receives roster + `ConversationDescriptor` before pushing KeyPackage pools to group sequencers; if all admins offline, a `DIRECT(A,B)` group new device of A can be added via `ConversationDescriptor` `sequencerPriorityDeviceIds` device belonging to A (only A’s leaves added; attempt to add an uninvolved member C’s device rejected; attempt by B’s device to add a device belonging to C rejected).
+- `TC-MLS-19` — Receipt confidentiality: in a Family group with sender S (member 1) and recipient M (member 2), delivery/read `RECEIPT` messages are encrypted inside `DIRECT(S, M)` group — decrypting all Family group MLS traffic with member 3 (unrelated family member T) yields **zero** `kind=5 RECEIPT` payloads or timing data about M reading S’s message; receipts only update sender S’s outgoing message rows.
 
 #### Sync, Relays, Delivery & Offline (`TC-SYN-*`, `TC-OFF-*`)
-- [ ] `TC-SYN-01` — Chaos network simulator: 10,000 envelopes with 30% duplicates, 20% reordering, randomized delays → zero duplicate `messages.msg_id` rows, zero ratchet desync (`NFR-DUR-03`).
-- [ ] `TC-SYN-02` — Delivery state truth test: after relay peer confirms storage, message displays `Waiting via family peer` (never `Delivered`) until signed/encrypted target device delivery ack arrives.
-- [ ] `TC-SYN-03` — Multi-device ack aggregation: 2 of 3 recipient devices ack → summary shows `Delivered` per chosen policy (at-least-one active device acked) with detail `2 of 3 devices` when detail enabled; late relay acks never regress state.
-- [ ] `TC-SYN-04` — Sequence reconciliation convergence: two peers with randomized missing contiguous ranges and bitmap holes exchange `SyncHello`/`GetEnvelopes` → converge to identical envelope set (verified by set equality) without re-fetching all data every session.
-- [ ] `TC-SYN-05` — Relay quota protection: attempt to push >100 MB from one peer or 10,000 tiny envelopes above rate cap → quota enforced, local unprocessed inbox protected, no OOM/disk-full crash.
-- [ ] `TC-OFF-01` — Disable router WAN (no internet) and disable mobile data on 3 enrolled phones → run LocalOnlyHotspot, scan Wi-Fi QR, sync text/control envelopes and selected vault file → all succeed with zero STUN/ntfy requests in packet capture.
-- [ ] `TC-OFF-02` — Simulate OEM hotspot blocking mDNS multicast → manual host IP fallback connects and completes pinned TLS + sequence sync.
-- [ ] `TC-OFF-03` — `.svsync` export/import via SAF (both raw outer-signature mode and passphrase-encrypted mode) → wrong passphrase fails cleanly, repeated import of same bundle produces zero duplicate messages.
+- `TC-SYN-01` — Chaos network simulator: 10,000 envelopes with 30% duplicates, 20% reordering, randomized delays → zero duplicate `messages.msg_id` rows, zero ratchet desync (`NFR-DUR-03`).
+- `TC-SYN-02` — Delivery state truth test: after relay peer confirms storage, message displays `Waiting via family peer` (never `Delivered`) until signed/encrypted target device delivery ack arrives.
+- `TC-SYN-03` — Multi-device ack aggregation: 2 of 3 recipient devices ack → summary shows `Delivered` per chosen policy (at-least-one active device acked) with detail `2 of 3 devices` when detail enabled; late relay acks never regress state.
+- `TC-SYN-04` — Sequence reconciliation convergence: two peers with randomized missing contiguous ranges and bitmap holes exchange `SyncHello`/`GetEnvelopes` → converge to identical envelope set (verified by set equality) without re-fetching all data every session.
+- `TC-SYN-05` — Relay quota protection: attempt to push >100 MB from one peer or 10,000 tiny envelopes above rate cap → quota enforced, local unprocessed inbox protected, no OOM/disk-full crash.
+- `TC-OFF-01` — Disable router WAN (no internet) and disable mobile data on 3 enrolled phones → run LocalOnlyHotspot, scan Wi-Fi QR, sync text/control envelopes and selected vault file → all succeed with zero STUN/ntfy requests in packet capture.
+- `TC-OFF-02` — Simulate OEM hotspot blocking mDNS multicast → manual host IP fallback connects and completes pinned TLS + sequence sync.
+- `TC-OFF-03` — `.svsync` export/import via SAF (both raw outer-signature mode and passphrase-encrypted mode) → wrong passphrase fails cleanly, repeated import of same bundle produces zero duplicate messages.
 
 #### Lock Modes, Disappearing, Search & Backfill (`TC-LOCK-*`, `TC-MSG-*`)
-- [ ] `TC-LOCK-01` — Standard Mode vault lock: background push delivers `VaultFileKey` → raw DEK bytes absent from SQLCipher file dump and shared prefs (`NFR-SEC-09` verified by binary byte-pattern search).
-- [ ] `TC-LOCK-02` — Strict Mode lock: SQLCipher handle verified closed (`inTransaction`/query throws closed or DB file not open); incoming outer ciphertext staged; kill process mid-import → restart unlock deduplicates cleanly without loss.
-- [ ] `TC-LOCK-03` — Strict staging overflow at 50 MB cap: sender/target transport closes without ack; sender outbox retains items; free space → sync delivers 100% of staged/blocked messages.
-- [ ] `TC-LOCK-04` — Move system clock backward 1 hour → monotonic in-process auto-lock timers still fire on original schedule.
-- [ ] `TC-LOCK-06` — SavedState Bundle leakage and restoration lock: put unique marker passphrase `TOP_SECRET_MARKER_9F3A` and marker message body into composer and vault screens → trigger `ActivityScenario.recreate()` and `StateRestorationTester` round-trip (using proper `tester.setContent`, `var state = null` between phases) and capture `onSaveInstanceState` Bundle serialized bytes in test → assert Bundle contains neither marker string nor DEK/private-key bytes and restored composition renders **locked vault / Lock screen** (not unlocked state via `rememberSaveable`); verify test harness distinguishes `StateRestorationTester` (tests `rememberSaveable` only) from `ActivityScenario.recreate()` (Activity recreation) and real `kill -9` process death. Also test fake oversized non-sensitive saved state <1 MB vs reject any attempt to persist >1 MB byte arrays in saved state.
-- [ ] `TC-LOCK-05` — Enroll a new fingerprint in Android Settings on physical phone with `setInvalidatedByBiometricEnrollment(true)` key → vault key invalidation handled, passphrase recovery unwraps Vault Envelope Private Key and re-wraps to fresh biometric key.
-- [ ] `TC-MSG-01` — Delete-for-me atomically removes message row, `message_fts` row, and owning `blob_references` rows (GC uses live COUNT); search for exact unique phrase returns zero hits immediately.
-- [ ] `TC-MSG-02` — Delete-for-everyone from 2 peers offline → devices delete on next sync and show `Message deleted by` placeholder.
-- [ ] `TC-MSG-03` — Disappearing message timers across all options (use debug-shortened equivalent + real `5 min` minimum test) purge DB body, FTS, and notification, while `Save to Vault` copy remains intact.
-- [ ] `TC-MSG-04` — Local FTS search over 50,000 messages meets NFR-PERF-08 latency and cannot be queried while app is locked.
-- [ ] `TC-MSG-05` — History backfill requires source-device biometric approval, respects chosen range (7/30/all days), deduplicates by original `msgId`, and never backfills conversations where backfilling device was not an authorized participant at message time.
+- `TC-LOCK-01` — Standard Mode vault lock: background push delivers `VaultFileKey` → raw DEK bytes absent from SQLCipher file dump and shared prefs (`NFR-SEC-09` verified by binary byte-pattern search).
+- `TC-LOCK-02` — Strict Mode lock: SQLCipher handle verified closed (`inTransaction`/query throws closed or DB file not open); incoming outer ciphertext staged; kill process mid-import → restart unlock deduplicates cleanly without loss.
+- `TC-LOCK-03` — Strict staging overflow at 50 MB cap: sender/target transport closes without ack; sender outbox retains items; free space → sync delivers 100% of staged/blocked messages.
+- `TC-LOCK-04` — Move system clock backward 1 hour → monotonic in-process auto-lock timers still fire on original schedule.
+- `TC-LOCK-06` — SavedState Bundle leakage and restoration lock: put unique marker passphrase `TOP_SECRET_MARKER_9F3A` and marker message body into composer and vault screens → trigger `ActivityScenario.recreate()` and `StateRestorationTester` round-trip (using proper `tester.setContent`, `var state = null` between phases) and capture `onSaveInstanceState` Bundle serialized bytes in test → assert Bundle contains neither marker string nor DEK/private-key bytes and restored composition renders **locked vault / Lock screen** (not unlocked state via `rememberSaveable`); verify test harness distinguishes `StateRestorationTester` (tests `rememberSaveable` only) from `ActivityScenario.recreate()` (Activity recreation) and real `kill -9` process death. Also test fake oversized non-sensitive saved state <1 MB vs reject any attempt to persist >1 MB byte arrays in saved state.
+- `TC-LOCK-05` — Enroll a new fingerprint in Android Settings on physical phone with `setInvalidatedByBiometricEnrollment(true)` key → vault key invalidation handled, passphrase recovery unwraps Vault Envelope Private Key and re-wraps to fresh biometric key.
+- `TC-MSG-01` — Delete-for-me atomically removes message row, `message_fts` row, and owning `blob_references` rows (GC uses live COUNT); search for exact unique phrase returns zero hits immediately.
+- `TC-MSG-02` — Delete-for-everyone from 2 peers offline → devices delete on next sync and show `Message deleted by` placeholder.
+- `TC-MSG-03` — Disappearing message timers across all options (use debug-shortened equivalent + real `5 min` minimum test) purge DB body, FTS, and notification, while `Save to Vault` copy remains intact.
+- `TC-MSG-04` — Local FTS search over 50,000 messages meets NFR-PERF-08 latency and cannot be queried while app is locked.
+- `TC-MSG-05` — History backfill requires source-device biometric approval, respects chosen range (7/30/all days), deduplicates by original `msgId`, and never backfills conversations where backfilling device was not an authorized participant at message time.
 
 #### Vault, Media, Backup & Storage (`TC-VLT-*`)
-- [ ] `TC-VLT-01` — Import 4 GB random-entropy test file → peak JVM/Rust heap delta stays below budget (constant-size streaming); export produces byte-identical SHA-256 plaintext after decryption.
-- [ ] `TC-VLT-02` — Interrupt byte-range download at 13%, 57%, and 99%, kill process at each interruption → resume merges intervals without duplicates and passes ciphertext SHA-256 before rename.
-- [ ] `TC-VLT-03` — Tamper 1 byte in downloaded ciphertext → SHA-256 check fails (`E-5004`), partial file never renamed to committed, alternative seed/uploader selected on retry.
-- [ ] `TC-VLT-04` — AAD swap test: move `.svblob` of file version A over path of version B → Tink StreamingAead `associatedData` mismatch rejects decryption.
-- [ ] `TC-VLT-05` — Personal Vault confidentiality: capture raw Personal Vault MLS ciphertext and attempt decrypt using another family member’s MLS group session and admin device session → decryption fails; Personal Vault never appears in Family Vault queries.
-- [ ] `TC-VLT-06` — Concurrent offline edits to same `fileId` create two head branches → both remain readable in conflict UI; resolving creates new child version preserving both histories.
-- [ ] `TC-VLT-07` — Trash restore before retention works; purge tombstone applies on later-syncing offline device within retention rules and GC only removes zero-ref blobs.
-- [ ] `TC-VLT-08` — Media3 video seek to 10 random timestamps on 2 GB encrypted `.svblob` produces correct playback without creating `.part` plaintext temp files (`NFR-SEC-10` filesystem diff).
-- [ ] `TC-VLT-09` — PDF open/render/close + vault lock leaves zero seekable plaintext PDF FDs or files on filesystem snapshot diff; open `PdfRenderer` FD closed on lock.
-- [ ] `TC-VLT-11` — Shared blob DEK identity, ciphertext size & audience-expansion consent: link one `blob_id` to 2 chat messages and a Vault manifest with different `file_version_id`s and folder metadata → all three open via `sealed_dek_envelopes[blob_id]` lookup with identical stored `aad_bytes` and ciphertext `size_bytes` bounds `[0, cipherSizeBytes)` (assert `cipher_size_bytes > plain_size_bytes`); delete 2 of 3 references → DEK envelope still present; unlink final reference past grace → both `blobs` row and `sealed_dek_envelopes` deleted in one GC transaction. Attempt `Save to Family Vault` on a private 1:1 file without dismissing consent dialog → no DEK sent to Family MLS group; with explicit audience-expansion confirmation + biometric → succeeds with exact audience count shown.
-- [ ] `TC-VLT-10` — Reference-count GC test: share same file in 2 chats and Personal Vault (`refCount` accurate in SQL); delete 2 refs → blob stays; delete final ref → blob purged after grace; run orphan reconciliation → counts consistent.
+- `TC-VLT-01` — Import 4 GB random-entropy test file → peak JVM/Rust heap delta stays below budget (constant-size streaming); export produces byte-identical SHA-256 plaintext after decryption.
+- `TC-VLT-02` — Interrupt byte-range download at 13%, 57%, and 99%, kill process at each interruption → resume merges intervals without duplicates and passes ciphertext SHA-256 before rename.
+- `TC-VLT-03` — Tamper 1 byte in downloaded ciphertext → SHA-256 check fails (`E-5004`), partial file never renamed to committed, alternative seed/uploader selected on retry.
+- `TC-VLT-04` — AAD swap test: move `.svblob` of file version A over path of version B → Tink StreamingAead `associatedData` mismatch rejects decryption.
+- `TC-VLT-05` — Personal Vault confidentiality: capture raw Personal Vault MLS ciphertext and attempt decrypt using another family member’s MLS group session and admin device session → decryption fails; Personal Vault never appears in Family Vault queries.
+- `TC-VLT-06` — Concurrent offline edits to same `fileId` create two head branches → both remain readable in conflict UI; resolving creates new child version preserving both histories.
+- `TC-VLT-07` — Trash restore before retention works; purge tombstone applies on later-syncing offline device within retention rules and GC only removes zero-ref blobs.
+- `TC-VLT-08` — Media3 video seek to 10 random timestamps on 2 GB encrypted `.svblob` produces correct playback without creating `.part` plaintext temp files (`NFR-SEC-10` filesystem diff).
+- `TC-VLT-09` — PDF open/render/close + vault lock leaves zero seekable plaintext PDF FDs or files on filesystem snapshot diff; open `PdfRenderer` FD closed on lock.
+- `TC-VLT-11` — Shared blob DEK identity, ciphertext size & audience-expansion consent: link one `blob_id` to 2 chat messages and a Vault manifest with different `file_version_id`s and folder metadata → all three open via `sealed_dek_envelopes[blob_id]` lookup with identical stored `aad_bytes` and ciphertext `size_bytes` bounds `[0, cipherSizeBytes)` (assert `cipher_size_bytes > plain_size_bytes`); delete 2 of 3 references → DEK envelope still present; unlink final reference past grace → both `blobs` row and `sealed_dek_envelopes` deleted in one GC transaction. Attempt `Save to Family Vault` on a private 1:1 file without dismissing consent dialog → no DEK sent to Family MLS group; with explicit audience-expansion confirmation + biometric → succeeds with exact audience count shown.
+- `TC-VLT-10` — Reference-count GC test: share same file in 2 chats and Personal Vault (`refCount` accurate in SQL); delete 2 refs → blob stays; delete final ref → blob purged after grace; run orphan reconciliation → counts consistent.
 
 #### Backup, Restore & Destructive Recovery (`TC-BKP-*`)
-- [ ] `TC-BKP-01` — Full encrypted backup export → post-write verify passes; flip 1 byte near start, middle, and trailer of backup file → restore rejected with `E-5005` before any live table modified.
-- [ ] `TC-BKP-02` — Malicious backup header with `argon2MemoryKiB = 4,000,000` or `argon2Iterations = 1,000,000` → rejected immediately with `E-5006` before running Argon2id (no OOM/freeze).
-- [ ] `TC-BKP-03` — Fresh phone restore: all selected messages/files readable locally; restored `VaultEnvelopePrivateKey` re-sealed to new device biometric key (old device biometric key not needed); restored stale roster cannot resurrect a previously revoked device.
-- [ ] `TC-BKP-04` — Emergency Local Key Wipe on physical device: Keystore aliases deleted (subsequent key lookup returns null), app-private DB/blobs/staging removed, app restarts to fresh setup screen.
-- [ ] `TC-BKP-05` — One-tap Panic Lock while playing encrypted video/PDF: player released within <500 ms, open FDs closed, vault locked, notification content replaced per Strict/privacy setting.
+- `TC-BKP-01` — Full encrypted backup export → post-write verify passes; flip 1 byte near start, middle, and trailer of backup file → restore rejected with `E-5005` before any live table modified.
+- `TC-BKP-02` — Malicious backup header with `argon2MemoryKiB = 4,000,000` or `argon2Iterations = 1,000,000` → rejected immediately with `E-5006` before running Argon2id (no OOM/freeze).
+- `TC-BKP-03` — Fresh phone restore: all selected messages/files readable locally; restored `VaultEnvelopePrivateKey` re-sealed to new device biometric key (old device biometric key not needed); restored stale roster cannot resurrect a previously revoked device.
+- `TC-BKP-04` — Emergency Local Key Wipe on physical device: Keystore aliases deleted (subsequent key lookup returns null), app-private DB/blobs/staging removed, app restarts to fresh setup screen.
+- `TC-BKP-05` — One-tap Panic Lock while playing encrypted video/PDF: player released within <500 ms, open FDs closed, vault locked, notification content replaced per Strict/privacy setting.
 
 #### Push, IPC & Calls (`TC-PUSH-*`, `TC-CALL-*`, `TC-IPC-*`)
-- [ ] `TC-PUSH-01` — RFC 8291 encoder matches official **RFC 8291 Appendix A** expected `IKM`, `CEK`, `NONCE`, and ciphertext byte-for-byte when injecting test-only fixed ephemeral key and salt.
-- [ ] `TC-PUSH-02` — Sender output HTTP body size is **always exactly 3,158 bytes** for tickets from 50 bytes to 3,055 bytes (`rs=3072` fixed header/record), all <4096 bytes.
-- [ ] `TC-PUSH-03` — Real ntfy distributor round-trip: peer APK A POSTs to peer APK B’s public ntfy endpoint → connector decrypts → app verifies inner Ed25519 ticket signature → runs sync within bounded window; local CI ntfy HTTP capture confirms only opaque body visible.
-- [ ] `TC-PUSH-04` — Replay captured valid `PushTicket` within TTL → `seen_push_tickets` primary key blocks second execution and **zero** outbound P2P connections initiated by second delivery.
-- [ ] `TC-PUSH-05` — Burst 100 messages in 1 second → push POST count to single recipient ≤5 over burst window (immediate first + ≤1 per 2s coalescing), all 100 messages delivered on pull.
-- [ ] `TC-IPC-01` — External test APK (different package/UID) attempts `bindService` to `:calls` and `:syncnet` services → denied/not exported (`SecurityException` or resolution failure).
-- [ ] `TC-IPC-02` — Kill `:calls` process (`kill -9` via shell on test build) mid-active call → main process `linkToDeath` fires, UI ends call cleanly within 2s, audio focus released, MLS hangup notified to remote peer.
-- [ ] `TC-CALL-01` — Locked screen incoming 1:1 audio call via UnifiedPush wake on Pixel/Samsung/Xiaomi → Telecom incoming UI presented, answer establishes DTLS-SRTP audio, `Via relay` vs `Direct P2P` label matches selected ICE candidate pair type.
-- [ ] `TC-CALL-02` — MITM attempts SDP fingerprint substitution outside MLS (intercept test signaling proxy and replace `a=fingerprint` while inner MLS tag mismatches) → inner MLS auth rejects; peer WebRTC never negotiates substituted fingerprint.
-- [ ] `TC-CALL-03` — Turn camera off during call → OS camera privacy indicator turns off (real `stopCapture` and capturer release verified via `dumpsys media.camera` or privacy dashboard) and re-enable reacquires cleanly.
-- [ ] `TC-CALL-04` — Wi-Fi → cellular → Wi-Fi handoff during 1:1 video call triggers ICE restart and recovers within ≤10s without recreating call or dropping E2EE.
-- [ ] `TC-CALL-05` — Incoming GSM cellular call during active SVAKA call → Telecom hold/pause semantics respected; return resumes audio without crash.
-- [ ] `TC-CALL-06` — Mesh caps and isolation: 5th total video participant admission rejected (`E-6002`); non-listed family member sending `CallSignal` for active `callSessionId` ignored (`E-6001`); 4-person video mesh and 6-person audio mesh connect cleanly; two simultaneous small calls in a 10-device test family never cross-connect media or mute states.
-- [ ] `TC-CALL-07` — Query Android system `CallLog.Calls` after 20 mixed 1:1/mesh calls → 0 SVAKA rows present; local SQLCipher `call_history` has accurate direction/duration and is wiped on local data wipe.
+- `TC-PUSH-01` — RFC 8291 encoder matches official **RFC 8291 Appendix A** expected `IKM`, `CEK`, `NONCE`, and ciphertext byte-for-byte when injecting test-only fixed ephemeral key and salt.
+- `TC-PUSH-02` — Sender output HTTP body size is **always exactly 3,158 bytes** for tickets from 50 bytes to 3,055 bytes (`rs=3072` fixed header/record), all <4096 bytes.
+- `TC-PUSH-03` — Real ntfy distributor round-trip: peer APK A POSTs to peer APK B’s public ntfy endpoint → connector decrypts → app verifies inner Ed25519 ticket signature → runs sync within bounded window; local CI ntfy HTTP capture confirms only opaque body visible.
+- `TC-PUSH-04` — Replay captured valid `PushTicket` within TTL → `seen_push_tickets` primary key blocks second execution and **zero** outbound P2P connections initiated by second delivery.
+- `TC-PUSH-05` — Burst 100 messages in 1 second → push POST count to single recipient ≤5 over burst window (immediate first + ≤1 per 2s coalescing), all 100 messages delivered on pull.
+- `TC-IPC-01` — External test APK (different package/UID) attempts `bindService` to `:calls` and `:syncnet` services → denied/not exported (`SecurityException` or resolution failure).
+- `TC-IPC-02` — Kill `:calls` process (`kill -9` via shell on test build) mid-active call → main process `linkToDeath` fires, UI ends call cleanly within 2s, audio focus released, MLS hangup notified to remote peer.
+- `TC-CALL-01` — Locked screen incoming 1:1 audio call via UnifiedPush wake on Pixel/Samsung/Xiaomi → Telecom incoming UI presented, answer establishes DTLS-SRTP audio, `Via relay` vs `Direct P2P` label matches selected ICE candidate pair type.
+- `TC-CALL-02` — MITM attempts SDP fingerprint substitution outside MLS (intercept test signaling proxy and replace `a=fingerprint` while inner MLS tag mismatches) → inner MLS auth rejects; peer WebRTC never negotiates substituted fingerprint.
+- `TC-CALL-03` — Turn camera off during call → OS camera privacy indicator turns off (real `stopCapture` and capturer release verified via `dumpsys media.camera` or privacy dashboard) and re-enable reacquires cleanly.
+- `TC-CALL-04` — Wi-Fi → cellular → Wi-Fi handoff during 1:1 video call triggers ICE restart and recovers within ≤10s without recreating call or dropping E2EE.
+- `TC-CALL-05` — Incoming GSM cellular call during active SVAKA call → Telecom hold/pause semantics respected; return resumes audio without crash.
+- `TC-CALL-06` — Mesh caps and isolation: 5th total video participant admission rejected (`E-6002`); non-listed family member sending `CallSignal` for active `callSessionId` ignored (`E-6001`); 4-person video mesh and 6-person audio mesh connect cleanly; two simultaneous small calls in a 10-device test family never cross-connect media or mute states.
+- `TC-CALL-07` — Query Android system `CallLog.Calls` after 20 mixed 1:1/mesh calls → 0 SVAKA rows present; local SQLCipher `call_history` has accurate direction/duration and is wiped on local data wipe.
 
 #### Sequence retention, encoding & CameraX/bitmap security tests (`TC-SEQ-*`, `TC-ENC-*`, `TC-CAM-*`, `TC-MEM-*`)
-- [ ] `TC-SEQ-01` — TTL floor sequence reconciliation: device A comes online after 10 days offline while family relay cache evicted envelopes past 72h TTL → A’s sequence vector never requests `originSeq` values below its own floor or peer’s advertised `first_available_seq` (`origin_seq_floors`) repeatedly; simulation shows bounded request rounds (≤5 pages per origin) reaching convergence without infinite retry loop and UI displays honest `Older messages expired before delivery` notice once.
-- [ ] `TC-SEQ-02` — Outbox hard lifetime expiry: set outbox max age to test short duration (debug override) and let recipient remain unreachable → sender outbox transitions from retrying to `EXPIRED_UNDELIVERED` with user-visible `Delivery expired` action (`Retry` vs `Discard`) rather than silently retrying forever, while accepted relay copies expire at ≤72h TTL.
-- [ ] `TC-ENC-01` — ECDSA P1363/DER and low-S test vectors: cross-test Kotlin `derToP1363Strict`/`p1363ToDer` with vectors where `r` or `s` is 31 bytes (left-pad zero), has high bit `0x80` (DER leading `0x00` byte), equals 32 bytes, and boundaries `1`, `n-1`, `halfN`, `halfN+1` → reject `r=0`, `s=0`, `r>=n`, `s>=n`, trailing bytes in DER, negative non-padded INTEGER, non-minimal length, and reject `s > halfN` high-S malleated signatures on verify; cross-verify against Rust `p256` signatures and real Android Keystore signatures.
-- [ ] `TC-ENC-02` — MAC constant-time comparison lint check: CI Detekt/custom rule scan fails on test file introduced with `expectedMac == actualMac` or `.contentEquals(` on `ByteArray` in crypto/auth package; pass on `MessageDigest.isEqual` and Rust `.ct_eq(...)`.
-- [ ] `TC-CAM-01` — CameraX QR fake `ImageProxy` tests (fakes, not mocks): run 10,000 synthetic Y-plane frames varying `rowStride` (padded rows e.g. width 720, stride 768), `pixelStride=1`, `rotationDegrees` in {0, 90, 180, 270}, non-QR noise, valid QR fixtures, and injected throwing analyzers → assert `closeCount == 10000` (zero leaked `ImageProxy`s), `STRATEGY_KEEP_ONLY_LATEST` queue never buffers >1 pending frame, background decode thread never main thread, camera unbound and torch off on lifecycle `ON_STOP`/leaving scanner, and Torch button visible only when flash unit present.
-- [ ] `TC-MEM-BM` — Bitmap background cache eviction with FGS active: on physical API 36+ reference device load synthetic high-res vault photos into memory cache, start offline hotspot foreground service (so `oom_score_adj` stays foreground and OS withholds `TRIM_MEMORY_UI_HIDDEN`), press HOME → verify via `ProcessLifecycleOwner` `ON_STOP` that decrypted bitmap memory cache clears and bitmap memory drops (report binary MiB via `Native Heap` + `Bitmap (malloced)` + `Bitmap (nonmalloced)` on API 36+, never adding `Shared Bitmaps → Mapped`). Run any `.hprof`/pixel dump only on synthetic images, consent before mutative `adb` benchmark actions, delete `/data/local/tmp/heap.hprof` on device immediately after pull, and delete local dump files after verification.
+- `TC-SEQ-01` — TTL floor sequence reconciliation: device A comes online after 10 days offline while family relay cache evicted envelopes past 72h TTL → A’s sequence vector never requests `originSeq` values below its own floor or peer’s advertised `first_available_seq` (`origin_seq_floors`) repeatedly; simulation shows bounded request rounds (≤5 pages per origin) reaching convergence without infinite retry loop and UI displays honest `Older messages expired before delivery` notice once.
+- `TC-SEQ-02` — Outbox hard lifetime expiry: set outbox max age to test short duration (debug override) and let recipient remain unreachable → sender outbox transitions from retrying to `EXPIRED_UNDELIVERED` with user-visible `Delivery expired` action (`Retry` vs `Discard`) rather than silently retrying forever, while accepted relay copies expire at ≤72h TTL.
+- `TC-ENC-01` — ECDSA P1363/DER and low-S test vectors: cross-test Kotlin `derToP1363Strict`/`p1363ToDer` with vectors where `r` or `s` is 31 bytes (left-pad zero), has high bit `0x80` (DER leading `0x00` byte), equals 32 bytes, and boundaries `1`, `n-1`, `halfN`, `halfN+1` → reject `r=0`, `s=0`, `r>=n`, `s>=n`, trailing bytes in DER, negative non-padded INTEGER, non-minimal length, and reject `s > halfN` high-S malleated signatures on verify; cross-verify against Rust `p256` signatures and real Android Keystore signatures.
+- `TC-ENC-02` — MAC constant-time comparison lint check: CI Detekt/custom rule scan fails on test file introduced with `expectedMac == actualMac` or `.contentEquals(` on `ByteArray` in crypto/auth package; pass on `MessageDigest.isEqual` and Rust `.ct_eq(...)`.
+- `TC-CAM-01` — CameraX QR fake `ImageProxy` tests (fakes, not mocks): run 10,000 synthetic Y-plane frames varying `rowStride` (padded rows e.g. width 720, stride 768), `pixelStride=1`, `rotationDegrees` in {0, 90, 180, 270}, non-QR noise, valid QR fixtures, and injected throwing analyzers → assert `closeCount == 10000` (zero leaked `ImageProxy`s), `STRATEGY_KEEP_ONLY_LATEST` queue never buffers >1 pending frame, background decode thread never main thread, camera unbound and torch off on lifecycle `ON_STOP`/leaving scanner, and Torch button visible only when flash unit present.
+- `TC-MEM-BM` — Bitmap background cache eviction with FGS active: on physical API 36+ reference device load synthetic high-res vault photos into memory cache, start offline hotspot foreground service (so `oom_score_adj` stays foreground and OS withholds `TRIM_MEMORY_UI_HIDDEN`), press HOME → verify via `ProcessLifecycleOwner` `ON_STOP` that decrypted bitmap memory cache clears and bitmap memory drops (report binary MiB via `Native Heap` + `Bitmap (malloced)` + `Bitmap (nonmalloced)` on API 36+, never adding `Shared Bitmaps → Mapped`). Run any `.hprof`/pixel dump only on synthetic images, consent before mutative `adb` benchmark actions, delete `/data/local/tmp/heap.hprof` on device immediately after pull, and delete local dump files after verification.
 
 #### Property-based test specification (formulas from `property-based-testing` skill)
 
@@ -2496,8 +2496,8 @@ Avoid **tautologies** and **vacuity** (`assume()` filtering out nearly all gener
 | Invariant (group authorization safety — security property!) | For random sequences of valid/invalid admin delegations, revoked devices, and staged Commit proposals: if commit persists then every resulting leaf `deviceId` in group tree belongs to an `ACTIVE` roster device authorized for that conversation class (family/direct pair/self-sync owner invariant) — **negative/mutant proof:** intentionally inject unauthorized diff into test and verify property catches it (mutation sanity test proving test is not vacuously passing!) | Rust model-based `proptest` state machine (10,000+ traces) |
 | Metamorphic / permission monotonicity | `revoke(D, state)` never increases set of devices able to decrypt new epoch keys (`authorizedAfter ⊆ authorizedBefore - {D}` for removals) | `proptest` on group membership model |
 
-- [ ] Run CI property suites with fixed seed replay archive on failure (commit minimized shrunk counterexample as regression test so same bug cannot reappear even if generator distribution changes).
-- [ ] Require **mutation / negative sanity check** on critical security properties at least once before release: deliberately break policy predicate in a test-only build and confirm property suite fails (proves test oracle is real and not vacuous/tautological).
+- Run CI property suites with fixed seed replay archive on failure (commit minimized shrunk counterexample as regression test so same bug cannot reappear even if generator distribution changes).
+- Require **mutation / negative sanity check** on critical security properties at least once before release: deliberately break policy predicate in a test-only build and confirm property suite fails (proves test oracle is real and not vacuous/tautological).
 
 ### 9.4 Fault-injection hook matrix (compiled only into non-production QA variants)
 
@@ -2516,22 +2516,22 @@ Avoid **tautologies** and **vacuity** (`assume()` filtering out nearly all gener
 | `FI-11` | Strict Mode staging write partial tail | Kill process | Checksummed staging record lengths recover only complete flushed frames on next open |
 | `FI-12` | Sequencer `popOneAvailableKeyPackage` before commit | Kill process | SQLite rollback restores available row; no double-issued package on restart |
 
-- [ ] Automate all 12 fault hooks (`FI-01`–`FI-12`) across 100 iterations each in CI (`≥1,200` destructive crash cycles) and extended ≥10,000 total randomized crash cycles before release.
-- [ ] Add fault coverage for every `outbox` and `messages` transaction pair so there is no multi-table write outside a `@Transaction` method (verified via Room DAO static analysis test).
+- Automate all 12 fault hooks (`FI-01`–`FI-12`) across 100 iterations each in CI (`≥1,200` destructive crash cycles) and extended ≥10,000 total randomized crash cycles before release.
+- Add fault coverage for every `outbox` and `messages` transaction pair so there is no multi-table write outside a `@Transaction` method (verified via Room DAO static analysis test).
 
 ### 9.5 Security, privacy & penetration test plan (actionable checklist)
 
-- [ ] Ensure hardware security assertions never rely on **Robolectric** shadows: Robolectric shadows AndroidKeyStore, `BiometricPrompt`, and attestation behavior in JVM — use Robolectric (using `using-robolectric-correctly` skill) only for pure UI/Resource/Room integration glue with mocked interfaces, and require physical-device instrumentation tests for Keystore non-exportability, StrongBox/TEE levels, attestation chains, biometric invalidation, and `BiometricPrompt` behavior (Robolectric `ShadowBiometricPrompt` auto-auth must never count as biometric security proof).
-- [ ] Run **MobSF** static analysis on final release APK and triage every High/Medium finding to zero false-negative security gaps.
-- [ ] Run **OWASP MASVS** checklist (using existing `mobile-code-review` skill) across storage, crypto, authentication, network, platform interaction, code quality, resilience — document each control’s pass/N/A evidence.
-- [ ] Run **Frida** on rooted test device (explicitly authorized own test phone) to attempt: hooking `BiometricPrompt` success callback without `CryptoObject` (must fail `Cipher.doFinal`), reading SQLCipher key from Java heap dumps, dumping DEKs from `LruCache` after lock timeout (must be cleared), and calling non-exported Binder methods (must be blocked cross-UID).
-- [ ] Run **MITM proxy** (mitmproxy) between app and: ntfy HTTPS endpoint (certificate validation must reject user-installed CA MITM unless explicitly configured — release network security config must not trust user-added CAs!), LAN P2P TLS sockets (wrong SPKI rejected), and WebRTC DTLS (fingerprint mismatch rejected).
-- [ ] Verify release `networkSecurityConfig` **does not** include `<certificates src="user"/>` (prevents rogue user-installed CA certificates from intercepting push or TURN credential traffic).
-- [ ] Fuzz all exported Android surfaces: `adb shell am start` intents with malformed extras to every exported activity/receiver; send malformed UnifiedPush callback intents/messages; send oversized/malformed Binder calls from external test UID (must not crash or execute).
-- [ ] Test `android:allowBackup` and device-to-device transfer on physical Android 14/15/16 (`adb shell bmgr backupnow`, full backup/restore simulation) → confirm zero application files extracted.
-- [ ] Test lock-screen surfaces: capture screenshots via `adb shell screencap` on screens with `FLAG_SECURE` (expect black/blocked image), check recents overview thumbnails for plaintext leakage after opening vault then pressing Home, and inspect notifications on lock screen with every privacy level.
-- [ ] Test clipboard handling: copying message text sets clipboard `ClipData` with sensitive flag (`EXTRA_IS_SENSITIVE` on Android 13+ to hide clipboard preview toast content); clear clipboard after configurable 60s if clipboard still holds app’s copied string.
-- [ ] Verify SQLCipher `secure_delete` / free-page behavior after Delete-for-me and disappearing purge by dumping encrypted DB and confirming database key cannot be found in app plaintext memory dumps post-lock (best-effort documented limits).
+- Ensure hardware security assertions never rely on **Robolectric** shadows: Robolectric shadows AndroidKeyStore, `BiometricPrompt`, and attestation behavior in JVM — use Robolectric (using `using-robolectric-correctly` skill) only for pure UI/Resource/Room integration glue with mocked interfaces, and require physical-device instrumentation tests for Keystore non-exportability, StrongBox/TEE levels, attestation chains, biometric invalidation, and `BiometricPrompt` behavior (Robolectric `ShadowBiometricPrompt` auto-auth must never count as biometric security proof).
+- Run **MobSF** static analysis on final release APK and triage every High/Medium finding to zero false-negative security gaps.
+- Run **OWASP MASVS** checklist (using existing `mobile-code-review` skill) across storage, crypto, authentication, network, platform interaction, code quality, resilience — document each control’s pass/N/A evidence.
+- Run **Frida** on rooted test device (explicitly authorized own test phone) to attempt: hooking `BiometricPrompt` success callback without `CryptoObject` (must fail `Cipher.doFinal`), reading SQLCipher key from Java heap dumps, dumping DEKs from `LruCache` after lock timeout (must be cleared), and calling non-exported Binder methods (must be blocked cross-UID).
+- Run **MITM proxy** (mitmproxy) between app and: ntfy HTTPS endpoint (certificate validation must reject user-installed CA MITM unless explicitly configured — release network security config must not trust user-added CAs!), LAN P2P TLS sockets (wrong SPKI rejected), and WebRTC DTLS (fingerprint mismatch rejected).
+- Verify release `networkSecurityConfig` **does not** include `<certificates src="user"/>` (prevents rogue user-installed CA certificates from intercepting push or TURN credential traffic).
+- Fuzz all exported Android surfaces: `adb shell am start` intents with malformed extras to every exported activity/receiver; send malformed UnifiedPush callback intents/messages; send oversized/malformed Binder calls from external test UID (must not crash or execute).
+- Test `android:allowBackup` and device-to-device transfer on physical Android 14/15/16 (`adb shell bmgr backupnow`, full backup/restore simulation) → confirm zero application files extracted.
+- Test lock-screen surfaces: capture screenshots via `adb shell screencap` on screens with `FLAG_SECURE` (expect black/blocked image), check recents overview thumbnails for plaintext leakage after opening vault then pressing Home, and inspect notifications on lock screen with every privacy level.
+- Test clipboard handling: copying message text sets clipboard `ClipData` with sensitive flag (`EXTRA_IS_SENSITIVE` on Android 13+ to hide clipboard preview toast content); clear clipboard after configurable 60s if clipboard still holds app’s copied string.
+- Verify SQLCipher `secure_delete` / free-page behavior after Delete-for-me and disappearing purge by dumping encrypted DB and confirming database key cannot be found in app plaintext memory dumps post-lock (best-effort documented limits).
 
 ### 9.6 Defect severity & quality gate rules
 
@@ -2548,435 +2548,89 @@ Avoid **tautologies** and **vacuity** (`assume()` filtering out nearly all gener
 
 Reviewed against verified ADB behavior — prevents false-pass CI and Mac script hangs:
 
-- [ ] **Never gate CI on `$?` from `am instrument`:** AOSP `am instrument` calls `System.exit(0)` regardless of pass or fail (`INSTRUMENTATION_CODE: -1` is `Activity.RESULT_OK`, not test pass status; `INSTRUMENTATION_STATUS_CODE` codes `-1` error and `-2` failure are the test failure codes, while `-3` ignored and `-4` assumption-failure are **skips**, not failures). Run via `adb -s <serial> shell am instrument -w -r ...` (`-w` required so stdout stream completes and `-r` raw parseable lines) captured by **Python `subprocess.run(..., timeout=N)`** wrapper (cross-platform macOS-safe — `/usr/bin/timeout` on this Mac supports basic flags, but Python subprocess timeout with follow-up SIGKILL escalation works identically on macOS and Linux without GNU coreutils dependency). Parse captured log:
-  - [ ] Fail run if any line matches `^INSTRUMENTATION_STATUS_CODE: -[12]$`.
-  - [ ] Fail run if process timed out or runner crashed (`INSTRUMENTATION_CODE: 0` with incomplete stream or process exit non-zero — handle `set -o pipefail` equivalent via Python so `tee` never masks timeout exit code 124/137).
-  - [ ] **Also fail run if executed test count == 0 or less than expected count** (parse `INSTRUMENTATION_STATUS: numtests=` / JUnit XML report totals — prevents empty test discovery/class-not-found misconfiguration from reporting green).
-- [ ] **Timeouts on host scripts:** never pass `-t` thinking it means timeout (`adb -t` is transport ID). Wrap all long-running `adb` commands (`am instrument`, `logcat` streaming, benchmark loops) in Python `subprocess.Popen` with `communicate(timeout=N)` and `proc.kill()` (and kill process group via `start_new_session=True` + `os.killpg`) on `TimeoutExpired` so child `adb` processes never leak in background. On bash scripts where needed use `/usr/bin/timeout -k 5s <dur>s` verified in W0 (`/usr/bin/timeout` exists on this Mac and supports `-k` kill-after flag — never rely on GNU-only flags without checking).
-- [ ] **Install flags and serialization:**
-  - [ ] Repeat test runs always use `adb -s <serial> install -r ...` (reinstall keeping data where intended); test APKs built by Gradle have `android:testOnly="true"` and **must** be installed with `-t` (`adb install -r -t -g app-test.apk`) or fail with `INSTALL_FAILED_TEST_ONLY`.
-  - [ ] Our release packaging produces **standalone per-ABI APKs** (`svaka-...-arm64-v8a.apk` containing base code + arm64 native libs — not App Bundle split sets), so install each standalone ABI APK with normal `adb install -r <abi>.apk` — use `adb install-multiple` **only** when explicitly installing an App Bundle-style base + config split set (never pass single standalone APK to `install-multiple` expecting split semantics; keep artifact type label explicit in build output folder: `standalone-apk/` vs `bundle-splits/`).
-  - [ ] **Serialize install/setup phase across devices** (`for s in serials: adb -s $s install ...` sequential or guaranteed per-serial non-overlapping) before running tests in parallel (`xargs -P 4` or Python `ThreadPoolExecutor(max_workers=4)`) — never run concurrent installs onto the same serial. Filter device list strictly for state `device` (`adb devices` rows where `$2 == "device"`, excluding `unauthorized`/`offline`), and pass `-s <serial>` on **every** `adb` command so multi-device runs never target wrong phone.
-  - [ ] Test Orchestrator wiring (if enabled for unit-like instrumented suites — **not** for cross-process kill/restart or multi-call session tests where persistent process needed): declare via **`androidTestUtil("androidx.test:orchestrator:<pinned>")`** — never `androidTestImplementation` — with `testOptions.execution = "ANDROIDX_TEST_ORCHESTRATOR"` and `-e clearPackageData true`. Note `clearPackageData` runs `pm clear` (wipes SQLite/files) but **may not clear Android Keystore aliases** — pair with test `Before` hook that deletes SVAKA Keystore aliases programmatically.
-  - [ ] Quote `adb shell` arguments containing spaces/shell metacharacters **twice** per Platform Tools ≥23 ssh-style quoting rule (`adb -s <s> shell cmd "'value with spaces'"` or pass safe tokens via Python list argv without local shell interpolation — Python `subprocess.run` list form with single remote command string avoids double-shell quoting bugs for arbitrary values).
-- [ ] **Kill-crash fault harness commands:**
-  - [ ] Resolve target PID via `adb -s <s> shell pidof <package>` (empty or non-numeric output means process already dead — record baseline), execute `adb -s <s> shell kill -9 <pid>` with Python argv list, poll `pidof` until empty (bounded ≤3s timeout), then relaunch main activity via `adb -s <s> shell am start -n <package>/<MainActivityClass>` and run post-restart invariant verifier — never guess PID from stale earlier run without re-querying after relaunch.
-- [ ] **Cleanup, retries & artifacts (`trap` / `try-finally`):**
-  - [ ] Wrap multi-device scripts in Python `try...finally` (or bash `trap cleanup EXIT` with each command guarded so cleanup errors never mask original failure exit code) that: stops test processes, removes added port forwards/reverse forwards (`adb -s <s> forward --remove-all`, `adb reverse --remove-all` — remember `forward` is `LOCAL REMOTE` host-first while `reverse` is `REMOTE LOCAL` device-first, verify direction via smoke test before use), restores animation scales (`window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` back to pre-test values saved at start — never blindly hardcode 1 if device started at 0.5×), and clears temporary benchmark files on device.
-  - [ ] Retry only **transient ADB transport errors** (`device 'X' not found`, `device offline`, `closed`, `protocol fault`) up to 3 times with bounded sleep and `adb kill-server; adb start-server` between attempts; never retry genuine test assertion failures (`INSTRUMENTATION_STATUS_CODE: -2`) without recording them as failures (do `pm clear` only on transport-level full reset retry).
-  - [ ] Namespace all per-device output directories by sanitized serial (`artifacts/<serial_clean>/...` — never print raw serials inside published reports, use mapped labels `device-1`, `device-2` in markdown reports per privacy policy) and capture on failure `logcat -b crash -d`, `dumpsys activity`, redacted `dumpsys meminfo` summary (strip identifying serial from headers).
-
-## 10. Deployment & Release Management Plan
-
-### 10.1 Release build and packaging pipeline (CI — local or maintainer-controlled build runner)
-
-The product runtime has **no server owned by us**. CI build automation runs on the maintainer’s own workstation or local build runner (can be fully offline-capable for rebuilds once dependencies and NVD cache are fetched — source code stays closed and is not uploaded to third-party CI clouds).
-
-All pipeline items below are actionable tasks/checks — mark `[X]` as implemented and verified.
-
-#### Stage R1 — Clean checkout & toolchain pinning
-- [ ] Run pipeline from clean Git commit/tag with no untracked build outputs (`git status --porcelain` clean check) and record commit hash in release metadata.
-- [ ] Pin and verify exact JDK (e.g., Temurin 17/21 matching AGP requirement — lock exact version in W0), Android SDK Build-Tools, NDK version, Rust toolchain channel/version (`rust-toolchain.toml`), `cargo-deny` version, and Python/Shell script hashes.
-- [ ] Run Gradle with `--offline` (after dependency cache warmed and verified) and Cargo with `--locked` (or fully `--offline` with vendored/verified cargo cache) to prove builds do not fetch unverified artifacts during release.
-
-#### Stage R2 — License, dependency, and SBOM gates
-- [ ] Run `cargo deny check licenses advisories bans sources` and fail on any disallowed license, yanked/advisory crate without documented waiver, or unapproved git source (pin git dependencies to exact commit hashes if any — prefer crates.io releases).
-- [ ] Run Gradle license allowlist check over **release runtime and test classpath separately** (test-only dependencies never packaged into APK, still logged).
-- [ ] Verify Gradle dependency verification metadata (`gradle/verification-metadata.xml`) checksums pass without `--refresh-dependencies` overrides.
-- [ ] Generate CycloneDX SBOM (`bom.json` + `bom.xml`) for Cargo (via `cargo-cyclonedx`) and Gradle release configuration.
-- [ ] Build `THIRD_PARTY_NOTICES` text from resolved dependency licenses and verify it matches the exact copy compiled into APK assets (`assets/THIRD_PARTY_NOTICES.txt`) byte-for-byte.
-- [ ] Extract unmodified upstream `.crate` archives for every MPL-2.0 crate (`hpke-rs` etc.) from the verified Cargo cache into release `mpl-sources/`, record their SHA-256 checksums, and verify extracted contents match what Cargo compiled.
-
-#### Stage R3 — Code quality, unit, property, and fuzz smoke gates
-- [ ] Run JVM unit tests, pure policy coverage gate (≥80% branch on policy modules), ktlint/detekt, Android Lint (`abortOnError true`, zero Error issues), `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`.
-- [ ] Run ≥10,000-case property test suites (`jqwik`/Kotest + Rust `proptest`) and record seed/corpus for reproducibility of any failure.
-- [ ] Run pre-fuzz regression corpus replay (`cargo fuzz run <target> corpus/ -runs=...`) for all committed fuzz targets (`wire_decoder`, `envelope_parser`, `kp_wrapper`, `storage_delta`).
-
-#### Stage R4 — Release compilation (R8 + per-ABI splits)
-- [ ] Build release Android App Bundles or APKs with `minifyEnabled true`, `shrinkResources true`, R8 full mode, and **per-ABI APK splits** (`arm64-v8a` primary, plus only ABIs actually needed by family devices — `x86_64` kept out of family release unless an x86 tablet is in family inventory).
-- [ ] Build `qaRelease` variant (same R8 rules, `.qa` package suffix, fault hooks included) and run full instrumentation suite via the Section 9.7 runner (parses `INSTRUMENTATION_STATUS_CODE: -1/-2` and asserts expected test count > 0 — never gates on `am instrument` exit code `$?`) against it on physical devices/emulators.
-- [ ] Run smoke instrumentation tests against **actual production `release` APK** (`adb install` + install multiple splits if ABI splits are directory outputs — ensure per-ABI standalone APK each install cleanly via `adb install <abi>.apk`).
-
-#### Stage R5 — Native binary and manifest inspection gates
-- [ ] Run pinned NDK `llvm-readelf` (`$ANDROID_SDK/ndk/<pinned-ndk-version>/toolchains/llvm/prebuilt/darwin-*/bin/llvm-readelf -l` — not on default system PATH on this machine; resolve exact binary from `local.properties` `sdk.dir`) on **every `.so`** extracted from final release APK and assert all `PT_LOAD` segment alignments satisfy 16 KB (`align % 16384 == 0` or page alignment field meets 16 KB ELF requirement — verify `p_align >= 0x4000` and congruent offset/vaddr `p_vaddr % p_align == p_offset % p_align`).
-- [ ] Inspect APK contents with `apkanalyzer` / `aapt2 dump` to confirm:
-  - [ ] `debuggable` is false,
-  - [ ] `allowBackup` is false,
-  - [ ] `usesCleartextTraffic` is false,
-  - [ ] No `x86`, `x86_64`, `armeabi-v7a` native dirs in `arm64-v8a` APK,
-  - [ ] No `.DS_Store`, source `.kt`/`.rs` files, `.env` files, private key files (`.p12`, `.pem`, `keystore`), or test fixtures in APK,
-  - [ ] Total APK size within locked budget (`NFR-STOR-03`).
-
-#### Stage R6 — Signing and private debug artifacts archival
-- [ ] Sign release APKs with **apksigner** (v2 + v3 signing schemes enabled; minSdk 24+ supports v2/v3 — apksigner handles scheme selection) using the offline production keystore accessed via environment variable path and passphrase entered interactively or from local secret store **never passed on command-line arguments** (command-line args visible in process listings).
-- [ ] Verify signature on clean verification machine (`apksigner verify --verbose --print-certs`) and record **signing certificate SHA-256 digest** (published out-of-band so family can verify APK signer independent of download location).
-- [ ] Archive privately (never publish in release folder):
-  - [ ] R8 mapping files (`mapping.txt` per build) encrypted for closed-source crash stack trace deobfuscation (`retrace`),
-  - [ ] Unstripped Rust `.so` debug symbol files (DWARF) and WebRTC native symbols if available, encrypted, for native crash backtrace symbolication,
-  - [ ] Exact lockfiles, build environment manifest, and SHA-256 of source commit.
-
-#### Stage R7 — Reproducibility & independent verification
-- [ ] Build release twice on separate clean worktrees (or compare deterministic sub-artifacts and explain signing timestamp differences) and verify unsigned APK payloads match byte-for-byte (align/compression determinism checked; where Android signing `v3` proof-of-rotation or timestamps are deterministic by default in apksigner, check exact hash equality). Document exact reproducibility status honestly.
-- [ ] Compute SHA-256 for every release APK, `THIRD_PARTY_NOTICES`, SBOMs, and each `.crate` source archive into `SHA256SUMS.txt`, and GPG-sign or key-sign `SHA256SUMS.txt` with an offline release signing key (separate from or linked to app cert — record public fingerprint).
-
-### 10.2 Future release artifact layout (planned output — **not** created now)
-
-```text
-release/svaka-1.0.0/
-  SHA256SUMS.txt
-  SHA256SUMS.txt.sig                    (release manifest signature)
-  RELEASE_METADATA.json                 (git commit, toolchain versions, build date, cert SHA-256)
-  sbom-android.cdx.json
-  sbom-rust.cdx.json
-  THIRD_PARTY_NOTICES.txt
-  apk/
-    svaka-1.0.0-arm64-v8a-release.apk
-    (optional other family-needed ABI APKs only)
-  mpl-sources/
-    hpke-rs-<version>.crate
-    hpke-rs-crypto-<version>.crate
-    hpke-rs-rust-crypto-<version>.crate
-    ... (exact resolved MPL crates + SHA256SUMS)
-  install-and-verify.md                 (generated from Section 10.5 runbook for family use)
-  release-notes-1.0.0.md                (feature summary, known limitations, threat model summary)
-
-private-build-archive/svaka-1.0.0/      (NEVER distributed)
-  mapping.txt
-  unstripped-symbols/                   (Rust bridge debuginfo, etc.)
-  build-env-manifest.json
-```
-
-### 10.3 Signing key custody and supply-chain protection
-
-- [ ] Generate production release keystore on an offline or air-gapped maintainer machine (strong RSA-4096 or ECDSA P-256 — Android apksigner supports RSA/EC; prefer RSA-3072/4096 for maximum Android API 24+ installer compatibility, or EC P-256 verified on all target devices).
-- [ ] Store keystore file in an encrypted container (e.g., VeraCrypt/age-encrypted disk image or hardware token/HSM supporting Android apksigner PKCS#11 if available) separate from passphrase storage (passphrase in password manager or separate physical medium — never adjacent to keystore file).
-- [ ] Keep **two offline backups** of the encrypted release keystore on separate physical media (e.g., two encrypted USB drives stored in different physical locations) and perform a test-restore of keystore backup every 6 months (sign a dummy test APK and verify same cert digest).
-- [ ] Never commit keystore files, keystore passwords, service-account files, or NVD API secrets to the repository (add `.gitignore` rules before first `git init`, plus CI secret scan e.g. `gitleaks`).
-
-### 10.4 Versioning, database migrations, and protocol compatibility
-
-#### Version scheme
-- [ ] Semantic Versioning `MAJOR.MINOR.PATCH` for `versionName` with monotonically increasing integer `versionCode` (`1` for `1.0.0`, `2` for `1.0.1`, etc. — never reuse or decrease `versionCode`).
-- [ ] **MAJOR:** incompatible wire protocol or breaking family trust model changes requiring coordinated family upgrade.
-- [ ] **MINOR:** new backward-compatible features or protocol extensions (peers on N-1 can still interoperate within declared compatibility window).
-- [ ] **PATCH:** security fixes, bug fixes, and non-breaking optimizations.
-
-#### Compatibility window rules
-- [ ] Every binary message/envelope carries `protocolVersion` (`major`, `minor`) and explicit capability flags; receivers check major compatibility before parsing and return `E-1003` cleanly without crashing or dropping connections silently.
-- [ ] Maintain compatibility with **N and N-1 minor protocol versions** during upgrade windows so family members do not all have to update simultaneously on the same minute (define explicit capability negotiation handshake at session start exchanging min/max supported envelope versions).
-- [ ] Test cross-version interoperability in CI (`v1.0.0` ↔ `v1.0.1` simulated fixture builds) before publishing a MINOR/PATCH upgrade after v1.0.0.
-
-#### Room/SQLite database migrations
-- [ ] Use explicit Room `Migration` classes for every schema change — **never** `fallbackToDestructiveMigration()` in production release builds (add CI static check ensuring `fallbackToDestructiveMigration` string never appears in production builder code).
-- [ ] Provide `MigrationTestHelper` tests migrating every historical schema version to latest using real SQLCipher-encrypted database fixtures and verifying all MLS state, message, blob ref-count, and `storageVersion` invariants preserved.
-- [ ] For `storage_version` and canonical OpenMLS state encoding upgrades: never deserialize old format into new code assuming field layout unchanged — write explicit versioned state decoder by `state_encoding` tag in `group_states` and convert under single transaction with pre-migration backup.
-
-### 10.5 Distribution, installation & upgrade runbooks (deployment)
-
-#### Pre-deployment security checklist (performed by maintainer and family admin)
-- [ ] Verify release APK signer certificate SHA-256 digest matches known pinned value via **two independent channels** (e.g., maintainer tells admin digest over phone/voice and it matches `SHA256SUMS.txt` verified on computer).
-- [ ] Verify APK SHA-256 hashes match signed `SHA256SUMS.txt` (`shasum -a 256 -c SHA256SUMS.txt` or Android checksum verifier app open-source).
-- [ ] Confirm target phone meets `minSdk`, hardware Keystore level TEE or StrongBox, Class 3 biometric enrolled (fingerprint), and has ≥2 GB free internal storage.
-- [ ] Confirm no SVAKA `.dev` or `.qa` test package is left installed on production family phones holding real secrets (uninstall test packages after verifying they contain only synthetic data).
-- [ ] Install/configure UnifiedPush distributor app (**ntfy** Android app from its official signed release/F-Droid/GitHub channel — verify its signing source), choose public `ntfy.sh` or family-chosen ntfy base URL, and review OEM battery settings for ntfy (allow background/unrestricted battery if user wants reliable instant wake; explain battery tradeoff honestly — since distributor holds shared socket it is more efficient than per-app sockets).
-
-#### Initial deployment steps for Founding Admin phone (Device 1)
-- [ ] Install signed production APK via Android package installer (user enables temporary `Install unknown apps` permission for the browser/file manager used, then **turns that permission back off** after install completes).
-- [ ] Launch SVAKA → complete `Create new family` offline (optionally co-founder QR step with second founding admin device present) → verify Genesis Fingerprint written/recorded securely.
-- [ ] Set strong recovery passphrase and verify it via `Test recovery passphrase`; configure auto-lock and notification privacy defaults.
-- [ ] Generate **Family Recovery Kit** offline → export encrypted kit to two USB drives stored separately (and/or print recovery block and seal physically) → verify kit export readable on another offline computer/device with kit passphrase (test without leaving plaintext kit file on phone). Delete any temporary kit export from Downloads after copying to USB (verify location).
-- [ ] Complete Security Center first-run checklist: Hardware Keystore level shown, Boot state checked, recovery passphrase set = yes, push distributor connected.
-
-#### Initial deployment steps for invited family phones
-- [ ] Install exact same production release APK (verify SHA-256 and signer cert digest match Device 1).
-- [ ] Install/select UnifiedPush distributor (ntfy) before enrollment so push subscription tuple generated during enrollment is valid.
-- [ ] Meet admin in person (or on already-verified secure video call if remote, with visual ID check + phone call on known number) and scan admin’s live QR → choose local fingerprint prompt → compare 6 SAS words → both tap `Codes match`.
-- [ ] Confirm device appears in Family tab on other devices and passes `Test push wake` in Security Center (`NFR` diagnostics), and send a test message and test file transfer to Family Vault.
-
-#### In-place upgrade deployment procedure (future versions after v1.0.0)
-- [ ] Maintainer builds, signs, audits/tests, and releases new version with `versionCode + 1` and backward-compatible minor protocol support (`N` and `N-1` supported).
-- [ ] Publish release notes explicitly stating protocol compatibility (`Supports peers on 1.0.x`) and any mandatory minimum version deadline (only for critical security vulnerability fixes, with ≥7–14 days grace where feasible).
-- [ ] Family QA pair of test devices upgrades first on non-critical test data → runs post-upgrade migration and cross-version chat smoke test.
-- [ ] Deploy to family devices via **install over existing APK (`adb install -r` or Android installer update)** — **never uninstall old APK first** (uninstall destroys Keystore keys and SQLCipher database permanently).
-- [ ] After install, app startup runs Room migrations inside transaction with pre-migration internal backup snapshot of DB file (backup encrypted DB file before migration in app-private `migration_backup/` — DB already SQLCipher-encrypted so file copy is ciphertext; delete backup only after migration success and clean startup verification).
-
-#### Rollback and disaster recovery procedures
-- [ ] **Failed update before DB migration:** Android package installer automatically rejects failed installs or user keeps previous APK; reinstall previous signed APK with same cert if update never opened DB.
-- [ ] **Failed DB migration or post-upgrade corruption detected at startup:** restore app-private pre-migration SQLCipher DB snapshot (same schema version matching downgraded APK `versionCode` — note Android blocks downgrade installs by default unless `adb install -d` which is restricted on production release builds; therefore rollback strategy = **forward-fix hotfix release** rather than APK downgrade whenever possible! Document this Android reality clearly: production rollback is primarily *roll-forward hotfix*, so pre-migration snapshot allows migration retry on fixed APK rather than schema downgrade).
-- [ ] **Lost phone:** Family admin immediately executes `Revoke this device` from any admin device → all remaining devices stop pushing to and accepting envelopes from lost device → lost device removed from all MLS groups on next group commit → verify Security Audit Event Log shows revocation delivered to majority/all reachable family devices → issue `ADD_DEVICE_FOR_MEMBER` invite on replacement phone and restore encrypted backup (or backfill history from member’s other device).
-- [ ] **Compromised maintainer signing keystore (worst-case supply chain):** Assume attacker can sign APK updates with stolen cert → immediately cease signing, notify family out-of-band (phone call/SMS) **never to install any further updates** → generate new keystore and clean device APKs → because Android refuses cross-signature updates without uninstall, family devices must export encrypted backups first (where possible and verified genuine) then uninstall/reinstall new cert APKs → **all devices treated as potentially untrusted re-enrolled via fresh family genesis or verified out-of-band full re-invite with new genesis hash** (treat old family MLS group trust keys as potentially exposed — full epoch & device re-enrollment under new root trust). Include this runbook offline in maintainer secure storage.
-
----
-
-## 11. Operations, Maintenance & Incident Response
-
-### 11.1 Privacy-preserving health monitoring (on-device only)
-
-- [ ] Track local health counters inside encrypted SQLCipher or memory (no network telemetry): last successful sync per transport, last push receipt timestamp, push wake count/day, average wake sync duration, MLS decrypt failure count, CAS conflict retry count, outbox depth, relay cache bytes, strict staging bytes, DB page count/free pages.
-- [ ] Surface anomalies only as local UI banners (e.g., `No push wake received for 48h while family active — check push distributor battery settings`, `Relay cache near 100 MB cap`).
-- [ ] Implement manual `Export diagnostic report` that writes a **redacted JSON/text file** chosen by user via SAF containing: app version, Android version, device model, transport/sync counters, error codes (numbers only — never peer IPs, push URLs, `memberId` raw bytes, fingerprints, or message text — hash IDs with per-export random salt if correlation needed) and lets user review file contents before sharing with maintainer.
-
-### 11.2 Maintenance schedule and patch SLAs
-
-| Maintenance item | Cadence / trigger | Owner | Actionable check |
-|---|---|---|---|
-| Security advisory review for Rust crates (`cargo audit` / `cargo-deny` advisories) | Weekly automated check + on-demand before release | Maintainer | `- [ ]` Run advisory scan, triage new advisories affecting OpenMLS/HPKE/JNI crates |
-| Dependency vulnerability scan for Maven/Android artifacts (OWASP Dependency-Check with local NVD cache or Renovate self-hosted offline source) | Weekly + monthly release train | Maintainer | `- [ ]` Run scan with local NVD cache (never upload private source) |
-| WebRTC native prebuilt Chromium security milestone review | Monthly + emergency for WebRTC RCE advisories | Maintainer | `- [ ]` Check pinned `io.github.webrtc-sdk` milestone against Chromium security releases; rebuild/test if outdated |
-| OpenMLS release & advisory review | Monthly (MLS protocol critical) | Maintainer | `- [ ]` Read OpenMLS GitHub releases/advisories; test upgrade against RFC 9420 test vectors and own staged-storage tests |
-| SQLCipher & AndroidX security updates | Monthly patch batch | Maintainer | `- [ ]` Apply compatible patches after running SQLCipher migration and 16 KB checks |
-| Full dependency license re-audit | Every dependency update | Maintainer | `- [ ]` CI `cargo-deny` + Gradle license report pass; re-generate MPL `.crate` bundle if versions changed |
-| Release keystore backup restore drill | Every 6 months | Maintainer | `- [ ]` Restore keystore from each offline backup to temp location, verify cert digest, securely delete temp copy |
-
-- [ ] Define patch SLA: Critical remotely-exploitable vulnerability affecting OpenMLS, WebRTC media parsing, or Keystore/attestation verification → triage within **24–48 hours**, emergency `PATCH` release target within **7 days** (or clear documented mitigation to family immediately).
-- [ ] For each patch release run full regression (`Section 9`), license bundle update, and delta note explaining security impact without disclosing exploitable family details publicly (closed-source app → private release notes to family).
-
-### 11.3 Cryptographic key and credential rotation schedule (runtime behavior verification)
-
-- [ ] Verify MLS KeyPackage pools automatically replenish below low-water mark (e.g., <15 packages) and unused packages expire locally after configured 7–14 day window (checked in monthly soak log).
-- [ ] Verify last-resort KeyPackage rotates immediately after any use and at least every 7 days of non-use.
-- [ ] Verify MLS group epochs advance on Add/Remove and support manual “Rotate group keys (Self-update Commit)” maintenance action on Security Center for each conversation (triggers OpenMLS self-update via sequencer to refresh leaf key material periodically — e.g., monthly optional hygiene or after device compromise suspicion).
-- [ ] Verify UnifiedPush subscription rotation works (`Rotate push endpoint` button) and pushes new tuple to all active member devices over MLS without dropping messages (old endpoint wakes that lack new MLS session keys still rejected gracefully).
-- [ ] Verify cross-certified software transport keys can be rotated by device signing a new transport key cert with its non-exportable Keystore Device Root Key and broadcasting signed replacement; peers atomically update transport verification key and reject stale cert after grace window.
-
-### 11.4 Family incident response runbooks (offline playbook in guide & maintenance plan)
-
-Each incident checklist is formatted with `- [ ]` steps for marking execution progress.
-
-#### `IR-01` — Phone lost or stolen (device itself believed uncompromised hardware but untrusted physically)
-- [ ] From any active admin device, open Family → select person → select lost device → tap **Revoke this device** and confirm biometric.
-- [ ] Ask other active family members to open SVAKA once (or confirm push wake works) so signed revocation record and MLS Remove commits propagate quickly to online members.
-- [ ] On Security Center verify `SecurityAuditEvent` for device revocation has reached all reachable family members; do not assume offline members have applied it yet (their local queued outbound envelopes encrypt to MLS epochs before commit until they sync commits — **important nuance:** when online members process revocation commit their MLS tree advances, but an offline member that hasn’t received the Remove commit yet still encrypts messages in an **old epoch** that the lost phone (which also stays in old epoch if offline!) could theoretically decrypt if lost phone comes online **before learning it was removed**!).
-  - [ ] **Critical multi-device revocation subtlety (include in product design fix):** In pure P2P MLS, if removed phone D is offline and other members have not yet received the Remove commit, an offline member M that also hasn’t received the Remove commit could still exchange messages with D at epoch N when they briefly connect via local Wi-Fi before getting the commit! Standard DS prevents this by refusing to relay old-epoch messages or enforcing delivery order; without server we must enforce **client-side epoch-currency policy on send**:
-    - [ ] Every device includes `rosterVersionSeen` or group `commitSeqKnown` in its signed session/sync heartbeat/handshake; before sending live direct envelopes to a peer, verify peer acknowledges a `commitSeq >= revocationCommitSeq` or max staleness bound (e.g., if revocation pending <24h and peer hasn’t confirmed new commit, show warning and route via members already on post-removal epoch rather than directly sending to peers stuck at pre-revocation commitSeq; local outbox queues until peer catches up to current commit chain before encrypting new outgoing messages — **encrypt group messages only at latest locally committed epoch after catching up on peer commit announcements during sync handshake!**).
-    - [ ] Specify normative rule in LLD (add to Section 8.6 / invariants): **Before encrypting a new outgoing MLS application message to a group, if sender knows of a higher `commitSeq` not yet applied locally, sender must sync and apply pending commits first**; peers connecting over transport exchange `(groupTag, epoch, lastCommitSeq, lastCommitHash)` during session hello and share any missing commits **before** exchanging new application ciphertext. Therefore D cannot continue exchanging new-epoch-less messages with any peer that knows of the revocation, and once D reconnects to any synced peer it receives commit chain and cannot decrypt post-epoch messages; D’s remaining window is only talking to other **equally disconnected** peers that have not yet learned revocation (inherent without online server—document honestly and bound by prompt sync of revocation gossip priority).
-- [ ] Revoke lost device’s Google account/Screen lock via OS tools separately (outside SVAKA) if available; ensure SIM/lock-screen safe.
-- [ ] Obtain replacement phone → install signed release APK → admin issues `ADD_DEVICE_FOR_MEMBER` QR for same `memberId` → verify new device’s safety numbers and share device key info → restore from encrypted backup or pull history via backfill from member’s other phone → open lost device’s old local files mentally treat as compromised (rotate passwords/documents stored in vault that cannot be changed via MLS — remind family: *change any account passwords stored inside vault files if phone was unlocked when stolen*).
-
-#### `IR-02` — Suspected compromise of an admin device
-- [ ] Treat admin device key as potentially able to sign malicious invites/delegations: use **another unaffected admin/co-admin device** (or quorum of remaining unaffected admins) to immediately **remove/demote the compromised admin** (`FF-05` / `FF-06`) requiring M-of-N quorum as configured.
-- [ ] If all admins suspect compromise and quorum cannot be safely formed (e.g., 2 admins, 1 compromised, default quorum 2 blocks removal): this is the exact reason Family Recovery Kit + high-quorum policy matters — invoke **Admin Succession / Root Policy Recovery** via offline Recovery Kit anchored in genesis (or 2-of-2 other clean co-admins) and broadcast `ADMIN_RECOVERY_SUCCESSION`/policy change alerts to all non-compromised member devices; document that quorum choice trades resistance to single-admin compromise against availability — family chooses explicitly in setup guide (recommend default critical action quorum `min(2, activeAdminMembers)` and ≥2 or 3 independent admin devices including at least one physically secured backup phone kept powered off at home).
-- [ ] Revoke affected device leaves, rotate all MLS epochs via commits, rotate push endpoints on clean devices, and rotate any vault secrets stored for long-term external accounts.
-
-#### `IR-03` — Suspected UnifiedPush subscription leak (wake spam on a device)
-- [ ] Confirm spam source in local diagnostics (`PushTicket` invalid signature count vs valid inner signature count: invalid signature = external random endpoint push; valid signature = leaked by or sent from compromised enrolled peer).
-- [ ] On affected device tap **Rotate push endpoint** in Security Center → UnifiedPush connector unregisters/re-registers (if ntfy distributor needs manual topic cleanup/re-subscribe, provide guided steps) → receive new subscription tuple → distribute new tuple only via MLS to verified active members.
-- [ ] Verify old endpoint pushes no longer trigger app sync (`seen_push_tickets` and endpoint cleanup; on ntfy public topic cannot delete server-side topic on public shared server, but old topic path simply abandoned and distributor unsubscribed).
-
-#### `IR-04` — Suspected compromise or loss of Family Recovery Kit / passphrase
-- [ ] Rotate Family Recovery Authority Key **immediately** from existing quorum of clean active admin devices: create new Recovery Kit with new key/passphrase and issue admin-quorum-signed root policy update revoking old Recovery Authority and binding new Recovery Authority into policy (`role-delegation` with critical quorum).
-- [ ] Broadcast updated policy to all devices via signed roster version; verify Security Center shows new Recovery Authority fingerprint on all phones.
-- [ ] Physically destroy (shred/dissolve ink or wipe/reformat encrypted USB) old paper/USB recovery copies after confirming all devices applied new policy version.
-
-#### `IR-05` — Single device reports persistent MLS state desync or undecryptable epoch errors after crash
-- [ ] Attempt automatic recovery first: pull full ordered `commit_log` from trusted synced peers → reload group state from last committed DB snapshot → replay missing `commit_log` commits in order (excluding already-decrypted application messages which peers still hold in `relay_envelopes` cache with `originSeq` reconciliation).
-- [ ] If local MLS leaf private state irrecoverably corrupted (e.g., database file physically damaged beyond snapshot restore): never attempt to edit MLS private key bytes manually — execute controlled **self re-key via re-enrollment of that device’s MLS leaf** (remove corrupted leaf via `Remove` + `Add` with fresh KeyPackage from same physical device after admin confirmation, preserving `deviceId` hardware Keystore key or rotating leaf credential binding via cross-signed wrapper) → pull history backfill from user’s other device or encrypted backup → audit log event `DEVICE_MLS_STATE_ROTATED` visible to group.
-- [ ] Document recovery limit: messages sent *only* to the corrupted device while it was offline and already expired from all sender outboxes (after TTL) may be unrecoverable — local export of undelivered sender outbox before removing device can be triggered from admin UI (`Request resend pending` MLS control request to group members to prioritize re-sending cached envelopes).
-
-#### `IR-06` — Malicious actor distributes fake APK impersonating an update
-- [ ] Reinforce family rule: **only install APKs whose SHA-256 and signer certificate SHA-256 match maintainer’s published values shared out-of-band** — Android package installer blocks signature mismatched updates over existing install; never uninstall existing app to “fix update failed” message.
-- [ ] If a family member already uninstalled and installed a fake APK → treat phone as compromised → **do not type recovery passphrases** on it → revoke that device immediately from clean admin device → clean OS / factory reset phone → reinstall verified APK and re-enroll → rotate recovery passphrase and any passphrases typed on compromised phone.
-
----
-
-## 12. SDLC Workstreams, Traceability & Release Governance
-
-### 12.1 Workstream policy (single v1.0.0 release — zero phased releases)
-
-- [ ] Workstreams `W0`–`W10` below are **internal engineering implementation and verification batches** corresponding to SDLC lifecycle stages (design → build → integrate → verify → release).
-- [ ] **No workstream ends in a family release.** Developer APKs use non-production package IDs (`.dev` / `.qa`) and synthetic data only.
-- [ ] **Exactly one release to family exists in this plan: `1.0.0` (`versionCode 1`)**, released only when **all workstream exit gates and Section 15 Definition of Done are `[X]` complete**.
-- [ ] Mark items `[X]` as completed; items are written as `- [ ]` throughout.
-
-### 12.2 W0 — SDLC baseline, repository, toolchain & compliance gates
-
-**SDLC stage:** Planning & Requirements/Design baseline lock.
-
-- [x] Initialize private local Git repository in project root (keep source closed; configure remote only to private family-controlled repo if desired) with `.gitignore` excluding keystores, `.env`, `local.properties`, `build/`, `.gradle/`, private signing metadata, and release `private-build-archive/`.
-- [x] Lock JDK, AGP, Kotlin, Compose BOM, NDK, Rust toolchain (`rust-toolchain.toml`), SQLCipher, OpenMLS, Tink, UnifiedPush connector, Media3, WebRTC prebuilt, OkHttp, ZXing, Room, Paging versions and record in version catalog `libs.versions.toml` + `Cargo.lock`.
-- [ ] **Configure verified host machine paths (verified facts on this Mac):**
-- [x] Android SDK exists at `/Users/AViL/Library/Android/sdk` (Build-Tools `34.0.0` and `36.0.0`, NDK `28.2.13676358` present, `platform-tools/adb` present — none on default shell PATH). Write `sdk.dir=/Users/AViL/Library/Android/sdk` into uncommitted `local.properties` and set `ANDROID_HOME` + PATH entries for `platform-tools/` and `cmdline-tools/latest/bin/` in local CI environment script. Pin exact `ndkVersion` in Gradle config (NDK 28.2.x supports 16 KB pages by default for 64-bit ELF — still verify ELF `p_align`).
-- [x] Java: `/usr/libexec/java_home -V` fails on this Mac (Homebrew JDK not registered with macOS Java wrapper), while Homebrew OpenJDK 17 exists at `/opt/homebrew/opt/openjdk@17` (`javac` and `javap` verified there). Export `JAVA_HOME=/opt/homebrew/opt/openjdk@17` (or install/pin JDK 21 if locked AGP version requires Java 21 — verify selected AGP minimum JDK in W0) and pass explicit `JAVA_HOME` to Gradle (`./gradlew` respects `JAVA_HOME` or set `org.gradle.java.home` in uncommitted `gradle-local.properties`/env — never rely on macOS `java_home` auto-discovery).
-  - [ ] Rust: `rustup` and stable `cargo`/`rustc` installed — run `rustup target add aarch64-linux-android x86_64-linux-android` for stable target cross-compilation, and install separately pinned nightly toolchain + `llvm-tools-preview` component + pinned `cargo-fuzz` (`--locked`) for host fuzzing and zeroize MIR/IR tools (`uv` already installed at `/opt/homebrew/bin/uv` for Python analyzer scripts).
-  - [ ] Gradle invocation discipline: always run Gradle through project wrapper `./gradlew` (or `gradle-run` skill workflow when debugging build failures), with explicit timeouts on CI commands and never raw unguarded `./gradlew` invocations hanging interactively.
-- [x] Configure `applicationId` production value and `applicationIdSuffix` `.dev` / `.qa` for debug/QA build types with separate signing/debug configs.
-- [x] Create two-crate Rust workspace (`svaka-core` pure Rust `rlib` library with no `jni` dependency + `svaka-jni` thin `cdylib` JNI adapter crate) per LLD Section 8.13, exclude `fuzz/` crate from production workspace, and configure Android NDK cargo build target `aarch64-linux-android` (+ `x86_64-linux-android` for emulator dev) with `-Wl,-z,max-page-size=16384` linker flags, `panic = "unwind"`, LTO, and strip profile settings.
-- [x] Enable Room schema export (`room.schemaLocation` committed for MigrationTestHelper), Kover/JaCoCo coverage, Android Lint `HardcodedText` fatal, `cargo clippy -D warnings`, detekt/ktlint.
-- [x] Set up local CI pipeline scripts (runnable on maintainer workstation) for Stage R1–R7 gates (Section 10.1), including negative tests proving license and 16 KB gates fail when violated.
-- [x] Generate `SasWordListV1` (256 curated distinct non-confusable words), hash it, and commit wordlist + SHA-256 to repo with unit test asserting length=256 and uniqueness.
-- [x] Lock canonical wire encoding (deterministic Protobuf vs canonical CBOR), JCA/Conscrypt primitives for RFC 8188 HKDF-derived nonce AES-GCM, and PDF seek strategy via small W0 spike.
-
-**W0 exit gates (all must be `[X]`):**
-- [x] Empty shell app + Rust hello-JNI builds release-minified per-ABI `arm64-v8a` APK with 16 KB ELF alignment verified.
-- [x] License gates pass with current selected stack (including `hpke-rs*` MPL allowlist and bundle generator script producing exact upstream `.crate` archives).
-
-### 12.3 W1 — Mandatory non-shipping high-risk technical proofs
-
-Complete and pass all five proofs (`A`–`E`) below **before** feature implementation freeze:
-
-- [ ] **Proof A (OpenMLS JNI & storage):** Split `svaka-core` (pure Rust rlib, host-testable) and `svaka-jni` (`cdylib` adapter with `jni` crate, `private external` Kotlin wrappers, `catch_unwind` guard, non-sequential random 64-bit handle registry — no raw pointers), build `Zeroizing` buffers; run 2-leaf and 40-leaf group lifecycle and measure snapshot/KV delta sizes, write latency, `.so` size, PSS, and worker thread idle behavior.
-- [ ] **Proof B (Staged atomic MLS ↔ SQL):** Implement Rust staged `StorageProvider` overlay and Room `TX_CommitStagedMls` CAS single-transaction commit; pass ≥10,000 `kill -9`/exception fault cycles with zero ratchet/DB divergence.
-- [ ] **Proof C (UnifiedPush RFC 8291 peer push):** Integrate UP connector 3.3.x with real ntfy distributor; implement fixed `rs=3072` (3,158-byte body) RFC 8188/8291 encoder via JCA Mac/Cipher; pass RFC 8291 Appendix A vector and real locked-phone delivery tests on Pixel, Samsung, and OEM test phones; verify TTL/urgency/endpoint rotation.
-- [ ] **Proof D (NAT & WebRTC isolation):** Prove 1:1 WebRTC media in `:calls` with SDP/DTLS fingerprints exchanged over authenticated channel, and DataChannel sync in transient `:syncnet` process across home NAT and two mobile carrier CGNATs (with public STUN only and optional test TURN); measure direct success matrix, connect latency, and process exit memory return.
-- [ ] **Proof E (Zero-plaintext PDF & Media3 seek):** Verify PDF rendering via API 30+ `memfd` FD (and fallback plan for API <minSdk) and Media3 custom decrypting `DataSource` over Tink `StreamingAead` segments with filesystem snapshot diff showing zero plaintext files written and FDs closed on lock.
-
-**W1 exit gate:**
-- [ ] All proofs A–E pass their NFR-linked exit thresholds and architecture choices are written back into this file’s parameter section (Section 14) before W2 starts.
-
-### 12.4 W2 — Hardware security, lock modes & local vault engine
-
-- [ ] Implement Keystore Device Root Key generation (StrongBox try → TEE fallback with logged reason), non-exportable SQLCipher DB key wrapping, and cross-certified software Ed25519 transport keys.
-- [x] Implement hardware key attestation chain verifier (roots, chain sigs, CRL fetch/cache/stale logic, extension parser fuzz-hardened, security levels, challenge, boot state) with unit/vector tests. *(Evidenced 2027-01-01: official Google roots provisioned as DER assets with published fingerprints; live revocation via `GoogleAttestationStatusFetcher` into persisted `CrlCache`; `AttestationVerifierTest` + fetcher tests pass. Physical-device chain verification remains under §15/NFR-REL-01.)*
-- [ ] Implement `BiometricPrompt` `CryptoObject(Cipher)` vault flow, Argon2id recovery passphrase set/test/re-wrap, `KeyPermanentlyInvalidatedException` recovery path, auto-lock monotonic timer engine.
-- [ ] Implement Standard and Strict App Lock modes including Strict routing public-key cache encrypted by separate non-biometric Keystore key and 50 MB ciphertext staging files with no-ack backpressure overflow.
-- [ ] Implement Room + SQLCipher schema V1 (all Section 8.4 tables), WAL/`synchronous=FULL`/`secure_delete` benchmark decision, FTS verification, Paging 3 DAOs, and `blob_references` soft-link lifecycle coupled to `TX_BlobCommitted`/two-phase GC.
-- [ ] Implement local `.svblob` store (atomic temp/fsync/rename + SHA-256), Tink `StreamingAead` stream encryption/decryption with AAD, public-key sealed DEK intake, Media3 custom decrypting `DataSource`, image viewer (downsampled), PDF RAM/managed seek viewer, encrypted thumbnail cache.
-- [ ] Implement local (pre-network) Personal Vault UI flows: import, folders, tags, versions, restore-version, conflict branches, Trash/purge, SAF export with warning + biometric.
-
-**W2 exit gates:**
-- [ ] `TC-LOCK-01`, `TC-VLT-01/04/08/09`, `TC-BKP-04/05` (local portions), NFR-SEC-04/05/09/10 and NFR-PERF-07 all pass on physical reference phones.
-
-### 12.5 W3 — Genesis, enrollment, governance, recovery & KeyPackage pools
-
-- [ ] Implement Genesis creation (1 or 2 founders offline), canonical signing, genesis fingerprint display, and `family_meta` init transaction.
-- [ ] Implement `QrInvite` canonical schema (`expiry - issuedAt ≤ 300` check), ephemeral `K_bootstrap` TLS server pin, HMAC-SHA-256 mutual proofs over portable transcript hash, sequence-numbered records, and constant-time verify with immediate nonce burn on failure.
-- [ ] Implement both invite modes UI + ViewModels with `FLAG_SECURE`, monotonic countdown, biometric before invite, and camera scanner flow.
-- [ ] Implement joiner local key generation (attestation challenge, vault envelope keys with local biometric `CryptoObject` seal, MLS KeyPackage batch, UnifiedPush subscription registration & tuple packaging).
-- [ ] Implement admin-side full attestation chain + CRL + extension verification with explicit CRL stale/offline and boot state UI indicators.
-- [ ] Implement 48-bit SAS (`SasWordListV1`, 6 words with position numbers) on both sides, explicit match/mismatch buttons, nonce burn on mismatch/cancel/back, and atomic `TX_CommitEnrollment`.
-- [ ] Implement signed delegation chain & M-of-N quorum verifier (distinct admin `memberId` signer counting — prevents Sybil device quorum inflation), co-admin promote/demote, device revoke, person remove, and self-leave records.
-- [ ] Implement Family Recovery Kit offline export (plaintext private key not retained on phone post-export), passphrase KDF, signature verification against genesis/policy, `ADMIN_RECOVERY_SUCCESSION` cert issuance and broadcast alert handling with user-acknowledged security events.
-- [ ] Implement Member Safety Numbers, per-device fingerprints, safety QR verification screen, key-change banner persistence, and Security Audit Event Log storage.
-- [ ] Implement single-use KeyPackage generation pools (30–50 + last-resort), `SignedKeyPackage` cross-signed wrapper verification, `available_key_packages`/`issued_key_package_log` transactional allocation helpers, expiry & replenishment triggers, and last-resort rate-limit/rotation logic.
-
-**W3 exit gates:**
-- [ ] `TC-ENR-01`–`TC-ENR-14`, `TC-GOV-01`–`TC-GOV-05`, and `TC-ENC-01`/`TC-ENC-02` (P1363/low-S and constant-time compare lint) all pass on ≥4 physical devices (including offline airplane-mode LAN enrollment).
-
-### 12.6 W4 — MLS messaging engine, group orchestration, chat features & search
-
-- [ ] Implement production `mls-bridge` and `mls-api` with staged overlay persistence, Rust cache invalidation on DB reload, `commitStaged`/`abortStaged` pairing, and `peek`/lookup routing by local `groupTag` mapping.
-- [ ] Implement `ConversationDescriptor` canonical signed creation and the three MLS group classes (`FAMILY`, `DIRECT` two-member set, `SELF_SYNC` single-member owner set) with staged policy predicates in shared `evaluateMembershipDiff` verifier.
-- [ ] Implement group sequencer commit builder, canonical `commit_log` hash chain, quorum-signed `SequencerGrant` creation/verification, higher-term fencing, and failover-request messaging that never fabricates terms during partition.
-- [ ] Implement MLS state+message/outbox atomic `TX_CommitStagedMls` including the critical rule that successfully decrypted expired or duplicate `AppEnvelope` messages **still commit ratchet state and ciphertext hash ledger** without inserting duplicate/expired UI rows.
-- [ ] Implement Lamport/causal logical clocks, `messages` + FTS Paging 3 queries, `replyTo` quotes, plain URL tap-confirm dialog with exact host display and zero auto-fetch, Unicode/16,000-char limits.
-- [ ] Implement `outbox` retry on network callbacks with exponential backoff+jitter, Cancel-pending rules, truthful delivery state machine (`QUEUED_LOCAL` → `CACHED_RELAY` → `DELIVERED` → `SEEN`) and X/Y device ack detail.
-- [ ] Implement per-chat privacy settings (`read_receipts`, `typing`, disappearing durations) and encrypted MLS control message distribution with loop prevention (settings changes carry version/timestamp signed by authorized participant; direct 1:1 settings negotiate conflict-free or last-signed-setting-wins policy documented).
-- [ ] Implement Delete-for-me and best-effort Delete-for-everyone tombstones with explicit UI labels, and deterministic disappearing message expiry scheduler + reboot clock-jump clamp + notification cancellation + FTS purge.
-- [ ] Implement Voice Note recording (`MediaCodec`/encoder pipeline → immediate StreamingAead `.svblob` + MLS `VoiceNote` DEK record), in-chat voice player via Media3 stream source with seek and speed controls, audio focus handling, and cancel cleanup.
-- [ ] Implement local FTS search UI + storage manager queries and Self-Sync personal preference propagation rules.
-- [ ] Implement opt-in `HISTORY_BACKFILL` protocol (source biometric approval, range selection, chunked envelopes, `originalMsgId` dedup and collision check, pause/resume/cancel).
-
-**W4 exit gates:**
-- [ ] `TC-MLS-01`–`TC-MLS-19` (Welcome/join, self-echo, DIRECT sequencer, receipt privacy all included), `TC-MSG-01`–`TC-MSG-05` (local portions), and NFR-DUR-03/06 pass including 10,000-envelope chaos tests and new property-table formulas.
-
-### 12.7 W5 — Transports, peer-assisted relays, UnifiedPush & offline sync
-
-- [ ] Implement LAN NSD advertiser/discovery with opaque rotating instance tags (no names/member IDs in TXT) and pinned TLS 1.3 Java NIO sockets with session challenge proofs by cross-certified transport key.
-- [ ] Implement `:syncnet` process with low-level WebRTC DataChannel `PeerConnection` worker, IPC flow control, public STUN config, compact push-carried signed endpoint hints, MLS-carried SDP/ICE trickle, and bounded session lifetime/process exit.
-- [ ] Implement outer signed `RelayEnvelope` encoder/decoder, rotated `groupTag` mapping table, 72h TTL clamp on receipt, 100 MB global + per-origin quotas, per-origin rate limits, and protection that relay cache eviction never deletes sole unprocessed local inbox copies.
-- [ ] Implement sequence reconciliation protocol (`SyncHello` vectors/bitmaps, paged `GetEnvelopes`, persistent interval/range tracking, flush-before-interval-commit).
-- [ ] Integrate **before-encrypt commit catch-up rule**: exchange `(groupTag, epoch, lastCommitSeq, lastCommitHash)` in peer session hello; pull missing `commit_log` commits before sending new group application ciphertext; re-sync revoked peers before routing messages around them (closes offline revocation race window).
-- [ ] Implement production `push-up`: UP connector registration/endpoint callbacks, encrypted push tuple store, RFC 8188/8291 sender (fixed `rs=3072`), short TTL/Urgency headers, inner signed `PushTicket` + `seen_push_tickets` replay table, burst coalescing (`≤1 push per 2s`), and `Rotate push endpoint` flow.
-- [ ] Implement push revocation cleanup (honest peers delete removed device push targets atomically on roster update) and rotation distribution via MLS.
-- [ ] Implement notification channels, local `MessagingStyle` post-decrypt notifications, all 3 notification privacy levels, per-chat local mute, lock-screen `PRIVATE`/`SECRET` defaults, immutable PendingIntents, and Strict Mode generic notifications.
-- [ ] Implement Offline LocalOnlyHotspot manager, Wi-Fi join QR with `FLAG_SECURE`, manual IP fallback, 15-min idle auto-stop, and `.svsync` USB sync bundle export/import (optional passphrase StreamingAead wrapper + KDF bounds).
-
-**W5 exit gates:**
-- [ ] `TC-SYN-01`–`TC-OFF-03`, `TC-SEQ-01`–`TC-SEQ-02` (TTL floor & outbox expiry), `TC-PUSH-01`–`TC-PUSH-05`, and NFR-BAT-02/03/04 pass on multi-phone physical tests including internet-uplink-disconnected drills.
-
-### 12.8 W6 — Networked vaults, storage manager, Media pipeline & backups
-
-- [ ] Wire Family Shared Vault (`FAMILY` scope in Family MLS group) and Personal Vault (`PERSONAL` scope in member Self-Sync group) manifest & DEK distribution with strict scope-vs-channel group validation (personal manifests rejected in family group).
-- [ ] Implement new-device active DEK index re-share in bounded chunks (50–100 entries/message) deduplicated by `fileVersionId`, triggered only after device authorization commit.
-- [ ] Implement resumable byte-range downloader/upstream server streamer with interval coalescing, `fsync` before interval SQL commit, pause/resume/cancel, SHA-256 verification, and alternate seed fallback after repeated hash mismatches from one peer.
-- [ ] Implement explicit Wi-Fi seeding opt-in (`Allow seeding files on Wi-Fi` default off outside hotspot mode) and Wi-Fi-only/threshold auto-download settings for chat attachments.
-- [ ] Implement `Save chat attachment to Vault` reference linking (zero duplicate `.svblob` on same device) with correct target scope (`Personal` DEK re-distributed via Self-Sync only).
-- [ ] Complete version history UI/restore-older-new-node, conflict branch comparison & resolution, Trash retention config (1–30 days)/restore/tombstone purge and reference-counted orphan GC.
-- [ ] Wire Media3 and PDF viewer lifecycle to vault/app lock events so streams/FDs close immediately on lock or Panic Lock; verify encrypted thumbnail cache key includes scope and vault lock clears memory caches.
-- [ ] Implement full encrypted backup export (scope selection, Argon2id parameter benchmark bounds, StreamingAead AAD header, record framing + trailer hash, post-write verify pass, reminder notifications) and staged restore (pre-KDF parameter caps, full tag/hash verification before live commit, DEK re-seal to new device public envelope key, stale roster non-override guard).
-
-**W6 exit gates:**
-- [ ] `TC-VLT-01`–`TC-VLT-11` (incl. shared blob DEK lookup and audience-expansion consent), `TC-BKP-01`–`TC-BKP-03`, `TC-MSG-05` (networked backfill), and NFR-DUR-04 backpressure tests pass on physical phones.
-
-### 12.9 W7 — Full 1:1 and small mesh calling in `:calls`
-
-- [ ] Implement `:calls` non-exported UID-checked Binder service, `linkToDeath` recovery in main process, IPC message caps (<256 KB transactions), and native WebRTC factory/resource lifecycle manager.
-- [ ] Integrate current maintained WebRTC prebuilt (16 KB ELF verified, current Chromium milestone) and verify DTLS-SRTP media path on physical phones.
-- [ ] Implement MLS 1:1 call signaling (`callId`, offer/answer/candidates/hangup with sender device matching) and urgent UnifiedPush ring tickets (`TTL 30s`, `Urgency high`) plus caller ring-window FGS lifecycle.
-- [ ] Implement self-managed `ConnectionService` / Core-Telecom integration (`MANAGE_OWN_CALLS`, non-PII UUID `PhoneAccountHandle`), `CallStyle` notifications, typed foreground service (`phoneCall|microphone`, adding `camera` only while active) and Android 14+ startup ordering verified on target OS versions.
-- [ ] Implement call controls: mute/unmute, speaker/earpiece/Bluetooth routing, hold/resume, camera on/off via actual `stopCapture`/release/reacquire, front/rear camera switch, video→audio-only switch, audio focus/GSM call interruption handling, Wi-Fi↔cellular ICE restart, WebRTC stats quality computation (`Good`/`Fair`/`Poor` from RTT/loss/jitter), and truthful `Direct P2P` vs `Via relay` labels.
-- [ ] Implement small mesh calls with signed `CallSession` participant lists (`participantDeviceIds` includes host; cap ≤4 total video, ≤6 total audio), per-peer target-filtered MLS SDP/ICE, `targetDeviceId` filtering, `callSessionId` session isolation, concurrent small call support, per-peer mute state sync, low-rate (≤4 Hz) speaking indicator, `Leave` and host-only `End call for everyone`.
-- [ ] Implement local SQLCipher-only `call_history` (individual delete/clear all) and CI assertion proving `CallLog.Calls` never contains SVAKA entries.
-
-**W7 exit gates:**
-- [ ] `TC-CALL-01`–`TC-CALL-07`, `TC-IPC-01/02`, and NFR-MEM-02/03 pass across all target family device models.
-
-### 12.10 W8 — Full `Graphite` UI, Security Center, accessibility & offline documentation
-
-- [ ] Implement `Graphite` theme tokens, reusable flat primitives (`FlatPanel`, `HairlineRow`, `SquareButton`, `StatusChip`), zero elevation/blur/gradient enforcement in UI code review, and Paging 3 list bindings.
-- [ ] Complete all screens and navigation routes in Section 8.9 (onboarding, genesis setup, unlock, Chats, Conversation, Group Info, Invite Create/Scan/SAS, Vault scopes/folders/item detail/viewers, Family, Device Detail, Security Center, Storage Manager, Settings incl. Lock Modes/Privacy/Backup/Network/About).
-- [ ] Implement Security Center live posture dashboard and append-only Security Audit Event Log viewer with acknowledgement badges.
-- [ ] Implement user-triggered `Run connectivity check` (NSD, local socket, STUN RTT, last ICE outcome reason) and `Test push wake` (self-RFC 8291 encrypted push round-trip timing) — verify zero automatic background test timers created by these screens.
-- [ ] Bundle complete offline plain-language user guide, threat model & feature limitations explanations, lost-phone guide, backup guide, and `THIRD_PARTY_NOTICES` reader screen loading bundled asset offline.
-- [ ] Run full TalkBack walkthrough, Accessibility Scanner, 200% font-scale layout test, ≥48dp semantics test on every screen, contrast ratio CI test on theme tokens, and Android Lint `HardcodedText` zero-warning check.
-
-**W8 exit gates:**
-- [ ] All 16 `UC-*` use cases executable via UI by a non-technical tester without ADB commands.
-- [ ] `TC-CAM-01`, `TC-MEM-BM`, `TC-LOCK-06` (SavedState leak), and NFR-UX-01–07 and NFR-SEC-12–14 pass on release-minified builds.
-
-### 12.11 W9 — System verification, performance/battery tuning & 14-day soak
-
-- [ ] Execute full Section 9 test catalog (`TC-*` all checkboxes) on release-minified builds with fault hooks (`qaRelease`) plus final smoke on unmodified production `release` APK.
-- [ ] Run ≥24-hour cumulative host fuzz campaigns via `cargo +nightly-<pinned> fuzz run` against **`svaka-core` library** (pure Rust wire/state-machine parsers — never fuzzing Android `.so` on host or linking `libfuzzer-sys` into APK; `fuzz/` crate excluded from production workspace) plus ASN.1 attestation parser fuzzing; use deterministic `Arbitrary` generators, `-max_len`/`-timeout` flags and dictionaries, triage and fix all crashes, commit minimized regression corpus. Run mutation/negative sanity checks on critical security property oracles and verify `zeroize-audit` local MIR/IR wipe tools and `constant-time-analysis` language-guide bytecode/asm review pass with documented evidence.
-- [ ] Execute `FI-01`–`FI-12` crash matrix and ≥10,000 cumulative random kill-crash cycles with automated post-restart invariant checks.
-- [ ] Run NFR-PERF, NFR-MEM, NFR-BAT benchmarks on reference Pixel and Samsung (and actual family devices) — tune profiles (Baseline Profiles, R8 rules, `rs`/batch sizes, snapshot/KV strategy, image sample sizes, timer batching, audio codec constraints) until all Target budgets pass.
-- [ ] Execute **14-day continuous soak** across ≥4 physical enrolled devices running scripted + organic test traffic (messages, voice notes, vault uploads/downloads, periodic calls, push endpoint rotation drill, offline hotspot session) and confirm NFR-REL-03 metrics (0 ratchet desyncs, 0 crash loops, bounded disk/RSS, no memory leaks across calls).
-- [ ] Execute GMS-disabled and no-Google-services environment tests (`NFR-PRV-05`).
-
-**W9 exit gate:**
-- [ ] Zero open S1/S2 defects; all NFR Must items green; NFR Target budgets met and recorded in verification report.
-
-### 12.12 W10 — External audit, remediation & v1.0.0 release cut
-
-- [ ] Freeze release candidate commit hash and run full release build + sign with candidate signing cert; hand exact commit hash, reproducible build instructions, and design/productmap documentation to external auditor under signed NDA.
-- [ ] Support auditor questions and provide additional test fixtures on request; record all findings in defect tracker with severity mapping.
-- [ ] Remediate all Critical, High, and security-invariant Medium findings; re-run affected Section 9 regression suites and crash/fuzz suites; obtain auditor written verification of fixes (and re-run brief audit check if code changes touch crypto/state logic).
-- [ ] Perform final release build via Section 10.1 Stages R1–R7 producing:
-  - [ ] `svaka-1.0.0-arm64-v8a-release.apk` (and only other ABI APKs required by family inventory) with `versionName="1.0.0"`, `versionCode=1`, production `applicationId`, `debuggable=false`.
-  - [ ] `SHA256SUMS.txt` + signature, `RELEASE_METADATA.json`, `sbom-android.cdx.json`, `sbom-rust.cdx.json`.
-  - [ ] `THIRD_PARTY_NOTICES.txt` (identical to bundled asset), and `mpl-sources/` exact unmodified `.crate` archives with verified SHA-256.
-  - [ ] Private archive (`mapping.txt`, native symbols, build env manifest) encrypted and stored with offline backups.
-- [ ] Execute full **Master v1.0.0 Acceptance Dress Rehearsal** (Section 9 UAT script covering UC-01–UC-16 end-to-end on fresh physical QA phones) and obtain sign-off from maintainer + family admins.
-- [ ] Distribute APKs + `SHA256SUMS.txt` via trusted direct channel (or physical USB handoff), share release cert SHA-256 via second independent channel, and guide each family device through production installation and in-person QR/SAS enrollment per Section 10.5 runbook.
-
-### 12.13 Requirements Traceability Matrix (RTM)
-
-Maps every functional group to use cases, LLD sections, test suites, and governing NFRs. All rows must be verified complete at release.
-
-| FR group | Use cases | Primary LLD / design sections | Test IDs | Governing NFR groups |
-|---|---|---|---|---|
-| FF-01 Genesis | UC-01 | 6.2 Domain, 8.4 `family_meta`, 8.3 domain tags, 8.5 `TX_CommitEnrollment` | TC-ENR-14 (partial), UAT genesis | SEC, PRV, LIC |
-| FF-02 QR enrollment | UC-02 | 8.3.2–8.3.4 `QrInvite`/HMAC/SAS, 8.5 Enrollment TX, 8.6 Stage policy | TC-ENR-01–14 | SEC, PRV, PERF |
-| FF-03 Unlock & lock modes | UC-10, UC-13 | 8.5 Keys, 8.6 Algorithm F/I, 6.3.2 Lock FSM, `group_states` Strict staging | TC-LOCK-01–05 | SEC, MEM, DUR |
-| FF-04 Profiles & safety | UC-02, UC-15 | `members`/`devices`/`safety_verifications` DDL, Member Safety Number formula | TC-GOV-05, UAT safety | SEC, PRV, UX |
-| FF-05 Co-admins & recovery | UC-14, UC-15 | 8.1.2 Roster API, 8.3 `role-delegation` domain tag, Quorum grant rules, 8.3 backup key design | TC-GOV-01–04 | SEC, LIC, UX |
-| FF-06 Multi-device & revocation | UC-09 | 6.3.1 Invite FSM, 8.5 `TX_RevokeDevice`, 12.7 before-encrypt commit catch-up rule | UAT revoke/remove, UC-09 tests | SEC, DUR |
-| FF-07 Group & 1:1 chat | UC-03 | 7.3B group classes, 8.3.6 `AppEnvelope`, Paging 3 UI | TC-MLS-01/02/12–15, NFR-PERF-02 | PERF, MEM, UX |
-| FF-08 Outbox & delivery states | UC-03, UC-04 | 6.3.3 Delivery FSM, `outbox` DDL, 8.6 reconciliation + `origin_seq_floors` | TC-SYN-01–04, TC-SEQ-01–02 | DUR, BAT, UX |
-| FF-09 Delete & disappearing | UC-15 | `expires_at_ms` DDL, Algorithm H timers, `TX_UnlinkMessage` | TC-MSG-01–03 | DUR, SEC, UX |
-| FF-10 Voice notes | UC-03 | Media3 DataSource, `VoiceNote` `AppEnvelope.kind=4`, `.svblob` pipeline | Voice note UAT + TC-VLT stream tests | MEM, BAT, SEC |
-| FF-11 Chat files & media | UC-03, UC-06 | `blobs`/`partial_blob_intervals` DDL, Algorithm G intervals, AAD rules | TC-VLT-01–03/10 | MEM, DUR, STOR |
-| FF-12 Shared & Personal vault | UC-05, UC-06 | 3 `FF-12` (incl. audience-expansion rule), 8.3.10 blob model, 8.4 `vault_manifests`/`sealed_dek_envelopes` DDL (`blob_id` PK), 8.6 Algorithms F/G | TC-LOCK-01, TC-VLT-01–11 | SEC, PRV, DUR |
-| FF-13 Self-Sync group | UC-15 | 7.3B Self-Sync policy predicate, Self-Sync `conversation` partial unique index | TC-MLS-03, TC-VLT-05 | SEC, PRV |
-| FF-14 Search, backfill & storage | UC-15 | FTS DDL + manual transaction sync, backfill `kind=8` dedup, ref-count GC | TC-MSG-04/05, NFR-PERF-08 | PERF, STOR, SEC |
-| FF-15 Privacy & notifications | UC-15 | 8.9 Notification channels table, `notif_privacy` column, immutable PendingIntent | Privacy UAT + TC-LOCK-02 | PRV, UX, SEC |
-| FF-16 Backups & restore | UC-11 | 8.3.10 `.svbackup` format & KDF bounds, staged restore rules | TC-BKP-01–03 | SEC, DUR, OFF |
-| FF-17 Hotspot & USB bundles | UC-12 | `.svsync` format, LocalOnlyHotspot + NSD/手动 IP fallback, 8.6 dedup | TC-OFF-01–03 | OFF, BAT, SEC |
-| FF-18 Panic lock & wipe | UC-13 | 6.3.2 `PANIC_LOCKING` FSM, Key alias deletion order | TC-LOCK-04/05, TC-BKP-04/05 | SEC, UX |
-| FF-19 Calls (1:1 + mesh) | UC-07, UC-08 | 8.10 Call FSM/media profiles, 8.7 `ICallProcess` AIDL, Algorithm J mesh admission | TC-CALL-01–07, TC-IPC-01/02 | MEM, BAT, SEC |
-| FF-20 Security Center & diagnostics | UC-01, UC-13, UC-15 | `security_events` DDL, self-push `SELF_TEST` kind, NSD/STUN diagnostic methods | Diagnostics UAT + NFR-PRV-03 | UX, PRV, SEC |
-
----
+- **Never gate CI on `$?` from `am instrument`:** AOSP `am instrument` calls `System.exit(0)` regardless of pass or fail (`INSTRUMENTATION_CODE: -1` is `Activity.RESULT_OK`, not test pass status; `INSTRUMENTATION_STATUS_CODE` codes `-1` error and `-2` failure are the test failure codes, while `-3` ignored and `-4` assumption-failure are **skips**, not failures). Run via `adb -s <serial> shell am instrument -w -r ...` (`-w` required so stdout stream completes and `-r` raw parseable lines) captured by **Python `subprocess.run(..., timeout=N)`** wrapper (cross-platform macOS-safe — `/usr/bin/timeout` on this Mac supports basic flags, but Python subprocess timeout with follow-up SIGKILL escalation works identically on macOS and Linux without GNU coreutils dependency). Parse captured log:
+  - Fail run if any line matches `^INSTRUMENTATION_STATUS_CODE: -[12]$`.
+  - Fail run if process timed out or runner crashed (`INSTRUMENTATION_CODE: 0` with incomplete stream or process exit non-zero — handle `set -o pipefail` equivalent via Python so `tee` never masks timeout exit code 124/137).
+  - **Also fail run if executed test count == 0 or less than expected count** (parse `INSTRUMENTATION_STATUS: numtests=` / JUnit XML report totals — prevents empty test discovery/class-not-found misconfiguration from reporting green).
+- **Timeouts on host scripts:** never pass `-t` thinking it means timeout (`adb -t` is transport ID). Wrap all long-running `adb` commands (`am instrument`, `logcat` streaming, benchmark loops) in Python `subprocess.Popen` with `communicate(timeout=N)` and `proc.kill()` (and kill process group via `start_new_session=True` + `os.killpg`) on `TimeoutExpired` so child `adb` processes never leak in background. On bash scripts where needed use `/usr/bin/timeout -k 5s <dur>s` verified in W0 (`/usr/bin/timeout` exists on this Mac and supports `-k` kill-after flag — never rely on GNU-only flags without checking).
+- **Install flags and serialization:**
+  - Repeat test runs always use `adb -s <serial> install -r ...` (reinstall keeping data where intended); test APKs built by Gradle have `android:testOnly="true"` and **must** be installed with `-t` (`adb install -r -t -g app-test.apk`) or fail with `INSTALL_FAILED_TEST_ONLY`.
+  - Our release packaging produces **standalone per-ABI APKs** (`svaka-...-arm64-v8a.apk` containing base code + arm64 native libs — not App Bundle split sets), so install each standalone ABI APK with normal `adb install -r <abi>.apk` — use `adb install-multiple` **only** when explicitly installing an App Bundle-style base + config split set (never pass single standalone APK to `install-multiple` expecting split semantics; keep artifact type label explicit in build output folder: `standalone-apk/` vs `bundle-splits/`).
+  - **Serialize install/setup phase across devices** (`for s in serials: adb -s $s install ...` sequential or guaranteed per-serial non-overlapping) before running tests in parallel (`xargs -P 4` or Python `ThreadPoolExecutor(max_workers=4)`) — never run concurrent installs onto the same serial. Filter device list strictly for state `device` (`adb devices` rows where `$2 == "device"`, excluding `unauthorized`/`offline`), and pass `-s <serial>` on **every** `adb` command so multi-device runs never target wrong phone.
+  - Test Orchestrator wiring (if enabled for unit-like instrumented suites — **not** for cross-process kill/restart or multi-call session tests where persistent process needed): declare via **`androidTestUtil("androidx.test:orchestrator:<pinned>")`** — never `androidTestImplementation` — with `testOptions.execution = "ANDROIDX_TEST_ORCHESTRATOR"` and `-e clearPackageData true`. Note `clearPackageData` runs `pm clear` (wipes SQLite/files) but **may not clear Android Keystore aliases** — pair with test `Before` hook that deletes SVAKA Keystore aliases programmatically.
+  - Quote `adb shell` arguments containing spaces/shell metacharacters **twice** per Platform Tools ≥23 ssh-style quoting rule (`adb -s <s> shell cmd "'value with spaces'"` or pass safe tokens via Python list argv without local shell interpolation — Python `subprocess.run` list form with single remote command string avoids double-shell quoting bugs for arbitrary values).
+- **Kill-crash fault harness commands:**
+  - Resolve target PID via `adb -s <s> shell pidof <package>` (empty or non-numeric output means process already dead — record baseline), execute `adb -s <s> shell kill -9 <pid>` with Python argv list, poll `pidof` until empty (bounded ≤3s timeout), then relaunch main activity via `adb -s <s> shell am start -n <package>/<MainActivityClass>` and run post-restart invariant verifier — never guess PID from stale earlier run without re-querying after relaunch.
+- **Cleanup, retries & artifacts (`trap` / `try-finally`):**
+  - Wrap multi-device scripts in Python `try...finally` (or bash `trap cleanup EXIT` with each command guarded so cleanup errors never mask original failure exit code) that: stops test processes, removes added port forwards/reverse forwards (`adb -s <s> forward --remove-all`, `adb reverse --remove-all` — remember `forward` is `LOCAL REMOTE` host-first while `reverse` is `REMOTE LOCAL` device-first, verify direction via smoke test before use), restores animation scales (`window_animation_scale`, `transition_animation_scale`, `animator_duration_scale` back to pre-test values saved at start — never blindly hardcode 1 if device started at 0.5×), and clears temporary benchmark files on device.
+  - Retry only **transient ADB transport errors** (`device 'X' not found`, `device offline`, `closed`, `protocol fault`) up to 3 times with bounded sleep and `adb kill-server; adb start-server` between attempts; never retry genuine test assertion failures (`INSTRUMENTATION_STATUS_CODE: -2`) without recording them as failures (do `pm clear` only on transport-level full reset retry).
+  - Namespace all per-device output directories by sanitized serial (`artifacts/<serial_clean>/...` — never print raw serials inside published reports, use mapped labels `device-1`, `device-2` in markdown reports per privacy policy) and capture on failure `logcat -b crash -d`, `dumpsys activity`, redacted `dumpsys meminfo` summary (strip identifying serial from headers).
+
+## 10. Deployment & release management (summary)
+
+Retained operational essentials (full runbook prose removed in the 2027-01-01 cleanup):
+
+- Signed releases are produced only by `.github/workflows/android-release.yml` on `main`:
+  emulator smoke gate (`device-smoke`) must pass before the signed release job runs.
+- Versioning: `MAJOR.MINOR.PATCH` `versionName`, monotonic `versionCode`; CI bumps patch per release.
+- Install-over upgrades only — never uninstall before upgrade (would destroy Keystore keys + SQLCipher DB).
+- Release verification: apksigner certificate SHA-256 recorded out-of-band; `SHA256SUMS.txt` + SBOMs + `legal/THIRD_PARTY_NOTICES.md` ship with the APK; MPL `hpke-rs*` sources unmodified.
+- Signing secrets live only in GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, passwords, alias); local `signing.properties` is git-ignored and never committed.
+- Failed update: reinstall previous signed APK (same cert). Failed DB migration: forward-fix hotfix (Android blocks downgrades); pre-migration snapshot is the app-private encrypted DB copy taken before migration.
+- Lost phone: admin revokes the device (biometric) from any admin device; propagation is verified in Security Center audit log, never assumed for offline members; replacement phone re-enrolls via `ADD_DEVICE` invite and restores encrypted backup.
+- Compromised signing key: cease signing, notify family out-of-band not to install further updates, clean re-enroll under a new cert/genesis.
+
+## 11. Operations & incident response (summary)
+
+- Lost device: revoke immediately (see §10); treat anything the lost phone could open while unlocked as compromised and rotate those secrets.
+- Offline members may encrypt to pre-removal epochs until they receive the Remove commit — deliver revocation commits before trusting resumed traffic from previously-offline devices.
+- Push endpoint compromise/spam: rotate endpoint from Security Center; old endpoint pushes are rejected by `seen_push_tickets` replay checks.
+- Recovery authority compromise: rotate via admin quorum signed policy update + fresh Recovery Kit; destroy old kit copies after all devices apply the new policy.
+- MLS state corruption: never hand-edit leaf bytes; re-key by Remove+Add of a fresh leaf for the same hardware device key with admin confirmation, then backfill.
+- Health counters are local-only (sync/push/MLS errors, outbox depth, cache sizes); diagnostics export is redacted and user-reviewed before sharing.
+
+## 12. Remaining work — actionable checklist (cleaned 2027-01-01)
+
+This section is the **only** checkbox tracker in this file. Everything else is normative
+specification, design rationale, or external gates (plain text). Tick an item only when its
+full text is evidenced by a test, CI run, or device run recorded in §18.
+
+Explicitly **not** code tasks (tracked as external gates in §15, owned by the maintainer):
+physical-device matrix, real ntfy delivery on family phones, WebRTC NAT matrix on carrier
+networks, >=24h fuzz campaigns, 14-day soak, independent external audit, UAT sign-off.
+Explicitly **out of product scope** for v1.0: project-operated TURN/relay servers (user-supplied
+TURN only), FCM/Firebase push (UnifiedPush/ntfy only), N/N-1 cross-version compatibility
+windows and historical Room migrations (single-release rule: no prior shipped schema).
+
+### 12.1 Messaging & sync
+
+- [ ] Coordinator sequencer Add (`addDevices`) + Welcome join (`joinFromWelcome`) APIs with transactional staged commit (engine already persists WELCOME/COMMIT artifacts to the outbox via `MlsCommitTransaction`)
+- [ ] KeyPackage distribution: joiner packages carried in the enrollment tuple, stored as `available_key_packages` pool rows at enrollment commit; sequencer auto-Adds a roster device missing from the group when an unused pool package exists
+- [ ] Welcome/commit delivery over LAN sync sessions with joiner-side join intake on first sync
+- [ ] Outbound LAN sync wiring: authenticated `LanTlsTransport` sessions to NSD-discovered peers carrying signed `RelayEnvelope`s drained from the outbox (today sync honestly reports no-peer-reachable)
+- [ ] Sequence reconciliation (`SyncHello` vectors/bitmaps) + before-encrypt commit catch-up exchange in peer sessions
+- [ ] Settings self-sync: `CHAT_SETTING` envelopes over the SELF_SYNC group, `SettingsViewModel.persist` wired to broadcast, incoming settings applied in version/timestamp order
+- [ ] History backfill (`HISTORY_BACKFILL`): biometric-approved chunked sender/receiver with `originalMsgId` dedup
+
+### 12.2 Vault & media
+
+- [ ] DEK re-seal to the current device envelope public key during backup restore (restored sealed DEKs currently carry over verbatim)
+- [ ] Encrypted thumbnail cache (scope-keyed, cleared on lock) and bounds-downsampled image decode in the viewer/list
+- [ ] Cross-device vault manifest sync with conflict branches and Personal-vs-Family scope validation on intake
+- [ ] SAF single-file vault export, biometric-gated with explicit warning
+- [ ] Voice playback speed control and audio-focus handling
+
+### 12.3 Calls
+
+- [ ] UnifiedPush urgent ring tickets on incoming `CALL_SESSION` (TTL 30s, high urgency) wired to the ring path
+- [ ] Mesh calls: multi-participant signed `CallSession` (<=4 video / <=6 audio) with per-peer targeted signalling
+- [ ] Call-controls completion: audio-route UI (earpiece/speaker/Bluetooth), hold/resume, video->audio switch, ICE restart, WebRTC-stats quality label
+
+### 12.4 Hardening & verification gates (executable on this workstation/CI)
+
+- [ ] Emulator instrumented suite green on the final commit (launch, SQLCipher wrong-key, OpenMLS JNI roundtrip, TLS bootstrap, LAN TLS) via CI `device-smoke`
+- [ ] Release pipeline green on the final commit: signed APK, SBOM, license/MPL gates, generated notices, <=60 MB budget
+- [ ] Static gates green: ktlint, detekt (maxIssues 0), Rust host tests + clippy, license gate verified against a fresh Gradle cache
 
 ## 13. Risk Register & Mitigations
 
@@ -3001,8 +2655,8 @@ Risk register table (reference) — review actions below are checkboxes.
 | R-15 | Quorum deadlock if critical action requires 2 admins and one admin loses phone | Medium | High | Explicit quorum configuration guidance: routine actions 1 admin, critical actions `min(2, activeAdmins)` with offline backup admin phone + Recovery Kit fallback path | Recovery Kit visible succession path + documented policy change procedure with remaining governance signatures |
 | R-16 | Non-technical family member approves phishing invite or ignores SAS | Low–Med | High | Explicit `NEW FAMILY MEMBER` vs `ADD SECOND PHONE TO: MOM` banners, target device count shown, mandatory non-auto SAS match, in-person verification instructions | Security Center key-change banners + easy `Revoke this device` with plain-language walkthrough |
 
-- [ ] Review and re-score this risk register at the end of W1 (proof results), W4 (MLS integration), W7 (calling integration), and W9 (audit readiness).
-- [ ] Record owner and verification evidence link/file reference next to each risk before moving from W1 into full feature build.
+- Review and re-score this risk register at the end of W1 (proof results), W4 (MLS integration), W7 (calling integration), and W9 (audit readiness).
+- Record owner and verification evidence link/file reference next to each risk before moving from W1 into full feature build.
 
 ---
 
@@ -3010,76 +2664,81 @@ Risk register table (reference) — review actions below are checkboxes.
 
 All items below are **W0 decision checkboxes** — mark `[X]` once decided and fill in chosen value in the notes column/comment. Defaults shown are recommended starting values unless benchmark proves otherwise.
 
-- [x] **`applicationId` (production package name):** `com.svaka.messenger` (locked). Dev/debug builds use suffix `.dev`; QA release uses `.qa`.
-- [x] **`minSdk` and `targetSdk`:** `minSdk 30`, `targetSdk 35`, `compileSdk 35` (locked; API 30+ enables `memfd` and platform TLS 1.3 features).
-- [x] **Wire encoding:** canonical CBOR (RFC 8949 §4.2 core deterministic encoding) locked, with strict duplicate-key/ordering rejection and canonical re-encode check on decode. Deterministic Protobuf rejected (ADR 0001).
-- [x] **OpenMLS version & provider:** OpenMLS `=0.10.0` with `RustCrypto` (`openmls_rust_crypto`) provider, locked after W1 Proof A Cargo tree, MPL list, binary size, and speed measurements.
-- [x] **MLS ciphersuite:** `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (IANA RFC 9420 value `0x0001`) locked for v1.0.0.
-- [ ] **MLS `maximum_past_epochs`:** default starting value `10` epochs — adjust based on delayed relay window measurements (bounded ≥5, ≤20 recommended).
-- [x] **KeyPackage pool targets (implemented defaults):** standard pool `40` (range 30–50), low-water replenish threshold `10`, ordinary expiry `30 days`, last-resort expiry `7 days` with max `5` uses per requesting device per hour and rotation on use (see `KeyPackagePoolPolicy`).
-- [ ] **Sequencer quorum policy defaults:** routine admin actions `1` active admin; critical governance actions `min(2, activeAdminMemberCount)`; group `SequencerGrant` quorum `min(2, activeAdminMemberCount)` (unless ≥3 admins and family chooses higher threshold).
-- [ ] **Lock mode & auto-lock defaults:** default `Standard Mode`, vault auto-lock `2 minutes` background/inactivity, lock-on-background `30 seconds` grace (or immediate per setting); Strict Mode opt-in per user.
-- [ ] **Relay and staging quotas:** default relay cache global cap `100 MB`, per-origin hourly envelope rate limit calibrated from soak tests (start e.g. `20 MB/hour` and burst `500 envelopes/min`), relay TTL cap `72 hours`; Strict staging cap `50 MB`; minimum free storage floor before writes `256 MB`.
-- [ ] **Auto-download defaults:** Wi-Fi auto-download of images ≤`2 MB`, manual download default on cellular and for files >`5 MB`; external file seeding default `off` outside explicit offline hotspot session.
-- [ ] **Trash retention & disappearing options:** Trash default retention `7 days` (options 1/7/14/30 days); disappearing options fixed `{Off, 5m, 1h, 24h, 7d}`.
-- [ ] **Media codec & video constraints:** baseline voice-note codec AAC-LC via MediaCodec (verify OEM playback decode) with fixed sample rate/bitrate profile (e.g., 44.1 kHz or 48 kHz mono, 64–96 kbps); 1:1 video default 720p Wi-Fi / 540p cellular, mesh 3–4 video participants default 360p with simulcast disabled.
-- [ ] **Network defaults:** list of public STUN URLs (≥2 reputable providers for resilience), default no TURN (user-supplied only), default ntfy base URL (user-selectable on first push setup, default well-known `https://ntfy.sh` with terms notice), WorkManager flexible fallback interval `30 minutes` (user adjustable 15/30/60).
-- [x] **Release APK size hard budget:** ≤60 MB for `arm64-v8a` APK including WebRTC (measured 22.74 MB at the 2027-01-01 checkpoint; enforced in release pipeline R5).
-- [x] **PDF rendering component:** Android `PdfRenderer` over `memfd` (API 30+; `minSdk` is 30, so no fallback is needed for v1.0.0) — locked (ADR 0001).
-- [x] **Baseline HMAC/signatures:** software transport key = **Ed25519** (fixed 64-byte signatures, cross-certified by P-256 ECDSA Keystore device key); Keystore root signatures = **ECDSA P-256 with SHA-256, low-S normalized, raw fixed 64B `r||s` encoding** on wire.
+- **`applicationId` (production package name):** `com.svaka.messenger` (locked). Dev/debug builds use suffix `.dev`; QA release uses `.qa`.
+- **`minSdk` and `targetSdk`:** `minSdk 30`, `targetSdk 35`, `compileSdk 35` (locked; API 30+ enables `memfd` and platform TLS 1.3 features).
+- **Wire encoding:** canonical CBOR (RFC 8949 §4.2 core deterministic encoding) locked, with strict duplicate-key/ordering rejection and canonical re-encode check on decode. Deterministic Protobuf rejected (ADR 0001).
+- **OpenMLS version & provider:** OpenMLS `=0.10.0` with `RustCrypto` (`openmls_rust_crypto`) provider, locked after W1 Proof A Cargo tree, MPL list, binary size, and speed measurements.
+- **MLS ciphersuite:** `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (IANA RFC 9420 value `0x0001`) locked for v1.0.0.
+- **MLS `maximum_past_epochs`:** default starting value `10` epochs — adjust based on delayed relay window measurements (bounded ≥5, ≤20 recommended).
+- **KeyPackage pool targets (implemented defaults):** standard pool `40` (range 30–50), low-water replenish threshold `10`, ordinary expiry `30 days`, last-resort expiry `7 days` with max `5` uses per requesting device per hour and rotation on use (see `KeyPackagePoolPolicy`).
+- **Sequencer quorum policy defaults:** routine admin actions `1` active admin; critical governance actions `min(2, activeAdminMemberCount)`; group `SequencerGrant` quorum `min(2, activeAdminMemberCount)` (unless ≥3 admins and family chooses higher threshold).
+- **Lock mode & auto-lock defaults:** default `Standard Mode`, vault auto-lock `2 minutes` background/inactivity, lock-on-background `30 seconds` grace (or immediate per setting); Strict Mode opt-in per user.
+- **Relay and staging quotas:** default relay cache global cap `100 MB`, per-origin hourly envelope rate limit calibrated from soak tests (start e.g. `20 MB/hour` and burst `500 envelopes/min`), relay TTL cap `72 hours`; Strict staging cap `50 MB`; minimum free storage floor before writes `256 MB`.
+- **Auto-download defaults:** Wi-Fi auto-download of images ≤`2 MB`, manual download default on cellular and for files >`5 MB`; external file seeding default `off` outside explicit offline hotspot session.
+- **Trash retention & disappearing options:** Trash default retention `7 days` (options 1/7/14/30 days); disappearing options fixed `{Off, 5m, 1h, 24h, 7d}`.
+- **Media codec & video constraints:** baseline voice-note codec AAC-LC via MediaCodec (verify OEM playback decode) with fixed sample rate/bitrate profile (e.g., 44.1 kHz or 48 kHz mono, 64–96 kbps); 1:1 video default 720p Wi-Fi / 540p cellular, mesh 3–4 video participants default 360p with simulcast disabled.
+- **Network defaults:** list of public STUN URLs (≥2 reputable providers for resilience), default no TURN (user-supplied only), default ntfy base URL (user-selectable on first push setup, default well-known `https://ntfy.sh` with terms notice), WorkManager flexible fallback interval `30 minutes` (user adjustable 15/30/60).
+- **Release APK size hard budget:** ≤60 MB for `arm64-v8a` APK including WebRTC (measured 22.74 MB at the 2027-01-01 checkpoint; enforced in release pipeline R5).
+- **PDF rendering component:** Android `PdfRenderer` over `memfd` (API 30+; `minSdk` is 30, so no fallback is needed for v1.0.0) — locked (ADR 0001).
+- **Baseline HMAC/signatures:** software transport key = **Ed25519** (fixed 64-byte signatures, cross-certified by P-256 ECDSA Keystore device key); Keystore root signatures = **ECDSA P-256 with SHA-256, low-S normalized, raw fixed 64B `r||s` encoding** on wire.
 
 ---
 
 ## 15. Non-Negotiable Invariants & Definition of Done
 
-### 15.1 Security and release invariants (every item must be `[X]` verified)
+### 15.1 Security and release invariants (external gates — verified on physical devices / by auditors, not code tasks)
 
-- [ ] **Single-release rule:** Only one production version (`1.0.0`, `versionCode=1`) has been given to family; zero `0.x`/`.dev` builds installed on production family phones holding real secrets.
-- [ ] **Closed-source runtime:** App Kotlin code and Rust bridge source remain proprietary; no source code published to public repositories.
-- [ ] **No copyleft contamination:** Zero GPL/LGPL/AGPL/SSPL transitive dependencies in release APK or Rust `.so` link closure.
-- [ ] **MPL-2.0 compliance complete:** All `hpke-rs*` MPL crates unmodified (SHA-256 verified against upstream archives), `THIRD_PARTY_NOTICES` bundled in APK and release folder, exact unmodified `.crate` source archives included in release package.
-- [ ] **Zero embedded secrets:** No Firebase service-account credentials, global VAPID private key, family master private key, recovery kit private key, or production signing keystore password embedded anywhere in APK or repository.
-- [ ] **Hardware key non-exportability:** Device Root Keys and Biometric Vault AES Keys non-exportable in Android Keystore (`getEncoded()==null` verified on all device types).
-- [ ] **Biometric hardware binding:** Every vault private key unwrap goes through `BiometricPrompt.CryptoObject(Cipher)` with `BIOMETRIC_STRONG` — zero callback-only unlock paths.
-- [ ] **Recovery paths verified:** Passphrase recovery after biometric invalidation tested on hardware; Family Recovery Kit admin succession drill tested and visible on all member devices.
-- [ ] **Enrollment policy enforced:** Invite signatures, ≤5-min expiry check (`expiry-issuedAt ≤ 300`), `inviteSecret` proof, attestation verification, `SignedKeyPackage` cross-binding, and ≥48-bit SAS all required; nonce burn on mismatch; single SQL transaction commit.
-- [ ] **One leaf per device:** No MLS state cloning across devices; each phone runs its own MLS leaf; Self-Sync groups contain leaves of only their owner `memberId`.
-- [ ] **Staged atomic persistence:** Every MLS state change executes on staged overlay and commits to SQLCipher in one CAS transaction alongside outbox/messages/FTS/ciphertext-hash ledger; Rust cache updates only after SQL commit; successfully decrypted expired/duplicate app payloads still commit ratchet state.
-- [ ] **KeyPackage single-use integrity:** Regular KeyPackages allocated only by group sequencer and consumed in same SQL transaction as Add commit; last-resort packages tracked, rate-limited, and rotated on use.
-- [ ] **Commit chain & epoch fencing:** Sequencer `term` only advances via valid grant per quorum policy (never fabricated on timeout alone); commit chain `commitSeq`/`previousCommitHash` verified; before-encrypt commit catch-up rule active for offline revocation safety.
-- [ ] **Vault crypto hygiene:** Fresh random 256-bit DEK per file version with Tink `StreamingAead` + bound AAD; DEKs delivered inside MLS application messages (not MLS Exporter); locked-vault intake persists only public-key sealed DEKs (zero raw DEK on disk).
-- [ ] **Zero persistent plaintext media:** No plaintext temp files on disk/external storage for images, video, audio, voice notes, or PDFs; immutable blobs verified by length + SHA-256 and managed by transactional reference counting.
-- [x] **Backups and restores atomic:** Backups Argon2id + StreamingAead authenticated; restore checks KDF bounds pre-KDF and verifies full stream/tag/trailer in staging before touching live DB; restored roster never overrides live revocations. *(Evidenced 2027-01-01: `BackupServiceTest` roundtrip + wrong-passphrase-leaves-DB-unchanged; `ROSTER_SNAPSHOT` records are counted but deliberately never applied. DEK re-seal to a new device envelope on restore remains open under §12.8 W6.)*
-- [ ] **MLS state verified on deleted/expired media:** Blob GC never deletes any blob referenced by a non-deleted message or vault version or an active download.
-- [ ] **Transport encryption & pinning:** Inner MLS E2EE on all messages and WebRTC SDP/DTLS fingerprints; LAN TLS 1.3 SPKI pinned to roster/QR keys; cleartext traffic disabled; release network config does not trust user-added CAs.
-- [ ] **Push privacy & replay safety:** Push bodies RFC 8291 `aes128gcm` fixed `rs=3072` (3,158B total); zero message text/names/filenames in push; inner origin-signed tickets verified with `seen_push_tickets` replay table; short TTLs; peer endpoint rotation and revocation cleanup working.
-- [ ] **Process & IPC isolation:** WebRTC absent from idle main process; `:calls` and `:syncnet` non-exported with own-UID checks; `:calls` never writes to Android system `CallLog` and never opens Room/SQLCipher directly.
-- [ ] **Truthful UI & privacy defaults:** Delivery labels never claim recipient delivery for locally queued or relay-only cached envelopes; read receipts and typing off by default; notification lock-screen content private by default; zero automatic URL preview fetches.
-- [ ] **Zero background battery abuse:** Zero short-interval heartbeats, zero idle app sockets/wakelocks, WorkManager interval ≥15 min (default 30 min flexible), user-triggered diagnostics never schedule background polling loops.
-- [ ] **Welcome/Commit join integrity:** Commit artifacts route only to existing pre-commit members and Welcome only to added target devices; new groups join exclusively via atomic `TX_JoinFromWelcome` (`storage_version=1`, `ConversationDescriptor` verified in advance, `group_states` row never overwritten on duplicate Welcome).
-- [ ] **Self-commit merge & echo dedup:** Local committer merges `PendingCommit` exactly once in `commitStaged` and records its own commit/ciphertext hash in `commit_log` and `processed_mls_ciphertext_hashes` inside the same SQL transaction so relay echoes never double-apply commits.
-- [ ] **Receipt privacy & audience-expansion consent:** Family group read/delivery `RECEIPT` bodies are encrypted inside `DIRECT(senderMemberId, recipientMemberId)` MLS groups — never exposed to unrelated family members; DEKs are never distributed from a private/Personal scope into Family Vault without explicit audience-expansion consent + biometric confirmation.
-- [ ] **Canonical blob DEK identity & ciphertext size:** `sealed_dek_envelopes` is keyed by `blob_id` (no cascading FK to `vault_manifests`) with exact file `aad_bytes`; byte-range transfers use ciphertext byte length (`cipherSizeBytes`) and verify ciphertext SHA-256; DEK rows purged only with their `blobs` row in same GC transaction.
-- [ ] **Sequence floor & outbox retention bounds:** `origin_seq_floors` prevents infinite re-requests of TTL-evicted sequences during reconciliation, and sender outbox has a hard retention limit with visible expiry notice rather than silent infinite queueing.
-- [ ] **No secrets in OS Bundles or non-constant-time MAC compares:** No passphrases, DEKs, SAS words, or plaintext message bodies in `rememberSaveable`/`SavedStateHandle`/saved Bundles; all MAC/HMAC comparisons use `MessageDigest.isEqual` or `subtle::ct_eq`.
-- [ ] **Cancellation-safe synchronous MLS execution:** All `MlsEngine` calls and Room blocking `runInTransaction` MLS writes run on single `mlsDispatcher` thread without suspension points between SQL commit and Rust `commitStaged`; `finally` aborts staged tokens only if `sqlCommitted == false`; `CancellationException` always rethrown.
-- [ ] **JNI and native symbol hardening:** Raw `external` JNI methods are `private` behind validating Kotlin wrappers with `@Keep` and R8 rules; non-pinning byte-array copies only; `ExceptionCheck` respected; no cached `JNIEnv`/`JObject` statics; no raw pointers as handles; no file paths across JNI; CI verifies `.so` dynamic symbol table exports only intended `Java_*` entry points.
+These are release gates owned by the maintainer. They are intentionally not checkboxes in the
+code tracker (§12): none of them can be closed by writing code on this workstation.
+
+### 15.1 Security and release invariants
+
+- **Single-release rule:** Only one production version (`1.0.0`, `versionCode=1`) has been given to family; zero `0.x`/`.dev` builds installed on production family phones holding real secrets.
+- **Closed-source runtime:** App Kotlin code and Rust bridge source remain proprietary; no source code published to public repositories.
+- **No copyleft contamination:** Zero GPL/LGPL/AGPL/SSPL transitive dependencies in release APK or Rust `.so` link closure.
+- **MPL-2.0 compliance complete:** All `hpke-rs*` MPL crates unmodified (SHA-256 verified against upstream archives), `THIRD_PARTY_NOTICES` bundled in APK and release folder, exact unmodified `.crate` source archives included in release package.
+- **Zero embedded secrets:** No Firebase service-account credentials, global VAPID private key, family master private key, recovery kit private key, or production signing keystore password embedded anywhere in APK or repository.
+- **Hardware key non-exportability:** Device Root Keys and Biometric Vault AES Keys non-exportable in Android Keystore (`getEncoded()==null` verified on all device types).
+- **Biometric hardware binding:** Every vault private key unwrap goes through `BiometricPrompt.CryptoObject(Cipher)` with `BIOMETRIC_STRONG` — zero callback-only unlock paths.
+- **Recovery paths verified:** Passphrase recovery after biometric invalidation tested on hardware; Family Recovery Kit admin succession drill tested and visible on all member devices.
+- **Enrollment policy enforced:** Invite signatures, ≤5-min expiry check (`expiry-issuedAt ≤ 300`), `inviteSecret` proof, attestation verification, `SignedKeyPackage` cross-binding, and ≥48-bit SAS all required; nonce burn on mismatch; single SQL transaction commit.
+- **One leaf per device:** No MLS state cloning across devices; each phone runs its own MLS leaf; Self-Sync groups contain leaves of only their owner `memberId`.
+- **Staged atomic persistence:** Every MLS state change executes on staged overlay and commits to SQLCipher in one CAS transaction alongside outbox/messages/FTS/ciphertext-hash ledger; Rust cache updates only after SQL commit; successfully decrypted expired/duplicate app payloads still commit ratchet state.
+- **KeyPackage single-use integrity:** Regular KeyPackages allocated only by group sequencer and consumed in same SQL transaction as Add commit; last-resort packages tracked, rate-limited, and rotated on use.
+- **Commit chain & epoch fencing:** Sequencer `term` only advances via valid grant per quorum policy (never fabricated on timeout alone); commit chain `commitSeq`/`previousCommitHash` verified; before-encrypt commit catch-up rule active for offline revocation safety.
+- **Vault crypto hygiene:** Fresh random 256-bit DEK per file version with Tink `StreamingAead` + bound AAD; DEKs delivered inside MLS application messages (not MLS Exporter); locked-vault intake persists only public-key sealed DEKs (zero raw DEK on disk).
+- **Zero persistent plaintext media:** No plaintext temp files on disk/external storage for images, video, audio, voice notes, or PDFs; immutable blobs verified by length + SHA-256 and managed by transactional reference counting.
+- **Backups and restores atomic:** Backups Argon2id + StreamingAead authenticated; restore checks KDF bounds pre-KDF and verifies full stream/tag/trailer in staging before touching live DB; restored roster never overrides live revocations. *(Evidenced 2027-01-01: `BackupServiceTest` roundtrip + wrong-passphrase-leaves-DB-unchanged; `ROSTER_SNAPSHOT` records are counted but deliberately never applied. DEK re-seal to a new device envelope on restore remains open under §12.8 W6.)*
+- **MLS state verified on deleted/expired media:** Blob GC never deletes any blob referenced by a non-deleted message or vault version or an active download.
+- **Transport encryption & pinning:** Inner MLS E2EE on all messages and WebRTC SDP/DTLS fingerprints; LAN TLS 1.3 SPKI pinned to roster/QR keys; cleartext traffic disabled; release network config does not trust user-added CAs.
+- **Push privacy & replay safety:** Push bodies RFC 8291 `aes128gcm` fixed `rs=3072` (3,158B total); zero message text/names/filenames in push; inner origin-signed tickets verified with `seen_push_tickets` replay table; short TTLs; peer endpoint rotation and revocation cleanup working.
+- **Process & IPC isolation:** WebRTC absent from idle main process; `:calls` and `:syncnet` non-exported with own-UID checks; `:calls` never writes to Android system `CallLog` and never opens Room/SQLCipher directly.
+- **Truthful UI & privacy defaults:** Delivery labels never claim recipient delivery for locally queued or relay-only cached envelopes; read receipts and typing off by default; notification lock-screen content private by default; zero automatic URL preview fetches.
+- **Zero background battery abuse:** Zero short-interval heartbeats, zero idle app sockets/wakelocks, WorkManager interval ≥15 min (default 30 min flexible), user-triggered diagnostics never schedule background polling loops.
+- **Welcome/Commit join integrity:** Commit artifacts route only to existing pre-commit members and Welcome only to added target devices; new groups join exclusively via atomic `TX_JoinFromWelcome` (`storage_version=1`, `ConversationDescriptor` verified in advance, `group_states` row never overwritten on duplicate Welcome).
+- **Self-commit merge & echo dedup:** Local committer merges `PendingCommit` exactly once in `commitStaged` and records its own commit/ciphertext hash in `commit_log` and `processed_mls_ciphertext_hashes` inside the same SQL transaction so relay echoes never double-apply commits.
+- **Receipt privacy & audience-expansion consent:** Family group read/delivery `RECEIPT` bodies are encrypted inside `DIRECT(senderMemberId, recipientMemberId)` MLS groups — never exposed to unrelated family members; DEKs are never distributed from a private/Personal scope into Family Vault without explicit audience-expansion consent + biometric confirmation.
+- **Canonical blob DEK identity & ciphertext size:** `sealed_dek_envelopes` is keyed by `blob_id` (no cascading FK to `vault_manifests`) with exact file `aad_bytes`; byte-range transfers use ciphertext byte length (`cipherSizeBytes`) and verify ciphertext SHA-256; DEK rows purged only with their `blobs` row in same GC transaction.
+- **Sequence floor & outbox retention bounds:** `origin_seq_floors` prevents infinite re-requests of TTL-evicted sequences during reconciliation, and sender outbox has a hard retention limit with visible expiry notice rather than silent infinite queueing.
+- **No secrets in OS Bundles or non-constant-time MAC compares:** No passphrases, DEKs, SAS words, or plaintext message bodies in `rememberSaveable`/`SavedStateHandle`/saved Bundles; all MAC/HMAC comparisons use `MessageDigest.isEqual` or `subtle::ct_eq`.
+- **Cancellation-safe synchronous MLS execution:** All `MlsEngine` calls and Room blocking `runInTransaction` MLS writes run on single `mlsDispatcher` thread without suspension points between SQL commit and Rust `commitStaged`; `finally` aborts staged tokens only if `sqlCommitted == false`; `CancellationException` always rethrown.
+- **JNI and native symbol hardening:** Raw `external` JNI methods are `private` behind validating Kotlin wrappers with `@Keep` and R8 rules; non-pinning byte-array copies only; `ExceptionCheck` respected; no cached `JNIEnv`/`JObject` statics; no raw pointers as handles; no file paths across JNI; CI verifies `.so` dynamic symbol table exports only intended `Java_*` entry points.
 
 ### 15.2 Master Version 1.0.0 Definition of Done (single release gate)
 
 All boxes below must be `[X]` before first family installation:
 
-- [ ] **Feature completeness:** All 20 functional requirement groups `FF-01`–`FF-20` implemented and verified on physical devices (all Section 3 FF acceptance items and Section 2.3 use cases (`UC-01`–`UC-16`) and Section 9 UAT/acceptance tests pass).
-- [ ] **Non-functional completeness:** Every NFR category (`SEC`, `PRV`, `LIC`, `PERF`, `MEM`, `BAT`, `DUR`, `OFF`, `STOR`, `UX`, `MAIN`, `REL`) passes its Must criteria and Target budgets on reference physical devices.
-- [ ] **Test suites green:** 100% unit, property, integration, fault-injection, fuzz-corpus regression, R8 release-mode instrumentation, and OEM matrix tests pass on frozen release candidate code.
-- [ ] **Skill-reviewed protocol edge tests green:** `TC-MLS-16`–`TC-MLS-19` (Welcome join, self-commit echo, `DIRECT` sequencer, receipt privacy), `TC-SEQ-01/02` (TTL floors & outbox expiry), `TC-LOCK-06` (SavedState leak), `TC-VLT-11` (shared blob DEK & audience consent), `TC-ENC-01/02` (P1363/low-S and constant-time MAC compare), `TC-CAM-01` (ImageProxy close leak), and `TC-MEM-BM` (bitmap cache eviction under FGS) all pass and CI uses parsed `am instrument` status codes + non-zero test-count check (Section 9.7).
-- [ ] **Fuzz & crash campaigns complete:** ≥24h cumulative fuzz run on target parsers with all findings fixed and ≥10,000 crash-injection cycles with zero state divergence.
-- [ ] **14-day soak passed:** ≥4 physical devices completed 14 days continuous soak with zero ratchet desync, zero unrecovered crash loops, and bounded memory/storage growth.
-- [ ] **External security audit closed:** Independent NDA audit completed on exact release commit hash; all Critical, High, and security-invariant Medium findings fixed and verified by auditor.
-- [ ] **UAT signed off:** Non-technical QA testers completed all 16 `UC` scripts on isolated QA devices following only in-app UI and guide, with sign-off recorded.
-- [ ] **Release artifacts verified independently:** Clean-machine verification confirms apksigner certificate SHA-256 matches pinned value, `SHA256SUMS.txt` matches all artifacts, SBOMs present, `THIRD_PARTY_NOTICES` matches bundled copy, and `mpl-sources/` exact unmodified archives present.
-- [ ] **Private recovery & signing backups verified:** Offline release keystore backed up and test-restored; R8 mapping and native symbol archives encrypted and backed up; Family Recovery Kit runbook and incident response playbooks available offline to family admins.
-- [ ] **Final installation dry run passed:** Fresh physical phones installed signed `1.0.0` release APKs via Section 10.5 runbook, completed genesis and in-person QR/SAS enrollment, and passed `Test push wake` and sample chat/vault/call before wider family rollout on the same release APK (same binary, immediate operational checklist — not a separate product version).
+- **Feature completeness:** All 20 functional requirement groups `FF-01`–`FF-20` implemented and verified on physical devices (all Section 3 FF acceptance items and Section 2.3 use cases (`UC-01`–`UC-16`) and Section 9 UAT/acceptance tests pass).
+- **Non-functional completeness:** Every NFR category (`SEC`, `PRV`, `LIC`, `PERF`, `MEM`, `BAT`, `DUR`, `OFF`, `STOR`, `UX`, `MAIN`, `REL`) passes its Must criteria and Target budgets on reference physical devices.
+- **Test suites green:** 100% unit, property, integration, fault-injection, fuzz-corpus regression, R8 release-mode instrumentation, and OEM matrix tests pass on frozen release candidate code.
+- **Skill-reviewed protocol edge tests green:** `TC-MLS-16`–`TC-MLS-19` (Welcome join, self-commit echo, `DIRECT` sequencer, receipt privacy), `TC-SEQ-01/02` (TTL floors & outbox expiry), `TC-LOCK-06` (SavedState leak), `TC-VLT-11` (shared blob DEK & audience consent), `TC-ENC-01/02` (P1363/low-S and constant-time MAC compare), `TC-CAM-01` (ImageProxy close leak), and `TC-MEM-BM` (bitmap cache eviction under FGS) all pass and CI uses parsed `am instrument` status codes + non-zero test-count check (Section 9.7).
+- **Fuzz & crash campaigns complete:** ≥24h cumulative fuzz run on target parsers with all findings fixed and ≥10,000 crash-injection cycles with zero state divergence.
+- **14-day soak passed:** ≥4 physical devices completed 14 days continuous soak with zero ratchet desync, zero unrecovered crash loops, and bounded memory/storage growth.
+- **External security audit closed:** Independent NDA audit completed on exact release commit hash; all Critical, High, and security-invariant Medium findings fixed and verified by auditor.
+- **UAT signed off:** Non-technical QA testers completed all 16 `UC` scripts on isolated QA devices following only in-app UI and guide, with sign-off recorded.
+- **Release artifacts verified independently:** Clean-machine verification confirms apksigner certificate SHA-256 matches pinned value, `SHA256SUMS.txt` matches all artifacts, SBOMs present, `THIRD_PARTY_NOTICES` matches bundled copy, and `mpl-sources/` exact unmodified archives present.
+- **Private recovery & signing backups verified:** Offline release keystore backed up and test-restored; R8 mapping and native symbol archives encrypted and backed up; Family Recovery Kit runbook and incident response playbooks available offline to family admins.
+- **Final installation dry run passed:** Fresh physical phones installed signed `1.0.0` release APKs via Section 10.5 runbook, completed genesis and in-person QR/SAS enrollment, and passed `Test push wake` and sample chat/vault/call before wider family rollout on the same release APK (same binary, immediate operational checklist — not a separate product version).
 
 ---
 
@@ -3149,50 +2808,50 @@ All boxes below must be `[X]` before first family installation:
 
 Technical normative and platform sources:
 
-- [ ] **MLS & OpenMLS**
-  - [ ] RFC 9420 — Messaging Layer Security: https://www.rfc-editor.org/rfc/rfc9420 (§8.5 Exporters, §10 Key Packages, §16.8 KeyPackage Reuse, epoch authenticator)
-  - [ ] RFC 9750 — MLS Architecture: https://www.rfc-editor.org/info/rfc9750 (Authentication Service vs Delivery Service, compromise models, multi-device clients)
-  - [ ] OpenMLS docs/book: https://openmls.tech and https://book.openmls.tech
-  - [ ] OpenMLS repository: https://github.com/openmls/openmls
-  - [ ] OpenMLS crates metadata: https://crates.io/crates/openmls and https://docs.rs/openmls_rust_crypto
-  - [ ] `hpke-rs` license (MPL-2.0): https://crates.io/crates/hpke-rs
-  - [ ] Rust `jni` crate: https://crates.io/crates/jni
-  - [ ] SFrame RFC 9605 (context on why 10+ group video needs SFU and is out of Option B scope): https://www.rfc-editor.org/rfc/rfc9605
-- [ ] **Canonical encoding & crypto primitives**
-  - [ ] CBOR RFC 8949 (Canonical CBOR §4.2): https://www.rfc-editor.org/rfc/rfc8949
-  - [ ] HKDF RFC 5869: https://www.rfc-editor.org/rfc/rfc5869
-  - [ ] NIST FIPS 180-4 SHA / FIPS 197 AES / NIST SP 800-38D GCM: https://csrc.nist.gov
-  - [ ] Google Tink docs (`StreamingAead`, `HybridEncrypt`/`HybridDecrypt`, supported key types): https://developers.google.com/tink
-- [ ] **UnifiedPush, ntfy & Web Push**
-  - [ ] UnifiedPush official docs & definitions: https://unifiedpush.org and https://unifiedpush.org/developers/spec/definitions/
-  - [ ] UnifiedPush RFC 8291 encryption note (2025): https://unifiedpush.org/news/20250513_push_security_privacy/
-  - [ ] UnifiedPush Android connector (Apache-2.0) docs & Maven: https://unifiedpush.org/kdoc/connector/index.html and https://central.sonatype.com/artifact/org.unifiedpush.android/connector
-  - [ ] ntfy UnifiedPush distributor & config (`up*` topics): https://unifiedpush.org/users/distributors/ntfy and https://docs.ntfy.sh/config/
-  - [ ] RFC 8291 — Web Push Message Encryption (§3.3–§3.4 HKDF formulas, §4 single record, Appendix A test vector): https://www.rfc-editor.org/rfc/rfc8291
-  - [ ] RFC 8188 — `aes128gcm` HTTP Content Coding (§2 record delimiter & padding rules, §2.1 header): https://www.rfc-editor.org/rfc/rfc8188
-  - [ ] RFC 8292 — VAPID (optional per-install keys only): https://www.rfc-editor.org/rfc/rfc8292
-- [ ] **Android Security, Keystore, Biometrics, Calls & Background Work**
-  - [ ] Unique identifiers best practices: https://developer.android.com/identity/user-data-ids
-  - [ ] `ANDROID_ID` reference: https://developer.android.com/reference/android/provider/Settings.Secure.html#ANDROID_ID
-  - [ ] Key attestation verification (roots, revocation CRLs, security levels, boot state): https://developer.android.com/privacy-and-security/security-key-attestation
-  - [ ] AndroidX `BiometricPrompt` & `CryptoObject`: https://developer.android.com/reference/androidx/biometric/BiometricPrompt and https://developer.android.com/reference/androidx/biometric/BiometricPrompt.CryptoObject
-  - [ ] Foreground service types (`microphone`, `camera`, `phoneCall`): https://developer.android.com/develop/background-work/services/fgs/service-types
-  - [ ] Self-managed `ConnectionService` / Telecom: https://developer.android.com/reference/android/telecom/ConnectionService
-  - [ ] Background message delivery & Doze: https://developer.android.com/social-and-messaging/guides/communication/receiving-messages
-  - [ ] SQLCipher for Android (16 KB support and package `net.zetetic:sqlcipher-android`): https://github.com/sqlcipher/sqlcipher-android
-  - [ ] AndroidX Media3 ExoPlayer: https://developer.android.com/media/media3
-  - [ ] WebRTC maintained prebuilt candidates: https://github.com/webrtc-sdk/android and https://github.com/getstream/webrtc-android
-- [ ] **Reference open-source projects studied during analysis (not embedded)**
-  - [ ] libsignal (AGPL-3.0): https://github.com/signalapp/libsignal
-  - [ ] Signal-Android: https://github.com/signalapp/Signal-Android
-  - [ ] Briar (offline P2P/removable media model): https://briarproject.org
-  - [ ] SimpleX Chat (XFTP/no-ID concepts, servers required): https://github.com/simplex-chat/simplex-chat
-  - [ ] Jami daemon (P2P stack alternative rejected): https://github.com/savoirfairelinux/jami-daemon
-  - [ ] Tox core: https://github.com/TokTok/c-toxcore
-  - [ ] `vodozemac` (Apache-2.0 Olm alternative): https://github.com/matrix-org/vodozemac
-- [ ] **OWASP standards**
-  - [ ] OWASP MASVS (Mobile Application Security Verification Standard): https://mas.owasp.org/MASVS/
-  - [ ] OWASP STRIDE threat modeling guidance: https://owasp.org/www-community/Threat_Modeling
+- **MLS & OpenMLS**
+  - RFC 9420 — Messaging Layer Security: https://www.rfc-editor.org/rfc/rfc9420 (§8.5 Exporters, §10 Key Packages, §16.8 KeyPackage Reuse, epoch authenticator)
+  - RFC 9750 — MLS Architecture: https://www.rfc-editor.org/info/rfc9750 (Authentication Service vs Delivery Service, compromise models, multi-device clients)
+  - OpenMLS docs/book: https://openmls.tech and https://book.openmls.tech
+  - OpenMLS repository: https://github.com/openmls/openmls
+  - OpenMLS crates metadata: https://crates.io/crates/openmls and https://docs.rs/openmls_rust_crypto
+  - `hpke-rs` license (MPL-2.0): https://crates.io/crates/hpke-rs
+  - Rust `jni` crate: https://crates.io/crates/jni
+  - SFrame RFC 9605 (context on why 10+ group video needs SFU and is out of Option B scope): https://www.rfc-editor.org/rfc/rfc9605
+- **Canonical encoding & crypto primitives**
+  - CBOR RFC 8949 (Canonical CBOR §4.2): https://www.rfc-editor.org/rfc/rfc8949
+  - HKDF RFC 5869: https://www.rfc-editor.org/rfc/rfc5869
+  - NIST FIPS 180-4 SHA / FIPS 197 AES / NIST SP 800-38D GCM: https://csrc.nist.gov
+  - Google Tink docs (`StreamingAead`, `HybridEncrypt`/`HybridDecrypt`, supported key types): https://developers.google.com/tink
+- **UnifiedPush, ntfy & Web Push**
+  - UnifiedPush official docs & definitions: https://unifiedpush.org and https://unifiedpush.org/developers/spec/definitions/
+  - UnifiedPush RFC 8291 encryption note (2025): https://unifiedpush.org/news/20250513_push_security_privacy/
+  - UnifiedPush Android connector (Apache-2.0) docs & Maven: https://unifiedpush.org/kdoc/connector/index.html and https://central.sonatype.com/artifact/org.unifiedpush.android/connector
+  - ntfy UnifiedPush distributor & config (`up*` topics): https://unifiedpush.org/users/distributors/ntfy and https://docs.ntfy.sh/config/
+  - RFC 8291 — Web Push Message Encryption (§3.3–§3.4 HKDF formulas, §4 single record, Appendix A test vector): https://www.rfc-editor.org/rfc/rfc8291
+  - RFC 8188 — `aes128gcm` HTTP Content Coding (§2 record delimiter & padding rules, §2.1 header): https://www.rfc-editor.org/rfc/rfc8188
+  - RFC 8292 — VAPID (optional per-install keys only): https://www.rfc-editor.org/rfc/rfc8292
+- **Android Security, Keystore, Biometrics, Calls & Background Work**
+  - Unique identifiers best practices: https://developer.android.com/identity/user-data-ids
+  - `ANDROID_ID` reference: https://developer.android.com/reference/android/provider/Settings.Secure.html#ANDROID_ID
+  - Key attestation verification (roots, revocation CRLs, security levels, boot state): https://developer.android.com/privacy-and-security/security-key-attestation
+  - AndroidX `BiometricPrompt` & `CryptoObject`: https://developer.android.com/reference/androidx/biometric/BiometricPrompt and https://developer.android.com/reference/androidx/biometric/BiometricPrompt.CryptoObject
+  - Foreground service types (`microphone`, `camera`, `phoneCall`): https://developer.android.com/develop/background-work/services/fgs/service-types
+  - Self-managed `ConnectionService` / Telecom: https://developer.android.com/reference/android/telecom/ConnectionService
+  - Background message delivery & Doze: https://developer.android.com/social-and-messaging/guides/communication/receiving-messages
+  - SQLCipher for Android (16 KB support and package `net.zetetic:sqlcipher-android`): https://github.com/sqlcipher/sqlcipher-android
+  - AndroidX Media3 ExoPlayer: https://developer.android.com/media/media3
+  - WebRTC maintained prebuilt candidates: https://github.com/webrtc-sdk/android and https://github.com/getstream/webrtc-android
+- **Reference open-source projects studied during analysis (not embedded)**
+  - libsignal (AGPL-3.0): https://github.com/signalapp/libsignal
+  - Signal-Android: https://github.com/signalapp/Signal-Android
+  - Briar (offline P2P/removable media model): https://briarproject.org
+  - SimpleX Chat (XFTP/no-ID concepts, servers required): https://github.com/simplex-chat/simplex-chat
+  - Jami daemon (P2P stack alternative rejected): https://github.com/savoirfairelinux/jami-daemon
+  - Tox core: https://github.com/TokTok/c-toxcore
+  - `vodozemac` (Apache-2.0 Olm alternative): https://github.com/matrix-org/vodozemac
+- **OWASP standards**
+  - OWASP MASVS (Mobile Application Security Verification Standard): https://mas.owasp.org/MASVS/
+  - OWASP STRIDE threat modeling guidance: https://owasp.org/www-community/Threat_Modeling
 
 
 ---

@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.File as JFile
 import java.util.Properties
 
 plugins {
@@ -273,21 +274,45 @@ tasks.register<Exec>("generateThirdPartyNotices") {
     outputs.file(thirdPartyNoticesFile)
 }
 
-tasks.register<Copy>("bundleOfflineAssets") {
+abstract class BundleOfflineAssets @javax.inject.Inject constructor() : DefaultTask() {
+    @get:org.gradle.api.tasks.InputDirectory
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    abstract val offlineDir: org.gradle.api.file.DirectoryProperty
+
+    @get:org.gradle.api.tasks.InputFile
+    @get:org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    abstract val noticesFile: org.gradle.api.file.RegularFileProperty
+
+    @get:org.gradle.api.tasks.OutputDirectory
+    abstract val outputDir: org.gradle.api.file.DirectoryProperty
+
+    @org.gradle.api.tasks.TaskAction
+    fun bundle() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        offlineDir.get().asFile.copyRecursively(JFile(out, "offline"), overwrite = true)
+        val legal = JFile(out, "legal").apply { mkdirs() }
+        noticesFile.get().asFile.copyTo(JFile(legal, "THIRD_PARTY_NOTICES.md"), overwrite = true)
+    }
+}
+
+// Notices/offline docs are required in RELEASE assets only. AGP's
+// addGeneratedSourceDirectory declares the task dependency for every consumer (merge assets,
+// lint vital model, …) automatically — a plain sourceSets.srcDir triggers Gradle's
+// implicit-dependency validation.
+val bundleOfflineAssets = tasks.register<BundleOfflineAssets>("bundleOfflineAssets") {
     dependsOn("generateThirdPartyNotices")
-    from(rootProject.file("docs/offline")) { into("offline") }
-    from(thirdPartyNoticesFile) { into("legal") }
-    into(svakaGeneratedAssets)
+    offlineDir.set(rootProject.layout.projectDirectory.dir("docs/offline"))
+    noticesFile.set(thirdPartyNoticesFile)
+    outputDir.set(svakaGeneratedAssets)
 }
 
-android {
-    sourceSets["main"].assets.srcDir(svakaGeneratedAssets)
-}
-
-// Notices are only required in release assets; scoping bundling to release packaging
-// keeps debug/instrumented builds (connected tests) from depending on license-cache state.
-tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
-    dependsOn("bundleOfflineAssets")
+androidComponents {
+    onVariants { variant ->
+        if (variant.buildType == "release") {
+            variant.sources.assets?.addGeneratedSourceDirectory(bundleOfflineAssets, BundleOfflineAssets::outputDir)
+        }
+    }
 }
 
 detekt {

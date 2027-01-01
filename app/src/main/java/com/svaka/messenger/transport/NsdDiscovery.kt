@@ -25,19 +25,26 @@ object SvakaNsd {
     }
 }
 
-data class DiscoveredPeer(val serviceName: String, val hostAddress: String, val port: Int)
+data class DiscoveredPeer(
+    val serviceName: String,
+    val hostAddress: String,
+    val port: Int,
+    /** TXT attributes (opaque values only — e.g. `dev` device-id hex, `spki` pin hex). */
+    val txt: Map<String, String> = emptyMap(),
+)
 
 /** Advertises this device's bootstrap listener until [unregister] (invite burn/expiry). */
 class NsdAdvertiser(context: Context) {
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     private var registration: NsdManager.RegistrationListener? = null
 
-    fun register(serviceName: String, port: Int) {
+    fun register(serviceName: String, port: Int, serviceType: String = SvakaNsd.SERVICE_TYPE, txt: Map<String, String> = emptyMap()) {
         unregister()
         val info = NsdServiceInfo().apply {
             this.serviceName = serviceName
-            this.serviceType = SvakaNsd.SERVICE_TYPE
+            this.serviceType = serviceType
             this.port = port
+            for ((k, v) in txt) setAttribute(k, v)
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) = Unit
@@ -63,7 +70,7 @@ class NsdDiscovery(private val context: Context) {
      * Resolves the first `_svaka._tcp` advertiser with an IPv4 host, or `null` on timeout.
      * Used only as a fallback when the QR invite carries no bootstrap host hint.
      */
-    suspend fun discoverFirst(timeoutMs: Long = 10_000L): DiscoveredPeer? {
+    suspend fun discoverFirst(timeoutMs: Long = 10_000L, serviceType: String = SvakaNsd.SERVICE_TYPE): DiscoveredPeer? {
         val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
         return try {
             suspendCancellableCoroutine { cont ->
@@ -106,6 +113,9 @@ class NsdDiscovery(private val context: Context) {
                                             serviceName = serviceInfo.serviceName,
                                             hostAddress = host,
                                             port = serviceInfo.port,
+                                            txt = serviceInfo.attributes?.mapValues { (_, v) ->
+                                                String(v, Charsets.UTF_8)
+                                            } ?: emptyMap(),
                                         ),
                                     )
                                 }
@@ -119,7 +129,7 @@ class NsdDiscovery(private val context: Context) {
                     override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
                 }
                 discoveryListener = dl
-                runCatching { nsdManager.discoverServices(SvakaNsd.SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, dl) }
+                runCatching { nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, dl) }
                     .onFailure { e ->
                         handler.removeCallbacks(timeout)
                         if (cont.isActive) cont.resumeWithException(e)

@@ -10,6 +10,9 @@ interface MlsPersistenceDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertConversation(row: ConversationEntity)
 
+    @Query("SELECT * FROM conversations ORDER BY conversation_id ASC")
+    fun allConversations(): List<ConversationEntity>
+
     @Query("SELECT * FROM conversations WHERE conversation_id = :conversationId LIMIT 1")
     fun conversation(conversationId: ByteArray): ConversationEntity?
 

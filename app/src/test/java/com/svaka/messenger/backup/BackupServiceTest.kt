@@ -90,6 +90,15 @@ class BackupServiceTest {
         root.deleteRecursively()
     }
 
+    private fun serializeKeyset(handle: com.google.crypto.tink.KeysetHandle): ByteArray {
+        val baos = ByteArrayOutputStream()
+        com.google.crypto.tink.CleartextKeysetHandle.write(
+            handle,
+            com.google.crypto.tink.BinaryKeysetWriter.withOutputStream(baos),
+        )
+        return baos.toByteArray()
+    }
+
     @Test
     fun backup_then_restore_into_fresh_db_recovers_manifest_blob_and_settings() {
         val out = ByteArrayOutputStream()
@@ -99,6 +108,7 @@ class BackupServiceTest {
             settings = mapOf("mode" to "STANDARD", "state" to "VAULT_LOCKED"),
             rosterMarker = ByteArray(32) { 3 },
             transportSign = { Ed25519Transport.sign(transport.privateSeed, it) },
+            envelopeKeysetBytes = serializeKeyset(envelopePrivate),
         )
         assertTrue(result.bytesWritten > 0)
         assertTrue(result.recordCount >= 4)
@@ -114,11 +124,14 @@ class BackupServiceTest {
             clock = { 1L },
         )
         var appliedSettings: Map<String, String>? = null
+        // Restoring device has a NEW envelope keypair: DEKs must be re-sealed to it.
+        val newEnvelopePrivate = VaultCrypto.generateEnvelopeKeyPair()
         val report = restoreService.restoreBackup(
             source = ByteArrayInputStream(out.toByteArray()),
             passphrase = passphrase,
             expectedTransportPub = transport.publicKey,
             applySettings = { appliedSettings = it },
+            restoreEnvelopePublic = { VaultCrypto.hybridEncrypt(newEnvelopePrivate.publicKeysetHandle) },
         )
         assertEquals(result.recordCount, report.recordCount)
         assertTrue(report.headerSignerKnown)
@@ -134,9 +147,14 @@ class BackupServiceTest {
         assertNotNull(restoreDb.vaultDao().sealedDek(blobId))
         assertTrue(File(restoreStore.committedDir, "$blobId.svblob").isFile)
 
-        // Restored blob decrypts to the original plaintext with the same envelope key.
+        // Restored blob decrypts with the NEW device envelope key (re-sealed on restore);
+        // the old envelope private key must no longer open the DEK.
         val sealed = restoreDb.vaultDao().sealedDek(blobId)!!
-        val dek = VaultCrypto.openDek(VaultCrypto.hybridDecrypt(envelopePrivate), blobId, sealed.sealedDek)
+        val oldOpen = runCatching {
+            VaultCrypto.openDek(VaultCrypto.hybridDecrypt(envelopePrivate), blobId, sealed.sealedDek)
+        }
+        assertTrue("old envelope key must not open re-sealed DEK", oldOpen.isFailure)
+        val dek = VaultCrypto.openDek(VaultCrypto.hybridDecrypt(newEnvelopePrivate), blobId, sealed.sealedDek)
         try {
             val key = AttachmentImportService.reconstructStreamingKey(dek)
             val plainOut = ByteArrayOutputStream()

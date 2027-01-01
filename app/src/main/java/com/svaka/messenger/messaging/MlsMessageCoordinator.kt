@@ -18,12 +18,15 @@ import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.roster.MembershipPolicy
 import com.svaka.messenger.roster.ProtocolException
 import com.svaka.messenger.roster.RosterStateView
+import com.svaka.messenger.roster.SignedKeyPackage
 import com.svaka.messenger.transport.RelayEnvelope
 import com.svaka.messenger.wire.CanonicalCbor
 import com.svaka.messenger.wire.CborMapBuilder
 import com.svaka.messenger.wire.bytesExact
 import com.svaka.messenger.wire.decodeCanonicalMap
 import com.svaka.messenger.wire.requireFields
+import com.svaka.messenger.wire.text
+import com.svaka.messenger.wire.uint
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -37,6 +40,45 @@ sealed interface MlsReceiveResult {
     data class DecryptFailed(val code: ErrorCode) : MlsReceiveResult
 
     data class PolicyRejected(val code: ErrorCode) : MlsReceiveResult
+}
+
+/**
+ * Canonical `CHAT_SETTING` body `{1: key, 2: value, 3: version, 4: timestampMs}` for
+ * settings self-sync (FF-15): receivers apply in (timestampMs, version) order per key and
+ * never let an older setting overwrite a newer one.
+ */
+data class ChatSettingBody(
+    val key: String,
+    val value: String,
+    val version: Long,
+    val timestampMs: Long,
+) {
+    init {
+        require(key.isNotBlank() && key.toByteArray(Charsets.UTF_8).size <= 64) { "setting key invalid" }
+        require(value.toByteArray(Charsets.UTF_8).size <= 1024) { "setting value too large" }
+        require(version >= 1 && timestampMs >= 0) { "setting version/timestamp invalid" }
+    }
+
+    fun encode(): ByteArray = CanonicalCbor.encode(
+        CborMapBuilder().put(1, key).put(2, value).put(3, version).put(4, timestampMs).build(),
+    )
+
+    companion object {
+        fun decode(bytes: ByteArray): ChatSettingBody {
+            val map = decodeCanonicalMap(bytes)
+            map.requireFields(setOf(1, 2, 3, 4))
+            return try {
+                ChatSettingBody(
+                    key = map.text(1),
+                    value = map.text(2),
+                    version = map.uint(3).toLong(),
+                    timestampMs = map.uint(4).toLong(),
+                )
+            } catch (e: Exception) {
+                throw ProtocolException(ErrorCode.WIRE_MALFORMED, "CHAT_SETTING fields invalid: ${e.message}", e)
+            }
+        }
+    }
 }
 
 /** Canonical `DELETE_TOMBSTONE` body `{1: targetMsgId}`. */
@@ -74,6 +116,8 @@ class MlsMessageCoordinator(
      * conversationId). The calls layer (main process) owns admission/signalling policy.
      */
     private val onCallControl: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null,
+    /** Sink for incoming `CHAT_SETTING` bodies (settings self-sync); see [ChatSettingBody]. */
+    private val onChatSetting: ((senderDeviceId: ByteArray, body: ChatSettingBody, conversationId: ByteArray) -> Unit)? = null,
 ) {
     /** Bounded LRU quarantine for deterministic auth-failed ciphertext hashes (E-3001). */
     private val rejectedQuarantine = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
@@ -171,6 +215,65 @@ class MlsMessageCoordinator(
             throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageCreateGroup failed", it)
         }
         return newCommitTx(clockMs = nowMs).commitStagedMls(outcome)
+    }
+
+    /**
+     * Sequencer Add: stages an MLS Add commit for [wrappers] (each `SignedKeyPackage` is
+     * signature-verified here; only the inner TLS KeyPackage reaches the engine) and commits
+     * atomically. `MlsCommitTransaction` persists the resulting COMMIT artifact (broadcast to
+     * existing members) and WELCOME artifact (targeted to the added device) into the outbox.
+     * Returns the committed state plus the welcome artifacts for transport delivery.
+     */
+    fun addDevices(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        wrappers: List<SignedKeyPackage>,
+    ): Pair<CommittedMlsState, List<com.svaka.messenger.nativebridge.OutboundMlsArtifact>> {
+        require(wrappers.isNotEmpty() && wrappers.size <= 100) { "invalid add count" }
+        for (wrapper in wrappers) {
+            require(wrapper.verifySignature()) { "KeyPackage wrapper signature invalid" }
+        }
+        val outcome = engine.stageAddMembers(
+            handle, groupId, wrappers.map { it.mlsKeyPackageTls.copyOf() }, conversationId,
+        ).getOrElse {
+            throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageAddMembers failed", it)
+        }
+        val committed = newCommitTx().commitStagedMls(outcome)
+        return committed to outcome.outboundArtifacts.filter { it.kind == ArtifactKind.WELCOME }
+    }
+
+    /**
+     * Joiner-side Welcome intake: stages the Welcome from the sequencer and commits it
+     * atomically (`TX_JoinFromWelcome` semantics — the conversation row must already exist and
+     * its signed descriptor must name [conversationId] and this device's group).
+     */
+    fun joinFromWelcome(welcomeBytes: ByteArray, conversationId: ByteArray): CommittedMlsState {
+        require(welcomeBytes.isNotEmpty() && welcomeBytes.size <= 256 * 1024) { "welcome size invalid" }
+        val outcome = engine.stageJoinFromWelcome(handle, welcomeBytes, conversationId).getOrElse {
+            throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageJoinFromWelcome failed", it)
+        }
+        return newCommitTx().commitStagedMls(outcome)
+    }
+
+    /** Sends one settings self-sync envelope into [groupId] (SELF_SYNC group). */
+    fun sendChatSetting(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        setting: ChatSettingBody,
+        nowMs: Long = clock(),
+    ): AppEnvelope {
+        val env = AppEnvelope(
+            msgId = ByteArray(16).also { random.nextBytes(it) },
+            conversationId = conversationId,
+            senderDeviceId = localDeviceId,
+            senderMemberId = localMemberId,
+            lamportClock = nextLamport(conversationId),
+            replyToMsgId = null,
+            expiresAtUnixMs = null,
+            kind = AppEnvelopeKind.CHAT_SETTING,
+            bodyBytes = setting.encode(),
+        )
+        return sendEnvelope(groupId, conversationId, env, nowMs)
     }
 
     /** Sends a best-effort `DELETE_TOMBSTONE` (FF-09) for [targetMsgId] in its own conversation. */
@@ -534,6 +637,17 @@ class MlsMessageCoordinator(
                         env.bodyBytes.copyOf(),
                         env.conversationId,
                     )
+                }
+
+                AppEnvelopeKind.CHAT_SETTING -> {
+                    val setting = try {
+                        ChatSettingBody.decode(env.bodyBytes)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (setting != null) {
+                        onChatSetting?.invoke(env.senderDeviceId, setting, env.conversationId)
+                    }
                 }
 
                 else -> Unit

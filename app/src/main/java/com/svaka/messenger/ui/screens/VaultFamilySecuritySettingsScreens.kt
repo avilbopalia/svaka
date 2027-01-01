@@ -158,7 +158,28 @@ fun VaultFolderScreen(scope: Int, folderId: String, onBack: () -> Unit) {
 }
 
 @Composable
-fun VaultItemScreen(versionIdHex: String, onBack: () -> Unit, onOpenViewer: (String) -> Unit) {
+fun VaultItemScreen(
+    versionIdHex: String,
+    onBack: () -> Unit,
+    onOpenViewer: (String) -> Unit,
+    onExportFile: suspend (android.net.Uri) -> Result<Long> = { Result.failure(IllegalStateException("Export unavailable")) },
+) {
+    var exportStatus by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        if (uri != null) {
+            exportStatus = "Exporting…"
+            scope.launch {
+                val r = onExportFile(uri)
+                exportStatus = r.fold(
+                    onSuccess = { "Exported $it bytes — plaintext now lives only at your chosen destination" },
+                    onFailure = { "Export failed: ${it.message?.take(100)}" },
+                )
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg).padding(16.dp).verticalScroll(rememberScrollState())) {
         GraphiteTopBar("File version details", onBack = onBack)
         Spacer(Modifier.height(12.dp))
@@ -168,6 +189,12 @@ fun VaultItemScreen(versionIdHex: String, onBack: () -> Unit, onOpenViewer: (Str
         Text("Versions & conflicts are tracked via immutable parent version hashes. Restoring an older version writes a new head version — never rewrites history.", color = GraphiteColors.TextSecondary)
         Spacer(Modifier.height(16.dp))
         SquareButton("Open in secure viewer (flag secure)", onClick = { onOpenViewer(versionIdHex) }, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(12.dp))
+        SquareButton("Export copy via SAF…", onClick = { exportLauncher.launch("vault-export") }, modifier = Modifier.fillMaxWidth())
+        exportStatus?.let {
+            Spacer(Modifier.height(8.dp))
+            Text(it, color = GraphiteColors.TextPrimary, fontSize = 12.sp)
+        }
         Spacer(Modifier.height(8.dp))
         Text("SAF export decrypts to a user-picked location and warns: exported plaintext leaves vault protection and chat timers do not apply.", color = GraphiteColors.Warning, fontSize = 12.sp)
     }
@@ -209,7 +236,20 @@ fun ViewerScreen(
                         out.write(buf, 0, n)
                     }
                     val bytes = out.toByteArray()
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    // Bounds-downsample: never decode more than ~4096px per side into RAM.
+                    val bounds = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, this)
+                    }
+                    var sample = 1
+                    while (
+                        (bounds.outWidth > 0 && bounds.outWidth / sample > 4096) ||
+                        (bounds.outHeight > 0 && bounds.outHeight / sample > 4096)
+                    ) {
+                        sample *= 2
+                    }
+                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 }
             }.getOrNull()
         }

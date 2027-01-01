@@ -104,7 +104,18 @@ class MlsMessageCoordinatorTest {
             return Result.success(final)
         }
 
-        override fun stageAddMembers(h: MlsClientHandle, g: ByteArray, k: List<ByteArray>, c: ByteArray) = Result.failure<StagedOutcome>(UnsupportedOperationException())
+        override fun stageAddMembers(h: MlsClientHandle, g: ByteArray, k: List<ByteArray>, c: ByteArray): Result<StagedOutcome> {
+            val base = committedVersions.get()
+            val o = outcome(
+                false, base, base + 1, 2uL, listOf(aliceDev), listOf(aliceDev, bobDev),
+                listOf(
+                    OutboundMlsArtifact(ArtifactKind.COMMIT, byteArrayOf(7, 7, 7), listOf()),
+                    OutboundMlsArtifact(ArtifactKind.WELCOME, byteArrayOf(8, 8, 8), listOf(bobDev)),
+                ),
+            )
+            staged[o.txToken.token] = o
+            return Result.success(o)
+        }
 
         override fun stageRemoveDevices(h: MlsClientHandle, g: ByteArray, t: List<ByteArray>, c: ByteArray) = Result.failure<StagedOutcome>(UnsupportedOperationException())
 
@@ -410,5 +421,39 @@ class MlsMessageCoordinatorTest {
         OutboxStateMachine.reduce(DeliveryState.DELIVERED, OutboxEvent.RelayCachedConfirmed).let {
             assertEquals(DeliveryState.DELIVERED, it.state)
         }
+    }
+
+    @Test
+    fun add_devices_verifies_wrappers_commits_and_returns_welcome_artifact() {
+        val coord = coordinator()
+        val wrapper = com.svaka.messenger.roster.SignedKeyPackage.create(
+            mlsKeyPackageTls = byteArrayOf(1, 2, 3, 4),
+            keystoreDevicePubSec1 = bobPub,
+            memberId = bobMember,
+        ) { msg -> P256.signRaw(bobKp.private, msg) }
+        val (committed, welcomes) = coord.addDevices(groupId, convId, listOf(wrapper))
+        assertEquals(1, welcomes.size)
+        assertEquals(ArtifactKind.WELCOME, welcomes.first().kind)
+        assertTrue(welcomes.first().targetDeviceIds.first().contentEquals(bobDev))
+        // COMMIT + WELCOME artifacts persisted to outbox by the commit transaction.
+        val rows = db.messagingDao().dueOutbox(Long.MAX_VALUE, 50)
+        assertTrue("expected welcome+commit outbox rows, got $rows", rows.isNotEmpty())
+        assertEquals(2L, committed.meta.storageVersion)
+
+        // Tampered wrapper (bad signature) is rejected before staging.
+        val bad = com.svaka.messenger.roster.SignedKeyPackage(
+            byteArrayOf(9), bobPub, bobDev, bobMember, ByteArray(64) { 1 },
+        )
+        runCatching { coord.addDevices(groupId, convId, listOf(bad)) }
+            .also { assertTrue(it.isFailure) }
+    }
+
+    @Test
+    fun join_from_welcome_commits_via_staged_outcome() {
+        val coord = coordinator()
+        // Real joiner DB has no group state yet; clear the fixture's pre-inserted row.
+        db.openHelper.writableDatabase.execSQL("DELETE FROM group_states")
+        val committed = coord.joinFromWelcome(byteArrayOf(5, 5, 5), convId)
+        assertEquals(1L, committed.meta.storageVersion)
     }
 }

@@ -9,6 +9,10 @@ import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.roster.ProtocolException
 import com.svaka.messenger.roster.RosterStateView
 import com.svaka.messenger.roster.SafetyNumbers
+import com.svaka.messenger.transport.RelayAdmission
+import com.svaka.messenger.transport.RelayCacheStore
+import com.svaka.messenger.transport.RelayEnvelope
+import com.svaka.messenger.transport.SyncFrames
 import com.svaka.messenger.vault.crypto.SealedDekIntake
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -38,6 +42,13 @@ class LiveMlsSessionManager(
     @Volatile
     var onCallControl: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null
 
+    /** Bounded peer relay cache enforcing §6.2 quotas on inbound sync envelopes. */
+    val relayCache = RelayCacheStore(clockSec = { clock() / 1000L })
+
+    /** Set by the settings layer after construction; invoked for incoming CHAT_SETTING bodies. */
+    @Volatile
+    var onChatSetting: ((senderDeviceId: ByteArray, body: ChatSettingBody, conversationId: ByteArray) -> Unit)? = null
+
     @Synchronized
     fun ensureHandle(): MlsClientHandle {
         handle?.let { return it }
@@ -63,6 +74,9 @@ class LiveMlsSessionManager(
             random = random,
             onCallControl = { sender, kind, body, conv ->
                 onCallControl?.invoke(sender, kind, body, conv)
+            },
+            onChatSetting = { sender, body, conv ->
+                onChatSetting?.invoke(sender, body, conv)
             },
         )
         coordinatorRef = c
@@ -111,13 +125,155 @@ class LiveMlsSessionManager(
         val existing = db.messagingDao().groupStateByConversation(conversationId)
         val h = ensureHandle()
         if (existing != null) {
-            engineProvider().reloadGroupFromStorage(h, existing.groupId, existing.storageVersion, existing.statePayload)
+            val meta = engineProvider().reloadGroupFromStorage(h, existing.groupId, existing.storageVersion, existing.statePayload)
                 .getOrElse { throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "MLS group reload failed", it) }
+            addMissingDevicesFromPool(existing.groupId, conversationId, meta.leafDeviceIds)
             return existing.groupId.copyOf()
         }
         val groupId = ByteArray(32).also { random.nextBytes(it) }
-        coordinator().createSoloGroup(groupId, conversationId, clock())
+        val created = coordinator().createSoloGroup(groupId, conversationId, clock())
+        addMissingDevicesFromPool(groupId, conversationId, created.meta.leafDeviceIds)
         return groupId
+    }
+
+    /**
+     * Sequencer auto-Add: when this device is the conversation's sequencer (priority list or
+     * creator), Add every active roster device that is missing from the group and has an
+     * unused KeyPackage in the pool. Each Add is one staged commit; the COMMIT/WELCOME
+     * artifacts land in the outbox via `MlsCommitTransaction` for LAN-sync delivery.
+     * Single-use packages are deleted from the pool only after a successful Add commit.
+     */
+    @Synchronized
+    fun addMissingDevicesFromPool(groupId: ByteArray, conversationId: ByteArray, currentLeafDeviceIds: List<ByteArray>) {
+        val db = databaseProvider()
+        val local = localDeviceIdProvider()
+        val conv = db.mlsDao().conversation(conversationId) ?: return
+        val descriptor = runCatching { ConversationDescriptor.decode(conv.groupDescriptor) }.getOrNull() ?: return
+        val isSequencer = descriptor.sequencerPriorityDeviceIds.any { it.contentEquals(local) } ||
+            descriptor.creatorDeviceId.contentEquals(local)
+        if (!isSequencer) return
+        val leaves = currentLeafDeviceIds.map { it.toList() }.toMutableSet()
+        val nowSec = clock() / 1000L
+        for (device in rosterViewProvider().activeDevices()) {
+            if (device.deviceId.contentEquals(local)) continue
+            if (leaves.contains(device.deviceId.toList())) continue
+            val row = db.keyPackageDao().findOldestAvailableSync(device.deviceId, nowSec) ?: continue
+            val wrapper = runCatching {
+                com.svaka.messenger.roster.SignedKeyPackage.decodeAndVerify(row.wrapperBytes)
+            }.getOrNull() ?: continue
+            if (!wrapper.deviceId.contentEquals(device.deviceId)) continue
+            val memberOk = wrapper.memberId.contentEquals(device.memberId) ||
+                wrapper.memberId.all { it == 0.toByte() }
+            if (!memberOk) continue
+            val added = runCatching {
+                coordinator().addDevices(groupId, conversationId, listOf(wrapper))
+            }.getOrNull() ?: continue
+            db.keyPackageDao().deleteAvailable(row.keyPackageHash)
+            leaves.addAll(added.first.meta.leafDeviceIds.map { it.toList() })
+        }
+    }
+
+    /**
+     * Joiner-side Welcome intake: creates the conversation row from the signed descriptor
+     * (if absent) and commits the Welcome atomically. Returns the conversation id.
+     */
+    @Synchronized
+    fun joinGroupFromWelcome(descriptorBytes: ByteArray, welcomeBytes: ByteArray): ByteArray {
+        val db = databaseProvider()
+        val descriptor = ConversationDescriptor.decode(descriptorBytes)
+        if (db.mlsDao().conversation(descriptor.conversationId) == null) {
+            db.mlsDao().insertConversation(
+                ConversationEntity(
+                    conversationId = descriptor.conversationId,
+                    kind = descriptor.type.wire,
+                    familyGroup = if (descriptor.type == ConversationType.FAMILY) 1 else 0,
+                    selfSyncOwner = if (descriptor.type == ConversationType.SELF_SYNC) {
+                        descriptor.scopeMemberIds.firstOrNull()
+                    } else {
+                        null
+                    },
+                    groupDescriptor = descriptorBytes.copyOf(),
+                ),
+            )
+        }
+        coordinator().joinFromWelcome(welcomeBytes, descriptor.conversationId)
+        return descriptor.conversationId.copyOf()
+    }
+
+    /** Signed descriptor bytes for the conversation whose group is [groupId] (sync welcome frames). */
+    @Synchronized
+    fun descriptorBytesForGroup(groupId: ByteArray): ByteArray? {
+        val db = databaseProvider()
+        for (conv in db.mlsDao().allConversations()) {
+            val descriptor = runCatching { ConversationDescriptor.decode(conv.groupDescriptor) }.getOrNull() ?: continue
+            if (descriptor.groupId.contentEquals(groupId)) return conv.groupDescriptor.copyOf()
+        }
+        return null
+    }
+
+    /**
+     * Inbound LAN-sync intake for one signed relay envelope: verifies the origin transport
+     * signature against the roster, applies relay-cache quotas, then hands the MLS wire to
+     * the matching local group. Welcome wire bytes are refused here (they must arrive as
+     * kind-2 sync frames carrying the descriptor). Returns true when applied to a group.
+     */
+    @Synchronized
+    fun ingestRelayEnvelope(relayWireBytes: ByteArray): Boolean {
+        val db = databaseProvider()
+        val relay = runCatching {
+            RelayEnvelope.decodeAndVerify(
+                bytes = relayWireBytes,
+                nowUnixSec = clock() / 1000L,
+                transportPublicKeyFor = { devId ->
+                    db.rosterDao().device(devId)?.takeIf { it.status == 1 }?.transportPubkey
+                },
+            )
+        }.getOrNull() ?: return false
+        if (relayCache.offer(relay) != RelayAdmission.Accepted) return false
+        if (SyncFrames.isWelcomeWire(relay.mlsCiphertextBytes)) return false
+        for (conv in db.mlsDao().allConversations()) {
+            val group = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
+            val result = runCatching {
+                coordinator().receiveMlsBytes(
+                    group.groupId, conv.conversationId, relay.mlsCiphertextBytes, relay.originDeviceId,
+                )
+            }.getOrNull() ?: continue
+            if (result is MlsReceiveResult.Applied) return true
+        }
+        return false
+    }
+
+    /** Returns (creating if absent) this member's SELF_SYNC conversation and its group id. */
+    @Synchronized
+    fun ensureSelfSyncGroup(): Pair<ByteArray, ByteArray> {
+        val db = databaseProvider()
+        val owner = localMemberIdProvider()
+        db.messagingDao().selfSyncConversation(owner)?.let { existing ->
+            val groupId = ensureGroupForConversation(existing.conversationId)
+            return existing.conversationId.copyOf() to groupId
+        }
+        val conversationId = ByteArray(16).also { random.nextBytes(it) }
+        val groupId = ByteArray(32).also { random.nextBytes(it) }
+        val descriptor = ConversationDescriptor.createSigned(
+            conversationId = conversationId,
+            groupId = groupId,
+            type = ConversationType.SELF_SYNC,
+            scopeMemberIds = listOf(owner),
+            rosterVersion = runCatching { db.rosterDao().familyMeta()?.rosterVersion }.getOrNull() ?: 1L,
+            sequencerPriorityDeviceIds = priorityDeviceIds(),
+            creatorDeviceId = localDeviceIdProvider(),
+            sign = signLocalDevice,
+        )
+        db.mlsDao().insertConversation(
+            ConversationEntity(
+                conversationId = conversationId,
+                kind = ConversationType.SELF_SYNC.wire,
+                selfSyncOwner = owner.copyOf(),
+                groupDescriptor = descriptor.encode(),
+            ),
+        )
+        coordinator().createSoloGroup(groupId, conversationId, clock())
+        return conversationId to groupId
     }
 
     @Synchronized

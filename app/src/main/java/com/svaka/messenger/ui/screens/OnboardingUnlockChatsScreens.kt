@@ -294,8 +294,16 @@ fun ConversationScreen(
     // Voice-note playback streams decrypted audio in RAM via VaultDecryptingDataSource;
     // no plaintext temp file is ever created. Released when leaving the conversation.
     var playingBlobId by remember { mutableStateOf<String?>(null) }
+    var playbackSpeed by remember { mutableStateOf(1f) }
     val voicePlayer = remember(recorderContext, mediaRegistry) {
         androidx.media3.exoplayer.ExoPlayer.Builder(recorderContext)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .build(),
+                true,
+            )
             .setMediaSourceFactory(
                 androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
                     VaultDecryptingDataSource.factoryFor(
@@ -406,14 +414,26 @@ fun ConversationScreen(
                             if (!item.deleted && item.kind == 4 && item.blobId != null) {
                                 Spacer(Modifier.height(4.dp))
                                 val secs = (item.voiceDurationMs ?: 0L) / 1000
-                                SquareButton(
-                                    if (playingBlobId == item.blobId && voicePlayer.isPlaying) {
-                                        "Pause voice note (${secs}s)"
-                                    } else {
-                                        "Play voice note (${secs}s)"
-                                    },
-                                    onClick = { toggleVoicePlayback(item.blobId, item.attachmentMime) },
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SquareButton(
+                                        if (playingBlobId == item.blobId && voicePlayer.isPlaying) {
+                                            "Pause voice note (${secs}s)"
+                                        } else {
+                                            "Play voice note (${secs}s)"
+                                        },
+                                        onClick = { toggleVoicePlayback(item.blobId, item.attachmentMime) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    SquareButton(
+                                        "${playbackSpeed}x",
+                                        onClick = {
+                                            val options = listOf(1f, 1.25f, 1.5f, 2f)
+                                            val next = options[(options.indexOf(playbackSpeed) + 1) % options.size]
+                                            playbackSpeed = next
+                                            voicePlayer.setPlaybackSpeed(next)
+                                        },
+                                    )
+                                }
                             }
                             if (!item.deleted && item.blobId != null && item.attachmentMime?.startsWith("image/") == true) {
                                 Spacer(Modifier.height(4.dp))

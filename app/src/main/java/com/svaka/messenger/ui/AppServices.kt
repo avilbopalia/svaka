@@ -110,6 +110,7 @@ class AppServices(
     private val recoveryKitExporter: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit export is not configured"))
     },
+    private val settingsPersist: (com.svaka.messenger.ui.viewmodel.SettingsUiState) -> Unit = {},
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
@@ -195,6 +196,7 @@ class AppServices(
 
     private val sharedSettingsVm = SettingsViewModel(
         initialLockMode = lockController.modeState.value,
+        persist = settingsPersist,
     )
 
     fun settingsVm(): SettingsViewModel = sharedSettingsVm
@@ -262,6 +264,45 @@ class AppServices(
     fun databaseOrNull(): SvakaDatabase? = dbProvider()
 
     fun openPlaintextForBlob(blobId: String): InputStream? = vaultPlaintextOpener(blobId)
+
+    /** Resolves a vault manifest version id (hex) to its blob id, for viewer/export routing. */
+    fun blobIdForVersionHex(versionIdHex: String): String? {
+        val db = databaseOrNull() ?: return null
+        val vid = hexToBytes(versionIdHex) ?: return null
+        return runCatching { db.vaultDao().manifest(vid)?.blobId }.getOrNull()
+    }
+
+    /**
+     * SAF single-file vault export: decrypts the blob stream to a user-picked destination.
+     * Caller UI must warn that exported plaintext leaves vault protection (done in VaultItemScreen).
+     */
+    suspend fun exportVaultVersionToUri(uri: Uri, versionIdHex: String): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (lockController.state.value != AppLockState.FULLY_UNLOCKED) {
+                    throw IllegalStateException("Vault locked — unlock to export files")
+                }
+                val blobId = blobIdForVersionHex(versionIdHex)
+                    ?: throw IllegalArgumentException("Unknown vault version")
+                val input = openPlaintextForBlob(blobId)
+                    ?: throw IllegalStateException("Vault locked or blob unavailable")
+                val out = context.contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IllegalStateException("Could not open export destination")
+                var written = 0L
+                input.use { ins ->
+                    out.use { o ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            o.write(buf, 0, n)
+                            written += n
+                        }
+                    }
+                }
+                written
+            }
+        }
 
     /** Writes an encrypted `.svbackup` (Argon2id + StreamingAead) to a user-picked SAF destination. */
     suspend fun createBackupToUri(uri: Uri, passphrase: ByteArray): Result<Long> {
@@ -433,13 +474,15 @@ class AppServices(
             val recoveryEnvelopeFile = File(app.filesDir, "recovery_envelope.cbor")
             val recoveryWrapper = RecoveryPassphraseWrapper()
 
+            fun envelopePrivateBytes(): ByteArray = java.io.ByteArrayOutputStream().also { baos ->
+                CleartextKeysetHandle.write(
+                    envelopePrivateHandle(),
+                    com.google.crypto.tink.BinaryKeysetWriter.withOutputStream(baos),
+                )
+            }.toByteArray()
+
             fun storeRecoveryPassphrase(passphrase: ByteArray) {
-                val serialized = java.io.ByteArrayOutputStream().also { baos ->
-                    CleartextKeysetHandle.write(
-                        envelopePrivateHandle(),
-                        com.google.crypto.tink.BinaryKeysetWriter.withOutputStream(baos),
-                    )
-                }.toByteArray()
+                val serialized = envelopePrivateBytes()
                 try {
                     val sealed = recoveryWrapper.seal(serialized, passphrase)
                     recoveryEnvelopeFile.writeBytes(recoveryWrapper.encode(sealed))
@@ -491,9 +534,12 @@ class AppServices(
                 Ed25519Transport.generate().privateSeed
             }
             var bootstrapAdvertiser: com.svaka.messenger.transport.NsdAdvertiser? = null
+            val lastSentSettings = java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap())
+            val settingsVersionCounter = java.util.concurrent.atomic.AtomicLong(0)
 
             lateinit var callController: com.svaka.messenger.calls.CallController
             lateinit var liveSession: LiveMlsSessionManager
+            var lanSyncAttempt: (suspend () -> Boolean)? = null
             lateinit var services: AppServices
             services = AppServices(
                 context = app,
@@ -524,17 +570,14 @@ class AppServices(
                     override suspend fun syncNow(conversationId: ByteArray): Result<Unit> =
                         withContext(Dispatchers.IO) {
                             runCatching {
-                                val report = liveSession.syncNow { row ->
-                                    @Suppress("UNUSED_PARAMETER")
-                                    row
-                                    com.svaka.messenger.messaging.OutboxSendOutcome.Failed(
-                                        com.svaka.messenger.roster.ErrorCode.PEER_UNREACHABLE, retryable = true,
-                                    )
-                                }
-                                if (report.targetAcked > 0 || report.attempted == 0) {
+                                val synced = lanSyncAttempt?.invoke() ?: false
+                                val due = runCatching {
+                                    ensureDbOpen().messagingDao().dueOutbox(System.currentTimeMillis(), 1)
+                                }.getOrDefault(emptyList())
+                                if (synced || due.isEmpty()) {
                                     Unit
                                 } else {
-                                    throw IllegalStateException("No family peer reachable — ${report.attempted} queued item(s) retained")
+                                    throw IllegalStateException("No family peer reachable — queued item(s) retained")
                                 }
                             }
                         }
@@ -748,6 +791,32 @@ class AppServices(
                                         nowUnixSec = System.currentTimeMillis() / 1000L,
                                         nowMs = System.currentTimeMillis(),
                                     )
+                                    // Pool the joiner's device-signed KeyPackages for sequencer
+                                    // Add/Welcome (single-use; consumed by LiveMlsSessionManager).
+                                    val poolNowSec = System.currentTimeMillis() / 1000L
+                                    val batchId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                                    for (wrapperBytes in tuple.keyPackagesTls) {
+                                        runCatching {
+                                            val wrapper = com.svaka.messenger.roster.SignedKeyPackage.decodeAndVerify(wrapperBytes)
+                                            if (wrapper.deviceId.contentEquals(devRow.deviceId)) {
+                                                db.keyPackageDao().insertKeyPackagesIgnored(
+                                                    listOf(
+                                                        com.svaka.messenger.data.db.AvailableKeyPackageEntity(
+                                                            keyPackageHash = wrapper.keyPackageHash(),
+                                                            targetDeviceId = devRow.deviceId.copyOf(),
+                                                            memberId = targetMember.copyOf(),
+                                                            wrapperBytes = wrapperBytes.copyOf(),
+                                                            expiresAtSec = poolNowSec + 14L * 86_400L,
+                                                            batchId = batchId.copyOf(),
+                                                        ),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    // Sequencer Add now (if this device is family sequencer):
+                                    // persists COMMIT/WELCOME artifacts to the outbox.
+                                    runCatching { liveSession.ensureFamilyConversation() }
                                 }
                             },
                             bindHost = "0.0.0.0",
@@ -878,6 +947,7 @@ class AppServices(
                                 passphrase = pass,
                                 settings = settings,
                                 rosterMarker = runCatching { db.rosterDao().familyMeta()?.genesisHash }.getOrNull(),
+                                envelopeKeysetBytes = envelopePrivateBytes(),
                                 transportSign = { msg ->
                                     val seedCopy = transportSeed.copyOf()
                                     try {
@@ -904,6 +974,9 @@ class AppServices(
                             val report = svc.restoreBackup(
                                 source = source,
                                 passphrase = pass,
+                                restoreEnvelopePublic = {
+                                    VaultCrypto.hybridEncrypt(envelopePrivateHandle().publicKeysetHandle)
+                                },
                                 applySettings = { restored ->
                                     prefs.edit().apply {
                                         for ((k, v) in restored) putString(k, v)
@@ -946,6 +1019,28 @@ class AppServices(
                             } finally {
                                 material.wipe()
                                 pkcs8.fill(0)
+                            }
+                        }
+                    }
+                },
+                settingsPersist = { _ ->
+                    runCatching {
+                        if (lc.state.value == AppLockState.FULLY_UNLOCKED) {
+                            val snapshot = services.settingsVm().syncSnapshot()
+                            val prev = lastSentSettings.get()
+                            val changed = snapshot.filter { (k, v) -> prev[k] != v }
+                            if (changed.isNotEmpty()) {
+                                val (conv, group) = liveSession.ensureSelfSyncGroup()
+                                val now = System.currentTimeMillis()
+                                for ((k, v) in changed) {
+                                    liveSession.coordinator().sendChatSetting(
+                                        group, conv,
+                                        com.svaka.messenger.messaging.ChatSettingBody(
+                                            k, v, settingsVersionCounter.incrementAndGet(), now,
+                                        ),
+                                    )
+                                }
+                                lastSentSettings.set(snapshot)
                             }
                         }
                     }
@@ -1033,14 +1128,7 @@ class AppServices(
                 // backend: success only when nothing is queued or a peer acked an item.
                 chatSyncAction = {
                     withContext(Dispatchers.IO) {
-                        runCatching {
-                            val report = liveSession.syncNow {
-                                com.svaka.messenger.messaging.OutboxSendOutcome.Failed(
-                                    com.svaka.messenger.roster.ErrorCode.PEER_UNREACHABLE, retryable = true,
-                                )
-                            }
-                            report.targetAcked > 0 || report.attempted == 0
-                        }.getOrDefault(false)
+                        runCatching { lanSyncAttempt?.invoke() }.getOrNull() ?: false
                     }
                 },
                 memberRosterProvider = {
@@ -1073,7 +1161,20 @@ class AppServices(
                         val transportKeys = Ed25519Transport.generate()
                         val mlsEngine = com.svaka.messenger.nativebridge.SvakaMlsEngine()
                         val mlsHandle = mlsEngine.createClient(P256.deviceId(pubSec1)).getOrThrow()
-                        val mlsPubBytes = mlsEngine.generateKeyPackages(mlsHandle, 2).getOrThrow().publicPackagesTls.first()
+                        val mlsBatch = mlsEngine.generateKeyPackages(mlsHandle, 10).getOrThrow()
+                        val mlsPubBytes = mlsBatch.publicPackagesTls.first()
+                        // SignedKeyPackage wrappers (joiner-device-signed) ride the enrollment
+                        // tuple so the admin sequencer can pool them for Add/Welcome. For a
+                        // brand-new member the memberId is not known yet (zero placeholder);
+                        // the admin verifies signature+deviceId and roster member binding.
+                        val wrapperMemberId = invite.targetMemberId ?: ByteArray(16)
+                        val keyPackageWrappers = mlsBatch.publicPackagesTls.map { raw ->
+                            com.svaka.messenger.roster.SignedKeyPackage.create(
+                                mlsKeyPackageTls = raw,
+                                keystoreDevicePubSec1 = pubSec1,
+                                memberId = wrapperMemberId,
+                            ) { bytes -> km.signP1363LowS(joinAlias, bytes) }.encode()
+                        }
                         val pushKp = P256.generateKeyPair()
                         val tuple = JoinerNetworkTuple(
                             transportPubKey32 = transportKeys.publicKey,
@@ -1082,6 +1183,7 @@ class AppServices(
                             p256dhPub = P256.encode(pushKp.public).uncompressed,
                             authSecret = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
                             displayName = android.os.Build.MODEL?.take(32)?.ifBlank { "Family device" } ?: "Family device",
+                            keyPackagesTls = keyPackageWrappers,
                         )
                         // Joiner vault envelope: generate + persist this device's envelope
                         // keypair (Keystore-wrapped) before bootstrap, so sealed DEKs
@@ -1237,8 +1339,79 @@ class AppServices(
             liveSession.onCallControl = { sender, kind, body, conv ->
                 runCatching { callController.handleControl(sender, kind, body, conv) }
             }
+            liveSession.onChatSetting = { sender, body, _ ->
+                runCatching {
+                    val owner = buildRosterStateFromDb(ensureDbOpen()).device(sender)?.memberId
+                    if (owner != null && owner.contentEquals(services.localMemberId())) {
+                        if (services.settingsVm().applyRemote(body.key, body.value)) {
+                            lastSentSettings.updateAndGet { it + (body.key to body.value) }
+                        }
+                    }
+                }
+            }
             com.svaka.messenger.calls.SvakaConnectionService.controller = callController
             com.svaka.messenger.calls.SvakaConnectionService.registerPhoneAccount(app)
+            // LAN sync: lazily-started authenticated sync server (advertised via NSD with
+            // opaque dev+SPKI TXT) + outbound push to a discovered peer. Both stay inert
+            // until the vault is unlocked and sync is actually requested.
+            var lanSyncService: com.svaka.messenger.messaging.LanSyncService? = null
+
+            fun ensureLanSync(): com.svaka.messenger.messaging.LanSyncService? {
+                lanSyncService?.let { return it }
+                if (lc.state.value != AppLockState.FULLY_UNLOCKED) return null
+                val localDev = services.localDeviceId()
+                if (localDev.all { it == 0.toByte() }) return null
+                val db = ensureDbOpen()
+                val kp = P256.generateKeyPair()
+                val cert = com.svaka.messenger.transport.SelfSignedTlsCertificate.create(kp, "svaka-sync", validityDays = 365)
+                val spkiSha = java.security.MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
+                val transport = com.svaka.messenger.transport.LanTlsTransport(
+                    localDeviceId = localDev,
+                    tlsKeyPair = kp,
+                    tlsCert = cert,
+                    transportSeed32 = transportSeed.copyOf(),
+                    rosterTransportPub = { devId ->
+                        runCatching {
+                            db.rosterDao().device(devId)?.takeIf { it.status == 1 }?.transportPubkey
+                        }.getOrNull()
+                    },
+                )
+                val svc = com.svaka.messenger.messaging.LanSyncService(liveSession, transport)
+                val port = runCatching { svc.startServer() }.getOrNull() ?: return null
+
+                fun hexOf(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                com.svaka.messenger.transport.NsdAdvertiser(app).register(
+                    com.svaka.messenger.transport.SvakaNsd.serviceNameFor(localDev),
+                    port,
+                    com.svaka.messenger.messaging.LanSyncService.SYNC_SERVICE_TYPE,
+                    mapOf("dev" to hexOf(localDev), "spki" to hexOf(spkiSha)),
+                )
+                lanSyncService = svc
+                return svc
+            }
+            lanSyncAttempt = {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val svc = ensureLanSync() ?: return@runCatching false
+                        val peer = com.svaka.messenger.transport.NsdDiscovery(app)
+                            .discoverFirst(3_000L, com.svaka.messenger.messaging.LanSyncService.SYNC_SERVICE_TYPE)
+                            ?: return@runCatching false
+                        val devId = peer.txt["dev"]?.let { hexToBytes(it) } ?: return@runCatching false
+                        if (devId.contentEquals(services.localDeviceId())) return@runCatching false
+                        val spki = peer.txt["spki"]?.let { hexToBytes(it) } ?: return@runCatching false
+                        val pub = ensureDbOpen().rosterDao().device(devId)
+                            ?.takeIf { it.status == 1 }?.transportPubkey ?: return@runCatching false
+                        val descriptor = com.svaka.messenger.transport.DeviceDescriptor(
+                            deviceId = devId,
+                            host = peer.hostAddress,
+                            port = peer.port,
+                            tlsSpkiSha256 = spki,
+                            transportPublicKey32 = pub,
+                        )
+                        svc.pushOutboxTo(descriptor) > 0
+                    }.getOrDefault(false)
+                }
+            }
             return services
         }
 
