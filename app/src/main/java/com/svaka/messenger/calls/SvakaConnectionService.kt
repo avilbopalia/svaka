@@ -53,7 +53,7 @@ class SvakaConnectionService : ConnectionService() {
         }
 
         fun placeOutgoing(context: Context, callSessionId: ByteArray, peerDeviceId: ByteArray, isVideo: Boolean) {
-            runCatching {
+            try {
                 val telecom = context.getSystemService(TelecomManager::class.java) ?: return
                 val extras = Bundle().apply {
                     putString(EXTRA_SESSION_HEX, hexOf(callSessionId))
@@ -62,6 +62,8 @@ class SvakaConnectionService : ConnectionService() {
                     putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, phoneAccountHandle(context))
                 }
                 telecom.placeCall(Uri.parse("svaka:${hexOf(peerDeviceId)}"), extras)
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {
             }
         }
 

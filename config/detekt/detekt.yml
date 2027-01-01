@@ -21,7 +21,7 @@ exceptions:
   SwallowedException:
     active: false
   ThrowingExceptionsWithoutMessageOrCause:
-    active: false
+    active: true
   InstanceOfCheckForException:
     active: false
   RethrowCaughtException:
@@ -36,7 +36,7 @@ style:
   UseCheckOrError:
     active: false
   WildcardImport:
-    active: false
+    active: true
   MaxLineLength:
     active: true
     maxLineLength: 220
@@ -47,13 +47,13 @@ style:
   UnusedPrivateMember:
     active: false
   ForbiddenComment:
-    active: false
+    active: true
 naming:
   FunctionNaming:
     active: false
   TopLevelPropertyNaming:
-    active: false
+    active: true
   ConstructorParameterNaming:
-    active: false
+    active: true
   VariableNaming:
-    active: false
+    active: true

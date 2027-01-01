@@ -5,6 +5,7 @@ import com.svaka.messenger.calls.SimpleSdpObserver
 import com.svaka.messenger.ipc.ISyncNetCallback
 import com.svaka.messenger.ipc.SyncNetProcessEngine
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
@@ -88,7 +89,8 @@ class WebRtcSyncNetEngine(private val context: Context) : SyncNetProcessEngine {
 
     override fun applySignalingSdp(sessionHandleId: String, type: String, sdp: String) {
         val pc = pcs[sessionHandleId] ?: return
-        pc.setRemoteDescription(SimpleSdpObserver(), org.webrtc.SessionDescription(org.webrtc.SessionDescription.Type.fromCanonicalForm(type), sdp))
+        val sdpType = org.webrtc.SessionDescription.Type.fromCanonicalForm(type) ?: return
+        pc.setRemoteDescription(SimpleSdpObserver(), org.webrtc.SessionDescription(sdpType, sdp))
         if (type == "offer") {
             pc.createAnswer(
                 SimpleSdpObserver(onCreate = { answer ->
@@ -103,8 +105,13 @@ class WebRtcSyncNetEngine(private val context: Context) : SyncNetProcessEngine {
 
     override fun addIceCandidate(sessionHandleId: String, candidateJson: String) {
         val pc = pcs[sessionHandleId] ?: return
-        val obj = JSONObject(candidateJson)
-        pc.addIceCandidate(IceCandidate(obj.getString("sdpMid"), obj.getInt("sdpMLineIndex"), obj.getString("candidate")))
+        val ice = try {
+            val obj = JSONObject(candidateJson)
+            IceCandidate(obj.getString("sdpMid"), obj.getInt("sdpMLineIndex"), obj.getString("candidate"))
+        } catch (_: JSONException) {
+            return
+        }
+        pc.addIceCandidate(ice)
     }
 
     override fun sendDataFrame(sessionHandleId: String, frameBytes: ByteArray) {
@@ -165,7 +172,15 @@ class WebRtcSyncNetEngine(private val context: Context) : SyncNetProcessEngine {
 
     private fun parseIceServers(config: ByteArray): List<PeerConnection.IceServer> {
         val text = String(config, Charsets.UTF_8).trim()
-        val arr = if (text.startsWith("[")) JSONArray(text) else JSONArray()
+        val arr = if (text.startsWith("[")) {
+            try {
+                JSONArray(text)
+            } catch (_: JSONException) {
+                JSONArray()
+            }
+        } else {
+            JSONArray()
+        }
         val out = ArrayList<PeerConnection.IceServer>()
         for (i in 0 until arr.length()) {
             val s = arr.optString(i, "")

@@ -38,7 +38,11 @@ impl Argon2Params {
         if !(MIN_PARALLELISM..=MAX_PARALLELISM).contains(&parallelism) {
             return Err(CoreError::InvalidInput("argon2 parallelism out of bounds"));
         }
-        Ok(Self { memory_kib, iterations, parallelism })
+        Ok(Self {
+            memory_kib,
+            iterations,
+            parallelism,
+        })
     }
 }
 
@@ -54,13 +58,20 @@ pub fn derive_argon2id(
         return Err(CoreError::InvalidInput("argon2 salt length out of bounds"));
     }
     if !(MIN_OUT_BYTES..=MAX_OUT_BYTES).contains(&out_len) {
-        return Err(CoreError::InvalidInput("argon2 output length out of bounds"));
+        return Err(CoreError::InvalidInput(
+            "argon2 output length out of bounds",
+        ));
     }
     if password.is_empty() {
         return Err(CoreError::InvalidInput("argon2 password required"));
     }
-    let p = Params::new(params.memory_kib, params.iterations, params.parallelism, Some(out_len))
-        .map_err(|_| CoreError::InvalidInput("invalid argon2 params"))?;
+    let p = Params::new(
+        params.memory_kib,
+        params.iterations,
+        params.parallelism,
+        Some(out_len),
+    )
+    .map_err(|_| CoreError::InvalidInput("invalid argon2 params"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, p);
     let mut out = Zeroizing::new(vec![0u8; out_len]);
     argon
@@ -103,8 +114,20 @@ mod tests {
         let same = derive_argon2id(b"passphrase-a", &salt_a, p, 32).unwrap();
         let other_salt = derive_argon2id(b"passphrase-a", &salt_b, p, 32).unwrap();
         let other_pwd = derive_argon2id(b"passphrase-b", &salt_a, p, 32).unwrap();
-        let other_t = derive_argon2id(b"passphrase-a", &salt_a, Argon2Params::new(8 * 1024, 3, 1).unwrap(), 32).unwrap();
-        let other_m = derive_argon2id(b"passphrase-a", &salt_a, Argon2Params::new(16 * 1024, 2, 1).unwrap(), 32).unwrap();
+        let other_t = derive_argon2id(
+            b"passphrase-a",
+            &salt_a,
+            Argon2Params::new(8 * 1024, 3, 1).unwrap(),
+            32,
+        )
+        .unwrap();
+        let other_m = derive_argon2id(
+            b"passphrase-a",
+            &salt_a,
+            Argon2Params::new(16 * 1024, 2, 1).unwrap(),
+            32,
+        )
+        .unwrap();
         assert_eq!(*a, *same);
         assert_ne!(*a, *other_salt);
         assert_ne!(*a, *other_pwd);
@@ -126,7 +149,10 @@ mod tests {
             (8 * 1024, 2, 2),
             (8 * 1024, 2, 0),
         ] {
-            assert!(Argon2Params::new(m, t, p).is_err(), "accepted m={m} t={t} p={p}");
+            assert!(
+                Argon2Params::new(m, t, p).is_err(),
+                "accepted m={m} t={t} p={p}"
+            );
         }
         let p = Argon2Params::new(8 * 1024, 2, 1).unwrap();
         assert!(derive_argon2id(b"x", &[0u8; 15], p, 32).is_err());

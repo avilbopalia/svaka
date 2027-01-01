@@ -8,11 +8,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,17 +38,16 @@ fun FlatPanel(
     modifier: Modifier = Modifier,
     borderColor: Color = GraphiteColors.Border,
     contentPadding: Dp = 12.dp,
-    backgroundColor: Color = GraphiteColors.Surface,
+    backgroundColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(
+    Column(
         modifier = modifier
             .background(backgroundColor, RoundedCornerShape(2.dp))
             .border(1.dp, borderColor, RoundedCornerShape(2.dp))
             .padding(contentPadding),
-    ) {
-        Column(content = content)
-    }
+        content = content,
+    )
 }
 
 /** Hairline-separated row with ≥56 dp touch height and bottom 1 dp subtle divider. */
@@ -53,10 +58,14 @@ fun HairlineRow(
     verticalPadding: Dp = 14.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Column(modifier = modifier.fillMaxWidth().background(GraphiteColors.Bg)) {
+    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
         val clickMod = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).then(clickMod).padding(horizontal = 12.dp, vertical = verticalPadding),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .then(clickMod)
+                .padding(horizontal = 12.dp, vertical = verticalPadding),
             verticalAlignment = Alignment.CenterVertically,
             content = content,
         )
@@ -71,18 +80,18 @@ enum class SquareButtonStyle { Accent, Plain, Destructive }
 fun SquareButton(
     text: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     style: SquareButtonStyle = SquareButtonStyle.Plain,
     enabled: Boolean = true,
-    modifier: Modifier = Modifier,
 ) {
     val borderColor = when (style) {
-        SquareButtonStyle.Accent -> GraphiteColors.Accent
-        SquareButtonStyle.Plain -> GraphiteColors.InteractiveBorder
+        SquareButtonStyle.Accent -> MaterialTheme.colorScheme.primary
+        SquareButtonStyle.Plain -> MaterialTheme.colorScheme.outline
         SquareButtonStyle.Destructive -> GraphiteColors.Danger
     }
     val textColor = when (style) {
-        SquareButtonStyle.Accent -> GraphiteColors.Accent
-        SquareButtonStyle.Plain -> GraphiteColors.TextPrimary
+        SquareButtonStyle.Accent -> MaterialTheme.colorScheme.primary
+        SquareButtonStyle.Plain -> MaterialTheme.colorScheme.onSurface
         SquareButtonStyle.Destructive -> GraphiteColors.Danger
     }
     OutlinedButton(
@@ -94,7 +103,7 @@ fun SquareButton(
         colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
             contentColor = textColor,
-            disabledContentColor = GraphiteColors.TextSecondary,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
     ) {
         Text(text = text, fontSize = 14.sp, color = textColor)
@@ -110,11 +119,11 @@ fun StatusChip(label: String, level: StatusLevel, modifier: Modifier = Modifier)
         StatusLevel.VERIFIED -> GraphiteColors.Verified
         StatusLevel.WARNING -> GraphiteColors.Warning
         StatusLevel.DANGER -> GraphiteColors.Danger
-        StatusLevel.NEUTRAL -> GraphiteColors.TextSecondary
+        StatusLevel.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Box(
         modifier = modifier
-            .background(GraphiteColors.Surface, RoundedCornerShape(2.dp))
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(2.dp))
             .border(1.dp, c, RoundedCornerShape(2.dp))
             .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
@@ -125,7 +134,7 @@ fun StatusChip(label: String, level: StatusLevel, modifier: Modifier = Modifier)
 @Composable
 fun MonospaceText(
     text: String,
-    color: Color = GraphiteColors.TextSecondary,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier: Modifier = Modifier,
     style: TextStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
 ) {
@@ -135,12 +144,21 @@ fun MonospaceText(
 @Composable
 fun GraphiteTopBar(
     title: String,
+    modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Column(modifier = Modifier.fillMaxWidth().background(GraphiteColors.Bg)) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
@@ -148,9 +166,11 @@ fun GraphiteTopBar(
             }
             Text(
                 text = title,
-                color = GraphiteColors.TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
-                modifier = Modifier.weight(1f).padding(start = if (onBack != null) 12.dp else 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = if (onBack != null) 12.dp else 0.dp),
             )
             actions()
         }

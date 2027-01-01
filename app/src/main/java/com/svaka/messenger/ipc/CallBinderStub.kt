@@ -2,6 +2,8 @@ package com.svaka.messenger.ipc
 
 import android.content.Context
 import com.svaka.messenger.calls.AudioRoute
+import com.svaka.messenger.calls.CallsForegroundService
+import com.svaka.messenger.calls.WebRtcCallProcessEngine
 
 /** Engine interface behind AIDL so pure validation/IPC tests use a fake engine (no WebRTC native libs). */
 interface CallProcessEngine {
@@ -35,6 +37,18 @@ class CallBinderStub(
     private val context: Context,
     private val engine: CallProcessEngine,
     private val callingUidProvider: () -> Int = { android.os.Binder.getCallingUid() },
+    private val onSessionStarted: (isVideo: Boolean) -> Unit = { isVideo ->
+        (context as? CallsForegroundService)?.startCallForeground(isVideo)
+    },
+    private val onSessionOrPeerClosed: () -> Unit = {
+        val svc = context as? CallsForegroundService
+        if (svc != null) {
+            val webRtcEngine = engine as? WebRtcCallProcessEngine
+            if (webRtcEngine == null || webRtcEngine.activePeerCount() == 0) {
+                svc.stopCallForegroundWhenIdle()
+            }
+        }
+    },
 ) : ICallProcess.Stub() {
     override fun startPeerSession(callSessionId: ByteArray?, selfDeviceId: ByteArray?, isVideo: Boolean, iceServersConfig: ByteArray?): Int {
         IpcGate.enforceSelf(context, callingUidProvider())
@@ -42,7 +56,11 @@ class CallBinderStub(
         IpcGate.requireExactBytes(selfDeviceId, 32, "selfDeviceId")
         if (iceServersConfig == null || iceServersConfig.size > IpcGate.MAX_CANDIDATE_BYTES) throw IllegalArgumentException("bad iceServersConfig")
         IpcGate.requireTotalBytes(callSessionId!!.size + selfDeviceId!!.size + iceServersConfig.size.toLong())
-        return engine.startPeerSession(callSessionId, selfDeviceId, isVideo, iceServersConfig)
+        val result = engine.startPeerSession(callSessionId, selfDeviceId, isVideo, iceServersConfig)
+        if (result > 0) {
+            onSessionStarted(isVideo)
+        }
+        return result
     }
 
     override fun createOffer(callSessionId: ByteArray?, peerDeviceId: ByteArray?) {
@@ -106,12 +124,14 @@ class CallBinderStub(
         IpcGate.requireExactBytes(callSessionId, 16, "callSessionId")
         IpcGate.requireExactBytes(peerDeviceId, 32, "peerDeviceId")
         engine.closePeer(callSessionId!!, peerDeviceId!!)
+        onSessionOrPeerClosed()
     }
 
     override fun shutdownCallSession(callSessionId: ByteArray?) {
         IpcGate.enforceSelf(context, callingUidProvider())
         IpcGate.requireExactBytes(callSessionId, 16, "callSessionId")
         engine.shutdownCallSession(callSessionId!!)
+        onSessionOrPeerClosed()
     }
 
     override fun registerCallback(cb: ICallProcessCallback?) {

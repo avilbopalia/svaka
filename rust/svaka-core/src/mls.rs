@@ -13,10 +13,11 @@ use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_memory_storage::MemoryStorage;
 use openmls_rust_crypto::RustCrypto;
-use openmls_traits::{OpenMlsProvider, types::SignatureScheme};
+use openmls_traits::{types::SignatureScheme, OpenMlsProvider};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use tls_codec::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::CoreError;
 
@@ -37,7 +38,9 @@ impl SvakaProvider {
         let values: HashMap<Vec<u8>, Vec<u8>> = map.into_iter().collect();
         Self {
             crypto: RustCrypto::default(),
-            storage: MemoryStorage { values: RwLock::new(values) },
+            storage: MemoryStorage {
+                values: RwLock::new(values),
+            },
         }
     }
 
@@ -49,6 +52,25 @@ impl SvakaProvider {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
+    }
+}
+
+impl Drop for SvakaProvider {
+    fn drop(&mut self) {
+        let mut guard = self
+            .storage
+            .values
+            .write()
+            .unwrap_or_else(|p| p.into_inner());
+        for (_, mut v) in guard.drain() {
+            v.zeroize();
+        }
+    }
+}
+
+fn zeroize_map(map: &mut BTreeMap<Vec<u8>, Vec<u8>>) {
+    for (_, mut v) in std::mem::take(map) {
+        v.zeroize();
     }
 }
 
@@ -84,6 +106,15 @@ pub struct OutboundArtifact {
     pub target_device_ids: Vec<Vec<u8>>,
 }
 
+impl Zeroize for OutboundArtifact {
+    fn zeroize(&mut self) {
+        self.wire_bytes.zeroize();
+        for t in &mut self.target_device_ids {
+            t.zeroize();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DecodedMessage {
     pub group_id: Vec<u8>,
@@ -91,6 +122,15 @@ pub struct DecodedMessage {
     pub sender_device_id: Vec<u8>,
     pub plaintext: Vec<u8>,
     pub ciphertext_hash: [u8; 32],
+}
+
+impl Zeroize for DecodedMessage {
+    fn zeroize(&mut self) {
+        self.group_id.zeroize();
+        self.sender_device_id.zeroize();
+        self.plaintext.zeroize();
+        self.ciphertext_hash.zeroize();
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -115,6 +155,38 @@ pub struct StagedOutcome {
     pub self_commit_wire_bytes: Option<Vec<u8>>,
 }
 
+impl Zeroize for StagedOutcome {
+    fn zeroize(&mut self) {
+        self.group_id.zeroize();
+        self.conversation_id.zeroize();
+        if let Some(ref mut h) = self.commit_hash {
+            h.zeroize();
+        }
+        for d in &mut self.before_device_ids {
+            d.zeroize();
+        }
+        for d in &mut self.after_device_ids {
+            d.zeroize();
+        }
+        for m in &mut self.decoded {
+            m.zeroize();
+        }
+        for a in &mut self.artifacts {
+            a.zeroize();
+        }
+        self.state_payload.zeroize();
+        for h in &mut self.consumed_key_package_hashes {
+            h.zeroize();
+        }
+        if let Some(ref mut h) = self.self_commit_ciphertext_hash {
+            h.zeroize();
+        }
+        if let Some(ref mut w) = self.self_commit_wire_bytes {
+            w.zeroize();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GroupMeta {
     pub group_id: Vec<u8>,
@@ -137,6 +209,13 @@ struct Pending {
     group_id: Vec<u8>,
     working_map: BTreeMap<Vec<u8>, Vec<u8>>,
     next_track: GroupTrack,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        zeroize_map(&mut self.working_map);
+        self.group_id.zeroize();
+    }
 }
 
 pub struct MlsClient {
@@ -178,14 +257,22 @@ impl MlsClient {
         &self.device_id
     }
 
-    pub fn generate_key_packages(&self, count: usize) -> Result<(Vec<Vec<u8>>, Vec<u8>), CoreError> {
+    pub fn generate_key_packages(
+        &self,
+        count: usize,
+    ) -> Result<(Vec<Vec<u8>>, Vec<u8>), CoreError> {
         if count == 0 || count > MAX_KEY_PACKAGES {
             return Err(CoreError::InvalidInput("key package count out of range"));
         }
         let mut public = Vec::with_capacity(count);
         for _ in 0..count {
             let bundle = KeyPackage::builder()
-                .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
+                .build(
+                    CIPHERSUITE,
+                    &self.provider,
+                    &self.signer,
+                    self.credential.clone(),
+                )
                 .map_err(|_| CoreError::InvalidInput("key package build failed"))?;
             let bytes = bundle
                 .key_package()
@@ -195,7 +282,12 @@ impl MlsClient {
         }
         let last = KeyPackage::builder()
             .mark_as_last_resort()
-            .build(CIPHERSUITE, &self.provider, &self.signer, self.credential.clone())
+            .build(
+                CIPHERSUITE,
+                &self.provider,
+                &self.signer,
+                self.credential.clone(),
+            )
             .map_err(|_| CoreError::InvalidInput("last-resort key package build failed"))?;
         let last_bytes = last
             .key_package()
@@ -208,17 +300,20 @@ impl MlsClient {
         &mut self,
         group_id: Vec<u8>,
         base_version: u64,
-        working_map: BTreeMap<Vec<u8>, Vec<u8>>,
+        mut working_map: BTreeMap<Vec<u8>, Vec<u8>>,
         mut outcome: StagedOutcome,
         next_track: GroupTrack,
     ) -> Result<StagedOutcome, CoreError> {
-        let base_map = self.provider.map();
         // Persist the full canonical KV snapshot. A 40-leaf snapshot is ~50 KiB and makes
         // cold-start recovery independent of any earlier process-local map or delta chain.
-        let _ = &base_map;
-        let payload = encode_full(&working_map);
+        let mut payload = encode_full(&working_map);
         if payload.is_empty() || payload.len() > MAX_STATE_BYTES {
-            return Err(CoreError::InvalidInput("MLS state snapshot is empty or exceeds 4 MiB"));
+            payload.zeroize();
+            zeroize_map(&mut working_map);
+            outcome.zeroize();
+            return Err(CoreError::InvalidInput(
+                "MLS state snapshot is empty or exceeds 4 MiB",
+            ));
         }
         let mut token = 0u64;
         while token == 0 || self.pending.contains_key(&token) {
@@ -299,7 +394,10 @@ impl MlsClient {
             .map_err(|_| CoreError::InvalidInput("group creation failed"))?;
         let working_map = work.map();
         let after = Self::leaf_device_ids(&group);
-        let track = GroupTrack { storage_version: 1, ..Default::default() };
+        let track = GroupTrack {
+            storage_version: 1,
+            ..Default::default()
+        };
         let outcome = StagedOutcome {
             conversation_id: conversation_id.to_vec(),
             new_group: true,
@@ -373,8 +471,16 @@ impl MlsClient {
             before_device_ids: before,
             after_device_ids: after,
             artifacts: vec![
-                OutboundArtifact { kind: ArtifactKind::Commit, wire_bytes: commit_bytes.clone(), target_device_ids: vec![] },
-                OutboundArtifact { kind: ArtifactKind::Welcome, wire_bytes: welcome_bytes, target_device_ids: targets },
+                OutboundArtifact {
+                    kind: ArtifactKind::Commit,
+                    wire_bytes: commit_bytes.clone(),
+                    target_device_ids: vec![],
+                },
+                OutboundArtifact {
+                    kind: ArtifactKind::Welcome,
+                    wire_bytes: welcome_bytes,
+                    target_device_ids: targets,
+                },
             ],
             local_commit_merged: true,
             self_commit_ciphertext_hash: Some(commit_hash),
@@ -399,7 +505,10 @@ impl MlsClient {
         let before = Self::leaf_device_ids(&group);
         let mut indices = Vec::new();
         for m in group.members() {
-            if device_ids.iter().any(|d| d.as_slice() == m.credential.serialized_content()) {
+            if device_ids
+                .iter()
+                .any(|d| d.as_slice() == m.credential.serialized_content())
+            {
                 indices.push(m.index);
             }
         }
@@ -537,7 +646,10 @@ impl MlsClient {
             }],
             ..Default::default()
         };
-        let track = GroupTrack { storage_version: base_version + 1, ..self.track(group_id) };
+        let track = GroupTrack {
+            storage_version: base_version + 1,
+            ..self.track(group_id)
+        };
         self.stage(group_id.to_vec(), base_version, work.map(), outcome, track)
     }
 
@@ -567,13 +679,13 @@ impl MlsClient {
             Sender::Member(idx) => idx.u32(),
             _ => 0,
         };
-        let sender_device_id = processed
-            .credential()
-            .serialized_content()
-            .to_vec();
+        let sender_device_id = processed.credential().serialized_content().to_vec();
         let mut decoded = Vec::new();
         let mut artifacts = Vec::new();
-        let mut track = GroupTrack { storage_version: base_version + 1, ..self.track(group_id) };
+        let mut track = GroupTrack {
+            storage_version: base_version + 1,
+            ..self.track(group_id)
+        };
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
                 let plaintext = app.into_bytes();
@@ -638,7 +750,9 @@ impl MlsClient {
             openmls::framing::MlsMessageBodyIn::Welcome(w) => w,
             _ => return Err(CoreError::InvalidInput("not a Welcome message")),
         };
-        let join_cfg = MlsGroupJoinConfig::builder().use_ratchet_tree_extension(true).build();
+        let join_cfg = MlsGroupJoinConfig::builder()
+            .use_ratchet_tree_extension(true)
+            .build();
         let staged_welcome = StagedWelcome::new_from_welcome(&work, &join_cfg, welcome, None)
             .map_err(|_| CoreError::InvalidInput("Welcome processing failed"))?;
         let group = staged_welcome
@@ -659,19 +773,31 @@ impl MlsClient {
             local_commit_merged: false,
             ..Default::default()
         };
-        let track = GroupTrack { storage_version: 1, ..Default::default() };
+        let track = GroupTrack {
+            storage_version: 1,
+            ..Default::default()
+        };
         self.stage(group_id, 0, work.map(), outcome, track)
     }
 
     pub fn commit_staged(&mut self, token: u64) -> Result<GroupMeta, CoreError> {
-        let pending = self.pending.remove(&token).ok_or(CoreError::StagedNotFound)?;
+        let mut pending = self
+            .pending
+            .remove(&token)
+            .ok_or(CoreError::StagedNotFound)?;
         if self.track(&pending.group_id).storage_version != pending.base_version {
             return Err(CoreError::InvalidInput("stale staged base storage version"));
         }
-        self.provider = SvakaProvider::from_map(pending.working_map.clone());
-        self.tracks.insert(pending.group_id.clone(), pending.next_track.clone());
+        let map = std::mem::take(&mut pending.working_map);
+        self.provider = SvakaProvider::from_map(map);
+        self.tracks
+            .insert(pending.group_id.clone(), pending.next_track.clone());
         let group = Self::load_group(&self.provider, &pending.group_id)?;
-        Ok(Self::meta_for(&group, &pending.group_id, &pending.next_track))
+        Ok(Self::meta_for(
+            &group,
+            &pending.group_id,
+            &pending.next_track,
+        ))
     }
 
     pub fn abort_staged(&mut self, token: u64) {
@@ -690,20 +816,35 @@ impl MlsClient {
         if state_payload.len() > MAX_STATE_BYTES {
             return Err(CoreError::InvalidInput("state payload exceeds cap"));
         }
+        let mut map = self.provider.map();
         if state_payload.starts_with(b"SVK1") {
-            let map = decode_full(state_payload)?;
-            self.provider = SvakaProvider::from_map(map);
+            let mut incoming = match decode_full(state_payload) {
+                Ok(m) => m,
+                Err(e) => {
+                    zeroize_map(&mut map);
+                    return Err(e);
+                }
+            };
+            for (k, v) in std::mem::take(&mut incoming) {
+                if let Some(mut old) = map.insert(k, v) {
+                    old.zeroize();
+                }
+            }
         } else if state_payload.starts_with(b"SVKD") {
-            let mut map = self.provider.map();
-            apply_delta(&mut map, state_payload)?;
-            self.provider = SvakaProvider::from_map(map);
+            if let Err(e) = apply_delta(&mut map, state_payload) {
+                zeroize_map(&mut map);
+                return Err(e);
+            }
         } else {
+            zeroize_map(&mut map);
             return Err(CoreError::InvalidInput("unknown state payload magic"));
         }
+        let next_provider = SvakaProvider::from_map(map);
+        let group = Self::load_group(&next_provider, group_id)?;
         let mut track = self.track(group_id);
         track.storage_version = storage_version;
+        self.provider = next_provider;
         self.tracks.insert(group_id.to_vec(), track.clone());
-        let group = Self::load_group(&self.provider, group_id)?;
         Ok(Self::meta_for(&group, group_id, &track))
     }
 
@@ -725,14 +866,20 @@ impl MlsClient {
     /// Serializes the civic state (device id, signer, KV storage, group tracks)
     /// for encrypted persistence or handle transfer. Contains private key material.
     pub fn export_state(&self) -> Result<Vec<u8>, CoreError> {
-        let map = self.provider.map();
+        let mut map = self.provider.map();
         let mut out = Vec::with_capacity(256 + map.len() * 64);
         out.extend_from_slice(b"SVKC");
         out.push(1);
         put_bytes(&mut out, &self.device_id);
-        let signer_json = serde_json::to_vec(&self.signer)
-            .map_err(|_| CoreError::InvalidInput("signer encoding failed"))?;
-        put_bytes(&mut out, &signer_json);
+        let signer_json = match serde_json::to_vec(&self.signer) {
+            Ok(v) => Zeroizing::new(v),
+            Err(_) => {
+                out.zeroize();
+                zeroize_map(&mut map);
+                return Err(CoreError::InvalidInput("signer encoding failed"));
+            }
+        };
+        put_bytes(&mut out, signer_json.as_slice());
         put_u64(&mut out, self.tracks.len() as u64);
         for (gid, t) in &self.tracks {
             put_bytes(&mut out, gid);
@@ -741,7 +888,9 @@ impl MlsClient {
             out.extend_from_slice(&t.last_commit_hash);
         }
         put_map(&mut out, &map);
+        zeroize_map(&mut map);
         if out.len() > MAX_STATE_BYTES {
+            out.zeroize();
             return Err(CoreError::InvalidInput("client state exceeds cap"));
         }
         Ok(out)
@@ -756,21 +905,29 @@ impl MlsClient {
         if version != 1 {
             return Err(CoreError::InvalidInput("unsupported client state version"));
         }
-        let device_id = r.bytes()?;
+        let mut device_id = r.bytes()?;
         if device_id.len() != 32 {
+            device_id.zeroize();
             return Err(CoreError::InvalidInput("bad deviceId in state"));
         }
-        let signer_json = zeroize::Zeroizing::new(r.bytes()?);
-        let signer: SignatureKeyPair = serde_json::from_slice(signer_json.as_slice())
-            .map_err(|_| CoreError::InvalidInput("signer decode failed"))?;
+        let signer_json = Zeroizing::new(r.bytes()?);
+        let signer: SignatureKeyPair = match serde_json::from_slice(signer_json.as_slice()) {
+            Ok(s) => s,
+            Err(_) => {
+                device_id.zeroize();
+                return Err(CoreError::InvalidInput("signer decode failed"));
+            }
+        };
         let credential = CredentialWithKey {
             credential: BasicCredential::new(device_id.clone()).into(),
             signature_key: signer.to_public_vec().into(),
         };
-        let track_count = r.u64()? as usize;
-        if track_count > 1024 {
+        let raw_count = r.u64()?;
+        if raw_count > 1024 {
+            device_id.zeroize();
             return Err(CoreError::InvalidInput("too many group tracks"));
         }
+        let track_count = raw_count as usize;
         let mut tracks = HashMap::new();
         for _ in 0..track_count {
             let gid = r.bytes()?;
@@ -778,9 +935,21 @@ impl MlsClient {
             let last_commit_seq = r.u64()?;
             let mut hash = [0u8; 32];
             hash.copy_from_slice(r.take(32)?);
-            tracks.insert(gid, GroupTrack { storage_version, last_commit_seq, last_commit_hash: hash });
+            tracks.insert(
+                gid,
+                GroupTrack {
+                    storage_version,
+                    last_commit_seq,
+                    last_commit_hash: hash,
+                },
+            );
         }
-        let map = r.map()?;
+        let mut map = r.map()?;
+        if !r.done() {
+            zeroize_map(&mut map);
+            device_id.zeroize();
+            return Err(CoreError::InvalidInput("trailing bytes in state snapshot"));
+        }
         Ok(Self {
             device_id,
             signer,
@@ -839,14 +1008,25 @@ fn apply_delta(map: &mut BTreeMap<Vec<u8>, Vec<u8>>, payload: &[u8]) -> Result<(
     let mut r = Reader::new(&payload[5..]);
     let upserts = r.u32()? as usize;
     for _ in 0..upserts {
-        let k = r.bytes()?;
-        let v = r.bytes()?;
-        map.insert(k, v);
+        let mut k = r.bytes()?;
+        let v = match r.bytes() {
+            Ok(v) => v,
+            Err(e) => {
+                k.zeroize();
+                return Err(e);
+            }
+        };
+        if let Some(mut old) = map.insert(k, v) {
+            old.zeroize();
+        }
     }
     let removals = r.u32()? as usize;
     for _ in 0..removals {
-        let k = r.bytes()?;
-        map.remove(&k);
+        let mut k = r.bytes()?;
+        if let Some(mut old) = map.remove(&k) {
+            old.zeroize();
+        }
+        k.zeroize();
     }
     if !r.done() {
         return Err(CoreError::InvalidInput("trailing bytes in delta"));
@@ -879,7 +1059,10 @@ impl<'a> Reader<'a> {
         self.pos == self.data.len()
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8], CoreError> {
-        let end = self.pos.checked_add(n).ok_or(CoreError::InvalidInput("length overflow"))?;
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or(CoreError::InvalidInput("length overflow"))?;
         if end > self.data.len() {
             return Err(CoreError::InvalidInput("truncated state payload"));
         }
@@ -912,14 +1095,28 @@ impl<'a> Reader<'a> {
         }
         let mut map = BTreeMap::new();
         for _ in 0..count {
-            let k = self.bytes()?;
-            let v = self.bytes()?;
-            map.insert(k, v);
+            let mut k = match self.bytes() {
+                Ok(k) => k,
+                Err(e) => {
+                    zeroize_map(&mut map);
+                    return Err(e);
+                }
+            };
+            let v = match self.bytes() {
+                Ok(v) => v,
+                Err(e) => {
+                    k.zeroize();
+                    zeroize_map(&mut map);
+                    return Err(e);
+                }
+            };
+            if let Some(mut old) = map.insert(k, v) {
+                old.zeroize();
+            }
         }
         Ok(map)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -940,7 +1137,11 @@ mod tests {
     }
 
     fn find_artifact(o: &StagedOutcome, kind: ArtifactKind) -> &[u8] {
-        &o.artifacts.iter().find(|a| a.kind == kind).expect("artifact").wire_bytes
+        &o.artifacts
+            .iter()
+            .find(|a| a.kind == kind)
+            .expect("artifact")
+            .wire_bytes
     }
 
     #[test]
@@ -1004,9 +1205,7 @@ mod tests {
             .unwrap();
         let app2 = find_artifact(&out2, ArtifactKind::Application).to_vec();
         bob.commit_staged(out2.token).unwrap();
-        let inc2 = alice2
-            .stage_process_incoming(&gid(1), &app2, conv)
-            .unwrap();
+        let inc2 = alice2.stage_process_incoming(&gid(1), &app2, conv).unwrap();
         assert_eq!(inc2.decoded[0].plaintext, b"hello alice");
         alice2.commit_staged(inc2.token).unwrap();
 
@@ -1020,9 +1219,7 @@ mod tests {
             .unwrap();
         let app3 = find_artifact(&out3, ArtifactKind::Application).to_vec();
         alice2.commit_staged(out3.token).unwrap();
-        let inc3 = bob
-            .stage_process_incoming(&gid(1), &app3, conv)
-            .unwrap();
+        let inc3 = bob.stage_process_incoming(&gid(1), &app3, conv).unwrap();
         assert_eq!(inc3.decoded[0].plaintext, b"still works");
         bob.commit_staged(inc3.token).unwrap();
 
@@ -1032,7 +1229,9 @@ mod tests {
     #[test]
     fn forty_leaf_group_add_join_remove_and_broadcast() {
         let conv = b"conv-forty";
-        let mut clients: Vec<MlsClient> = (1..=40).map(|i| MlsClient::new(&dev(i), None).unwrap()).collect();
+        let mut clients: Vec<MlsClient> = (1..=40)
+            .map(|i| MlsClient::new(&dev(i), None).unwrap())
+            .collect();
         let mut kps = Vec::new();
         for c in clients.iter().skip(1) {
             let (batch, _last) = c.generate_key_packages(1).unwrap();
@@ -1058,7 +1257,9 @@ mod tests {
             .unwrap();
         let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
         clients[39].commit_staged(out.token).unwrap();
-        let inc = clients[0].stage_process_incoming(&gid(2), &wire, conv).unwrap();
+        let inc = clients[0]
+            .stage_process_incoming(&gid(2), &wire, conv)
+            .unwrap();
         assert_eq!(inc.decoded[0].plaintext, b"all forty");
         assert_eq!(inc.decoded[0].sender_device_id, dev(40));
         clients[0].commit_staged(inc.token).unwrap();
@@ -1075,7 +1276,10 @@ mod tests {
             .stage_process_incoming(&gid(2), &remove_commit, conv)
             .unwrap();
         clients[2].commit_staged(inc_remove.token).unwrap();
-        assert_eq!(clients[2].inspect_tree_device_ids(&gid(2)).unwrap().len(), 39);
+        assert_eq!(
+            clients[2].inspect_tree_device_ids(&gid(2)).unwrap().len(),
+            39
+        );
         assert_eq!(clients[1].group_meta(&gid(2)).unwrap().epoch, 1);
 
         let auth0 = clients[0].current_group_authenticator(&gid(2)).unwrap();
@@ -1084,9 +1288,10 @@ mod tests {
         assert_eq!(auth0.len(), 32);
     }
 
-
     fn percentile(sorted: &[u128], p: f64) -> u128 {
-        if sorted.is_empty() { return 0; }
+        if sorted.is_empty() {
+            return 0;
+        }
         let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
         sorted[idx]
     }
@@ -1102,7 +1307,9 @@ mod tests {
         let create = a.stage_create_group(&gid(7), conv).unwrap();
         let create_len = create.state_payload.len();
         a.commit_staged(create.token).unwrap();
-        let add = a.stage_add_members(&gid(7), &[bkp[0].clone()], conv).unwrap();
+        let add = a
+            .stage_add_members(&gid(7), &[bkp[0].clone()], conv)
+            .unwrap();
         let add_len = add.state_payload.len();
         let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
         let commit_wire = find_artifact(&add, ArtifactKind::Commit).to_vec();
@@ -1118,7 +1325,9 @@ mod tests {
         for i in 0..200u32 {
             let msg = format!("proof-a message {i}");
             let t0 = Instant::now();
-            let out = a.stage_outgoing_application(&gid(7), msg.as_bytes(), conv).unwrap();
+            let out = a
+                .stage_outgoing_application(&gid(7), msg.as_bytes(), conv)
+                .unwrap();
             app_lens.push(out.state_payload.len());
             let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
             a.commit_staged(out.token).unwrap();
@@ -1138,7 +1347,9 @@ mod tests {
         );
 
         // 40-leaf group: snapshot size, delta sizes, and per-op write latency.
-        let mut clients: Vec<MlsClient> = (1u8..=40).map(|i| MlsClient::new(&dev(i.wrapping_add(10)), None).unwrap()).collect();
+        let mut clients: Vec<MlsClient> = (1u8..=40)
+            .map(|i| MlsClient::new(&dev(i.wrapping_add(10)), None).unwrap())
+            .collect();
         let mut kps = Vec::new();
         for c in clients.iter().skip(1) {
             let (batch, _) = c.generate_key_packages(1).unwrap();
@@ -1163,15 +1374,22 @@ mod tests {
         let mut lat40 = Vec::new();
         let mut ratchet_ok = 0usize;
         for i in 0..200u32 {
-            let msg = format!("forty-leaf message {i} with a realistic payload of about one hundred bytes {}", "x".repeat(32));
+            let msg = format!(
+                "forty-leaf message {i} with a realistic payload of about one hundred bytes {}",
+                "x".repeat(32)
+            );
             let t0 = Instant::now();
-            let out = clients[0].stage_outgoing_application(&gid(8), msg.as_bytes(), conv).unwrap();
+            let out = clients[0]
+                .stage_outgoing_application(&gid(8), msg.as_bytes(), conv)
+                .unwrap();
             app_lens40.push(out.state_payload.len());
             let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
             clients[0].commit_staged(out.token).unwrap();
             lat40.push(t0.elapsed().as_nanos());
             // Decrypt on the farthest leaf to exercise the widest tree path.
-            let inc = clients[39].stage_process_incoming(&gid(8), &wire, conv).unwrap();
+            let inc = clients[39]
+                .stage_process_incoming(&gid(8), &wire, conv)
+                .unwrap();
             assert_eq!(inc.decoded[0].plaintext, msg.as_bytes());
             clients[39].commit_staged(inc.token).unwrap();
             ratchet_ok += 1;
@@ -1197,7 +1415,9 @@ mod tests {
     #[test]
     fn rejects_malformed_and_tampered_inputs() {
         let mut c = MlsClient::new(&dev(9), None).unwrap();
-        assert!(c.stage_process_incoming(&gid(9), b"\x00\x01", b"c").is_err());
+        assert!(c
+            .stage_process_incoming(&gid(9), b"\x00\x01", b"c")
+            .is_err());
         assert!(c.stage_join_from_welcome(b"junk", b"c").is_err());
         let (kps, _) = c.generate_key_packages(1).unwrap();
         let mut bad = kps[0].clone();
@@ -1207,5 +1427,139 @@ mod tests {
         c.commit_staged(create.token).unwrap();
         assert!(c.stage_add_members(&gid(9), &[bad], b"c").is_err());
         assert!(c.stage_outgoing_application(&gid(9), b"", b"c").is_err());
+    }
+
+    #[test]
+    fn multi_group_svk1_reload_preserves_earlier_groups() {
+        let conv1 = b"conv-multi-1";
+        let conv2 = b"conv-multi-2";
+
+        let mut alice_g1 = MlsClient::new(&dev(21), None).unwrap();
+        let mut alice_g2 = MlsClient::new(&dev(21), None).unwrap();
+        let mut bob = MlsClient::new(&dev(22), None).unwrap();
+        let (bob_kps, _) = bob.generate_key_packages(2).unwrap();
+
+        // Create group 1 and add Bob; capture group 1's SVK1 payload.
+        let c1 = alice_g1.stage_create_group(&gid(31), conv1).unwrap();
+        alice_g1.commit_staged(c1.token).unwrap();
+        let a1 = alice_g1
+            .stage_add_members(&gid(31), &[bob_kps[0].clone()], conv1)
+            .unwrap();
+        let welcome1 = find_artifact(&a1, ArtifactKind::Welcome).to_vec();
+        let g1_svk1 = a1.state_payload.clone();
+        assert!(g1_svk1.starts_with(b"SVK1"));
+        alice_g1.commit_staged(a1.token).unwrap();
+
+        // Create group 2 on a separate client instance, add Bob, and capture group 2's SVK1 payload.
+        let c2 = alice_g2.stage_create_group(&gid(32), conv2).unwrap();
+        alice_g2.commit_staged(c2.token).unwrap();
+        let a2 = alice_g2
+            .stage_add_members(&gid(32), &[bob_kps[1].clone()], conv2)
+            .unwrap();
+        let welcome2 = find_artifact(&a2, ArtifactKind::Welcome).to_vec();
+        let g2_svk1 = a2.state_payload.clone();
+        assert!(g2_svk1.starts_with(b"SVK1"));
+        alice_g2.commit_staged(a2.token).unwrap();
+
+        // Bob joins both groups.
+        let j1 = bob.stage_join_from_welcome(&welcome1, conv1).unwrap();
+        bob.commit_staged(j1.token).unwrap();
+        let j2 = bob.stage_join_from_welcome(&welcome2, conv2).unwrap();
+        bob.commit_staged(j2.token).unwrap();
+
+        // Reload group 1 SVK1 then group 2 SVK1 into a single client; group 1 must NOT be wiped.
+        let mut reloaded = MlsClient::new(&dev(21), None).unwrap();
+        let meta1 = reloaded
+            .reload_group_from_storage(&gid(31), 2, &g1_svk1)
+            .unwrap();
+        assert_eq!(meta1.epoch, 1);
+        let meta2 = reloaded
+            .reload_group_from_storage(&gid(32), 2, &g2_svk1)
+            .unwrap();
+        assert_eq!(meta2.epoch, 1);
+
+        // Both groups remain loaded and inspectable.
+        assert_eq!(reloaded.group_meta(&gid(31)).unwrap().epoch, 1);
+        assert_eq!(reloaded.group_meta(&gid(32)).unwrap().epoch, 1);
+
+        // Bob can message both groups and reloaded client decrypts both.
+        let out1 = bob
+            .stage_outgoing_application(&gid(31), b"msg-group-1", conv1)
+            .unwrap();
+        let wire1 = find_artifact(&out1, ArtifactKind::Application).to_vec();
+        bob.commit_staged(out1.token).unwrap();
+        let inc1 = reloaded
+            .stage_process_incoming(&gid(31), &wire1, conv1)
+            .unwrap();
+        assert_eq!(inc1.decoded[0].plaintext, b"msg-group-1");
+        reloaded.commit_staged(inc1.token).unwrap();
+
+        let out2 = bob
+            .stage_outgoing_application(&gid(32), b"msg-group-2", conv2)
+            .unwrap();
+        let wire2 = find_artifact(&out2, ArtifactKind::Application).to_vec();
+        bob.commit_staged(out2.token).unwrap();
+        let inc2 = reloaded
+            .stage_process_incoming(&gid(32), &wire2, conv2)
+            .unwrap();
+        assert_eq!(inc2.decoded[0].plaintext, b"msg-group-2");
+        reloaded.commit_staged(inc2.token).unwrap();
+    }
+
+    #[test]
+    fn export_state_from_snapshot_roundtrip_and_track_count_cap() {
+        let conv1 = b"conv-rt-1";
+        let conv2 = b"conv-rt-2";
+        let mut alice = MlsClient::new(&dev(41), None).unwrap();
+        let mut bob = MlsClient::new(&dev(42), None).unwrap();
+        let (bob_kps, _) = bob.generate_key_packages(2).unwrap();
+
+        let c1 = alice.stage_create_group(&gid(51), conv1).unwrap();
+        alice.commit_staged(c1.token).unwrap();
+        let a1 = alice
+            .stage_add_members(&gid(51), &[bob_kps[0].clone()], conv1)
+            .unwrap();
+        let w1 = find_artifact(&a1, ArtifactKind::Welcome).to_vec();
+        alice.commit_staged(a1.token).unwrap();
+
+        let c2 = alice.stage_create_group(&gid(52), conv2).unwrap();
+        alice.commit_staged(c2.token).unwrap();
+        let a2 = alice
+            .stage_add_members(&gid(52), &[bob_kps[1].clone()], conv2)
+            .unwrap();
+        let w2 = find_artifact(&a2, ArtifactKind::Welcome).to_vec();
+        alice.commit_staged(a2.token).unwrap();
+
+        let j1 = bob.stage_join_from_welcome(&w1, conv1).unwrap();
+        bob.commit_staged(j1.token).unwrap();
+        let j2 = bob.stage_join_from_welcome(&w2, conv2).unwrap();
+        bob.commit_staged(j2.token).unwrap();
+
+        let exported = alice.export_state().unwrap();
+        let mut restored = MlsClient::new(&dev(41), Some(&exported)).unwrap();
+        assert_eq!(restored.group_meta(&gid(51)).unwrap().epoch, 1);
+        assert_eq!(restored.group_meta(&gid(52)).unwrap().epoch, 1);
+        assert_eq!(restored.group_meta(&gid(51)).unwrap().storage_version, 2);
+        assert_eq!(restored.group_meta(&gid(52)).unwrap().storage_version, 2);
+
+        let out = restored
+            .stage_outgoing_application(&gid(52), b"roundtrip-ok", conv2)
+            .unwrap();
+        let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
+        restored.commit_staged(out.token).unwrap();
+        let inc = bob.stage_process_incoming(&gid(52), &wire, conv2).unwrap();
+        assert_eq!(inc.decoded[0].plaintext, b"roundtrip-ok");
+        bob.commit_staged(inc.token).unwrap();
+
+        // Craft an SVKC snapshot with track_count = (1u64 << 32) | 1 (would truncate to 1 on 32-bit
+        // if cast before checking <= 1024). Must be rejected.
+        let mut bad_snapshot = Vec::new();
+        bad_snapshot.extend_from_slice(b"SVKC");
+        bad_snapshot.push(1);
+        put_bytes(&mut bad_snapshot, &dev(41));
+        let signer_json = serde_json::to_vec(&alice.signer).unwrap();
+        put_bytes(&mut bad_snapshot, &signer_json);
+        put_u64(&mut bad_snapshot, (1u64 << 32) | 1);
+        assert!(MlsClient::new(&dev(41), Some(&bad_snapshot)).is_err());
     }
 }

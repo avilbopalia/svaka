@@ -464,6 +464,8 @@ class CallController(
         bufferedIce.clear()
         activePeers.clear()
         activeConversationId = null
+        muted = false
+        cameraEnabled = true
         held = false
         if (_machine.value.state == CallState.ENDED || _machine.value.state == CallState.MISSED) {
             val effects = apply(CallEvent.CleanupComplete)

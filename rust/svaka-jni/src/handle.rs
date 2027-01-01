@@ -12,7 +12,9 @@ pub struct Registry<T> {
 
 impl<T> Registry<T> {
     pub fn new() -> Self {
-        Self { map: Mutex::new(HashMap::new()) }
+        Self {
+            map: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Recover from a poisoned mutex by taking the inner map (contents still structurally valid).
@@ -44,4 +46,3 @@ impl<T> Registry<T> {
         self.lock().remove(&id)
     }
 }
-

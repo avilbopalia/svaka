@@ -49,6 +49,13 @@ class EnrollmentSessionBridge {
     private var listenerJob: Job? = null
     private val decisionInFlight = AtomicBoolean(false)
 
+    @Volatile
+    var onJoinCommitted: ((com.svaka.messenger.roster.QrInvite) -> Unit)? = null
+
+    fun hasPendingInvite(inviteId: ByteArray): Boolean = synchronized(lock) {
+        pending?.qrInvite?.inviteId?.contentEquals(inviteId) == true
+    }
+
     /** Attaches to an admin listener already bound on its port. */
     fun attachAdmin(server: BootstrapServerSession) {
         synchronized(lock) {
@@ -109,25 +116,49 @@ class EnrollmentSessionBridge {
         if (!decisionInFlight.compareAndSet(false, true)) return
         scope.launch {
             try {
-                val p = synchronized(lock) { pending }
-                if (p == null) {
-                    _statusText.value = "Still waiting for peer handshake before SAS decision"
-                    decisionInFlight.set(false)
-                    return@launch
-                }
-                _statusText.value = if (p.isServer) "Waiting for joiner SAS confirmation…" else "Sending SAS match — awaiting admin commit…"
-                val outcome = p.completeSasDecision(matched = true)
-                _completion.emit(outcome)
-                _statusText.value = when (outcome) {
-                    is SasCompletionOutcome.Committed -> "Enrollment committed — member/device saved"
-                    is SasCompletionOutcome.Burned -> "Invite burned — request a fresh QR next time"
-                    is SasCompletionOutcome.Rejected -> "SAS completion rejected: ${outcome.detail}"
-                }
-                synchronized(lock) { pending = null }
+                executeConfirmMatch(expectedInviteId = null)
             } finally {
                 decisionInFlight.set(false)
             }
         }
+    }
+
+    suspend fun confirmMatchAndAwait(expectedInviteId: ByteArray? = null): SasCompletionOutcome {
+        if (!decisionInFlight.compareAndSet(false, true)) {
+            return SasCompletionOutcome.Rejected(ErrorCode.SAS_MISMATCH_OR_CANCELLED, com.svaka.messenger.roster.InviteState.ACTIVE, "SAS decision already in progress")
+        }
+        return kotlinx.coroutines.withContext(Dispatchers.IO) {
+            try {
+                executeConfirmMatch(expectedInviteId)
+                    ?: SasCompletionOutcome.Rejected(ErrorCode.SAS_MISMATCH_OR_CANCELLED, com.svaka.messenger.roster.InviteState.ACTIVE, "No pending peer handshake")
+            } finally {
+                decisionInFlight.set(false)
+            }
+        }
+    }
+
+    private suspend fun executeConfirmMatch(expectedInviteId: ByteArray?): SasCompletionOutcome? {
+        val p = synchronized(lock) { pending }
+        if (p == null) {
+            _statusText.value = "Still waiting for peer handshake before SAS decision"
+            return null
+        }
+        if (expectedInviteId != null && !p.qrInvite.inviteId.contentEquals(expectedInviteId)) {
+            return SasCompletionOutcome.Rejected(ErrorCode.INVITE_ALREADY_USED, com.svaka.messenger.roster.InviteState.BURNED, "Pending session invite mismatch")
+        }
+        _statusText.value = if (p.isServer) "Waiting for joiner SAS confirmation…" else "Sending SAS match — awaiting admin commit…"
+        val outcome = p.completeSasDecision(matched = true)
+        if (outcome is SasCompletionOutcome.Committed && !p.isServer) {
+            runCatching { onJoinCommitted?.invoke(p.qrInvite) }
+        }
+        _completion.emit(outcome)
+        _statusText.value = when (outcome) {
+            is SasCompletionOutcome.Committed -> "Enrollment committed — member/device saved"
+            is SasCompletionOutcome.Burned -> "Invite burned — request a fresh QR next time"
+            is SasCompletionOutcome.Rejected -> "SAS completion rejected: ${outcome.detail}"
+        }
+        synchronized(lock) { pending = null }
+        return outcome
     }
 
     /** Immediate one-sided burn and local socket close (Back / Mismatch / Cancel). */

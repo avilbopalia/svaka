@@ -21,7 +21,7 @@ if (signingPropsFile.exists()) {
     signingPropsFile.inputStream().use { signingProps.load(it) }
 }
 
-val skippRust = (project.findProperty("skipRust") as String?)?.equals("true", ignoreCase = true) == true
+val skipRust = (project.findProperty("skipRust") as String?)?.equals("true", ignoreCase = true) == true
 val rustAbis =
     ((project.findProperty("rustAbis") as String?) ?: "arm64-v8a")
         .split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -215,7 +215,7 @@ val buildRustAndroid by tasks.registering(Exec::class) {
     description = "Builds the svaka-jni cdylib for configured Android ABIs."
     workingDir = rootProject.projectDir
     commandLine(listOf("bash", "scripts/build-rust-android.sh") + rustAbis)
-    onlyIf { !skippRust }
+    onlyIf { !skipRust }
     inputs.files(fileTree("rust") { include("**/*.rs", "**/Cargo.toml", "Cargo.lock") })
     outputs.dir(layout.buildDirectory.dir("generated/jniLibs"))
 }

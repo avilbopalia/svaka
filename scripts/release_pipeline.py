@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -21,9 +23,9 @@ GRADLE_RUN = Path("/Users/AViL/.agents/skills/gradle-run/scripts/gradle_run.py")
 WORKFLOW_ID = "0de36680ceffbfaa6f07d464d8419c37"
 
 
-def run(cmd: list[str], timeout: int = 600, env: dict | None = None) -> str:
+def run(cmd: list[str], timeout: int = 600, env: dict | None = None, input_text: str | None = None) -> str:
     print("+", " ".join(cmd), flush=True)
-    res = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=timeout)
+    res = subprocess.run(cmd, cwd=ROOT, env=env, input=input_text, capture_output=True, text=True, timeout=timeout)
     if res.returncode != 0:
         sys.stderr.write(res.stdout[-3000:] + "\n" + res.stderr[-3000:] + "\n")
         raise SystemExit(f"stage command failed ({res.returncode}): {cmd[0]}")
@@ -45,8 +47,38 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _is_jdk17_executable(java_bin: Path) -> bool:
+    if not java_bin.exists():
+        return False
+    res = subprocess.run([str(java_bin), "-version"], capture_output=True, text=True, timeout=15)
+    out = f"{res.stdout}\n{res.stderr}"
+    return bool(re.search(r'(?:version\s+"|openjdk\s+|java\s+)17(?:\.|"|\s|$)', out))
+
+
+def _verify_jdk17() -> Path:
+    candidates: list[Path] = []
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        candidates.append(Path(java_home) / "bin" / "java")
+    path_java = shutil.which("java")
+    if path_java:
+        candidates.append(Path(path_java))
+    candidates.extend([
+        Path("/opt/homebrew/opt/openjdk@17/bin/java"),
+        Path("/usr/local/opt/openjdk@17/bin/java"),
+    ])
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if _is_jdk17_executable(candidate):
+            return candidate
+    raise AssertionError("JDK 17 not found via JAVA_HOME, PATH, or Homebrew fallback")
+
+
 def r1(toolchain_skip: bool) -> None:
-    assert Path("/opt/homebrew/opt/openjdk@17").exists(), "JDK17 path missing"
+    _verify_jdk17()
     assert (ROOT / "gradle/libs.versions.toml").exists()
     assert (ROOT / "Cargo.lock").exists() or (ROOT / "rust/Cargo.lock").exists()
     toolchain = (ROOT / "rust-toolchain.toml").read_text()
@@ -111,25 +143,39 @@ def r6(skip_rust: bool, unsigned_out: Path) -> None:
     ks = os.environ.get("SVAKA_KEYSTORE")
     alias = os.environ.get("SVAKA_KEY_ALIAS")
     store_pw = os.environ.get("SVAKA_KEYSTORE_PASSWORD")
-    key_pw = os.environ.get("SVAKA_KEY_PASSWORD", store_pw or "")
+    key_pw = os.environ.get("SVAKA_KEY_PASSWORD") or store_pw or ""
     unsigned_out.mkdir(parents=True, exist_ok=True)
     for apk in find_apks():
         target = unsigned_out / apk.name
         target.write_bytes(apk.read_bytes())
         if ks and alias and store_pw:
-            sdk = Path(os.environ.get("ANDROID_HOME", "/Users/AViL/Library/Android/sdk"))
-            apksigner = sorted((sdk / "build-tools").glob("*/apksigner"))[-1]
-            run([str(apksigner), "sign", "--ks", ks, "--ks-key-alias", alias,
-                 "--ks-pass", f"env:SVAKA_KEYSTORE_PASSWORD", "--key-pass", "stdin",
-                 str(target)], env={**os.environ, "SVAKA_KEYSTORE_PASSWORD": store_pw},
-                timeout=120) if key_pw == store_pw else None
-            if key_pw != store_pw:
-                res = subprocess.run([str(apksigner), "sign", "--ks", ks, "--ks-key-alias", alias,
-                                      "--ks-pass", "env:SVAKA_KEYSTORE_PASSWORD", str(target)],
-                                     env={**os.environ, "SVAKA_KEYSTORE_PASSWORD": store_pw},
-                                     input=key_pw + "\n", text=True, capture_output=True, timeout=120)
-                if res.returncode != 0:
-                    raise SystemExit("apksigner failed")
+            sdk = Path(
+                os.environ.get("ANDROID_HOME")
+                or os.environ.get("ANDROID_SDK_ROOT")
+                or "/Users/AViL/Library/Android/sdk"
+            )
+            apksigners = sorted((sdk / "build-tools").glob("*/apksigner"))
+            if not apksigners:
+                raise SystemExit(f"apksigner not found under {sdk / 'build-tools'}")
+            apksigner = apksigners[-1]
+            run(
+                [
+                    str(apksigner),
+                    "sign",
+                    "--ks",
+                    ks,
+                    "--ks-key-alias",
+                    alias,
+                    "--ks-pass",
+                    "env:SVAKA_KEYSTORE_PASSWORD",
+                    "--key-pass",
+                    "stdin",
+                    str(target),
+                ],
+                env={**os.environ, "SVAKA_KEYSTORE_PASSWORD": store_pw},
+                input_text=f"{key_pw}\n",
+                timeout=120,
+            )
             run([str(apksigner), "verify", "--verbose", str(target)], timeout=60)
             print(f"R6: signed {target.name}")
         else:

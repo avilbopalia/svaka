@@ -21,20 +21,29 @@ type BridgeResult = Result<Vec<u8>, (&'static str, &'static str)>;
 fn panic_guard<F: FnOnce() -> BridgeResult>(env: &mut JNIEnv, f: F) -> jbyteArray {
     let outcome = catch_unwind(AssertUnwindSafe(f));
     let (code, message) = match outcome {
-        Ok(Ok(bytes)) => {
+        Ok(Ok(mut bytes)) => {
             if env.exception_check().unwrap_or(false) {
+                bytes.zeroize();
                 return std::ptr::null_mut();
             }
-            match env.byte_array_from_slice(&bytes) {
-                Ok(a) => return a.into_raw(),
+            let res = match env.byte_array_from_slice(&bytes) {
+                Ok(a) => {
+                    bytes.zeroize();
+                    return a.into_raw();
+                }
                 Err(_) => ("E-3009", "jni allocation failed"),
-            }
+            };
+            bytes.zeroize();
+            res
         }
         Ok(Err((code, message))) => (code, message),
         Err(_) => ("E-3009", "native bridge panic caught"),
     };
     let mut text = format!("ERR|{}|{}", code, message).into_bytes();
-    let arr = env.byte_array_from_slice(&text).map(|a| a.into_raw()).unwrap_or(std::ptr::null_mut());
+    let arr = env
+        .byte_array_from_slice(&text)
+        .map(|a| a.into_raw())
+        .unwrap_or(std::ptr::null_mut());
     text.zeroize();
     arr
 }
@@ -67,7 +76,11 @@ pub extern "system" fn Java_com_svaka_messenger_nativebridge_NativeCore_selfTest
 }
 
 /// Region-copy helper: never pins input arrays. Re-checks length in Rust.
-pub(crate) fn copy_byte_array(env: &mut JNIEnv, arr: &JByteArray, max_len: usize) -> Result<Vec<u8>, &'static str> {
+pub(crate) fn copy_byte_array(
+    env: &mut JNIEnv,
+    arr: &JByteArray,
+    max_len: usize,
+) -> Result<Vec<u8>, &'static str> {
     if arr.as_raw().is_null() {
         return Err("null byte array");
     }
@@ -79,7 +92,8 @@ pub(crate) fn copy_byte_array(env: &mut JNIEnv, arr: &JByteArray, max_len: usize
     env.get_byte_array_region(arr, 0, &mut out)
         .map_err(|_| "byte array copy")?;
     // SAFETY: i8 and u8 have identical size/alignment; bytes are copied out and owned.
-    let result = unsafe { std::slice::from_raw_parts(out.as_ptr() as *const u8, out.len()) }.to_vec();
+    let result =
+        unsafe { std::slice::from_raw_parts(out.as_ptr() as *const u8, out.len()) }.to_vec();
     out.zeroize();
     Ok(result)
 }

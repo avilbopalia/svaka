@@ -126,6 +126,7 @@ class VaultDecryptingDataSource(
 }
 
 /** Tracks open Media3 decrypting streams so vault/app lock closes all of them synchronously. */
+@androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class VaultDataSourceRegistry {
     private val sources = LinkedHashSet<VaultDecryptingDataSource>()
 

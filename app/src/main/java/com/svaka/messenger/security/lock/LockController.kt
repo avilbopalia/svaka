@@ -169,6 +169,7 @@ class LockController(
             }
         }
         lockAtMonotonicMs = if (_state.value == AppLockState.FULLY_UNLOCKED) monotonicClockMs() + timeoutMs else null
+        lastLockReason = null
         effects.persistModeAndSchedule(mode, _state.value)
     }
 
@@ -185,7 +186,10 @@ class LockController(
     fun onVaultKeyInvalidated() = lockInternal(LockReason.KEY_INVALIDATED)
 
     private fun lockInternal(reason: LockReason) {
-        if (_state.value == AppLockState.STRICT_LOCKED && mode == LockMode.STRICT) return
+        if (_state.value == AppLockState.STRICT_LOCKED && mode == LockMode.STRICT) {
+            lastLockReason = reason
+            return
+        }
         // Synchronous wipe first, then state flip, so listeners observe the locked state only after keys are gone.
         effects.wipeRamKeysAndCloseViewers()
         val target = if (mode == LockMode.STRICT) {
@@ -194,6 +198,7 @@ class LockController(
         } else {
             AppLockState.VAULT_LOCKED
         }
+        lastLockReason = reason
         _state.value = target
         lockAtMonotonicMs = null
         effects.persistModeAndSchedule(mode, target)
@@ -201,6 +206,9 @@ class LockController(
     }
 
     var lastPanicAt: Long? = null
+        private set
+
+    var lastLockReason: LockReason? = null
         private set
 
     /** Read-only snapshot for Security Center / tests. */

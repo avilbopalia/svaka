@@ -72,30 +72,36 @@ class OnboardingViewModel(
 
     fun createAfterBiometric(biometricOk: Boolean, passphrase: ByteArray) {
         if (!biometricOk) {
+            passphrase.fill(0)
             _uiState.update { it.copy(error = "Biometric confirmation is required to create hardware keys") }
             return
         }
         val s = _uiState.value
         if (s.familyLabel.isBlank() || s.adminDisplayName.isBlank()) {
+            passphrase.fill(0)
             _uiState.update { it.copy(error = "Family label and your display name are required") }
             return
         }
         if (passphrase.size < 12) {
+            passphrase.fill(0)
             _uiState.update { it.copy(error = "Recovery passphrase must be at least 12 characters") }
             return
         }
         _uiState.update { it.copy(busy = true, error = null) }
-        viewModelScope.launch(ioDispatcher) {
+        val passCopy = passphrase.copyOf()
+        passphrase.fill(0)
+        val job = viewModelScope.launch(ioDispatcher) {
             try {
-                val r = createGenesis(s.familyLabel.trim(), s.adminDisplayName.trim(), s.includeRecoveryKitAuthority, passphrase.copyOf())
+                val r = createGenesis(s.familyLabel.trim(), s.adminDisplayName.trim(), s.includeRecoveryKitAuthority, passCopy)
                 val g = r.getOrThrow()
                 _uiState.update { it.copy(busy = false, genesisFingerprint = g.fingerprint()) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(busy = false, error = e.message?.take(120) ?: "Genesis creation failed") }
             } finally {
-                passphrase.fill(0)
+                passCopy.fill(0)
             }
         }
+        job.invokeOnCompletion { passCopy.fill(0) }
     }
 }
 
@@ -139,13 +145,16 @@ class UnlockViewModel(
     fun submitPassphrase() {
         val pass = _uiState.value.passphraseInput.toByteArray(Charsets.UTF_8)
         if (pass.size < 12) {
+            pass.fill(0)
             _uiState.update { it.copy(error = "Passphrase must be at least 12 characters") }
             return
         }
         _uiState.update { it.copy(busy = true) }
-        viewModelScope.launch(ioDispatcher) {
+        val passCopy = pass.copyOf()
+        pass.fill(0)
+        val job = viewModelScope.launch(ioDispatcher) {
             try {
-                val r = passphraseUnlockAction(pass.copyOf())
+                val r = passphraseUnlockAction(passCopy)
                 if (r.isSuccess) {
                     lockController.unlockSucceeded(UnlockScope.FULL)
                     _uiState.update { it.copy(busy = false, passphraseInput = "") }
@@ -153,9 +162,10 @@ class UnlockViewModel(
                     _uiState.update { it.copy(busy = false, error = "Wrong passphrase or corrupted key envelope") }
                 }
             } finally {
-                pass.fill(0)
+                passCopy.fill(0)
             }
         }
+        job.invokeOnCompletion { passCopy.fill(0) }
     }
 
     /** Synchronous panic lock: wipes RAM & viewers before returning. */
@@ -621,8 +631,9 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val initialLockMode: LockMode = LockMode.STANDARD,
     private val persist: (SettingsUiState) -> Unit = {},
+    initialState: SettingsUiState? = null,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(SettingsUiState(lockMode = initialLockMode))
+    private val _uiState = MutableStateFlow(initialState ?: SettingsUiState(lockMode = initialLockMode))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     val typingThrottleMs: Long = 2_000L
@@ -662,6 +673,12 @@ class SettingsViewModel(
         }
         return setSecuritySettingAfterBiometric(biometricOk) { it.copy(autoLockTimeoutMs = timeoutMs) }
     }
+
+    fun setLockOnBackground(enabled: Boolean, biometricOk: Boolean): Boolean =
+        setSecuritySettingAfterBiometric(biometricOk) { it.copy(lockOnBackground = enabled) }
+
+    fun setStunUrls(urls: String, biometricOk: Boolean): Boolean =
+        setSecuritySettingAfterBiometric(biometricOk) { it.copy(stunUrlsText = urls.trim().take(512)) }
 
     fun setNtfyUrl(url: String, biometricOk: Boolean): Boolean {
         if (url.isNotBlank() && !url.startsWith("https://")) {

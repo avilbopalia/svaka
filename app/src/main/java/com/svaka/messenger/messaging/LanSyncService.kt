@@ -6,6 +6,10 @@ import com.svaka.messenger.transport.DeviceDescriptor
 import com.svaka.messenger.transport.LanPeerSession
 import com.svaka.messenger.transport.LanTlsTransport
 import com.svaka.messenger.transport.SyncFrames
+import com.svaka.messenger.transport.VerifiedPeerFrame
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -30,18 +34,24 @@ class LanSyncService(
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     /** Starts the inbound sync server; returns the bound port. Intake runs on transport threads. */
-    fun startServer(): Int = transport.startServerBlocking(onFrame = { frame ->
-        val parsed = SyncFrames.parse(frame.payload) ?: return@startServerBlocking
+    fun startServer(): Int = transport.startServerBlocking(onFrame = { frame -> handleInboundFrame(frame) })
+
+    private fun handleInboundFrame(frame: VerifiedPeerFrame) {
+        val parsed = SyncFrames.parse(frame.payload) ?: return
         when (parsed.kind) {
             SyncFrames.KIND_HELLO -> {
                 val hello = runCatching { SyncHello.decode(parsed.payload) }.getOrNull()
                 if (hello != null) {
+                    val originHex = hex(frame.originDeviceId)
                     val replies = runCatching { manager.handleSyncHello(frame.originDeviceId, hello) }.getOrDefault(emptyList())
-                    val session = sessionsByDevice[hex(frame.originDeviceId)]
-                        ?: sessionsByDevice.values.lastOrNull()
+                    val session = sessionsByDevice[originHex]
                     if (session != null) {
                         for ((kind, body) in replies) {
-                            runCatching { session.sendFrameBlocking(byteArrayOf(kind) + body) }
+                            val res = runCatching { session.sendFrameBlocking(byteArrayOf(kind) + body) }
+                            if (res.isFailure || res.getOrNull()?.isFailure == true) {
+                                sessionsByDevice.remove(originHex, session)
+                                break
+                            }
                         }
                     }
                 }
@@ -58,7 +68,7 @@ class LanSyncService(
             }
             else -> Unit
         }
-    })
+    }
 
     /** Sync service type advertised via NSD for LAN peer discovery. */
     companion object {
@@ -70,27 +80,30 @@ class LanSyncService(
      * our sync hello, then drains due outbox rows to it. Returns the number of rows handed
      * to the peer session.
      */
-    suspend fun pushOutboxTo(peer: DeviceDescriptor, timeoutMs: Long = 8_000L): Int {
-        val session = transport.connectTo(peer, timeoutMs).getOrElse { return 0 }
+    suspend fun pushOutboxTo(peer: DeviceDescriptor, timeoutMs: Long = 8_000L): Int = withContext(Dispatchers.IO) {
+        val session = runCatching {
+            transport.connectBlocking(peer, timeoutMs) { frame -> handleInboundFrame(frame) }
+        }.getOrElse { return@withContext 0 }
         try {
             // Before-encrypt catch-up exchange: announce our vectors + commit heads first.
-            runCatching { session.sendFrame(SyncFrames.helloFrame(manager.buildSyncHello().encode())) }
+            runCatching { session.sendFrameBlocking(SyncFrames.helloFrame(manager.buildSyncHello().encode())) }
             val report = manager.syncNow { row ->
                 val frame = SyncFrames.outboundFor(row, peer.deviceId) { groupId ->
                     manager.descriptorBytesForGroup(groupId)
                 }
-                val sent = runCatching {
-                    kotlinx.coroutines.runBlocking { session.sendFrame(frame) }
-                }.getOrDefault(Result.failure(IllegalStateException("sync send failed")))
+                val sent = runCatching { session.sendFrameBlocking(frame) }
+                    .getOrDefault(Result.failure(IllegalStateException("sync send failed")))
                 if (sent.isSuccess) {
                     OutboxSendOutcome.RelayCacheConfirmed
                 } else {
                     OutboxSendOutcome.Failed(ErrorCode.PEER_UNREACHABLE, retryable = true)
                 }
             }
-            return report.relayCached + report.targetAcked
+            report.relayCached + report.targetAcked
         } finally {
-            runCatching { kotlinx.coroutines.runBlocking { session.close() } }
+            withContext(NonCancellable) {
+                runCatching { session.closeBlocking() }
+            }
         }
     }
 }

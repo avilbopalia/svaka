@@ -4,6 +4,15 @@ import com.svaka.messenger.data.db.InviteDao
 import com.svaka.messenger.data.db.SeenPushTicketEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.roster.ErrorCode
+import com.svaka.messenger.security.lock.StagingAppendResult
+import com.svaka.messenger.security.lock.StrictStagingStore
+import com.svaka.messenger.wire.CanonicalCbor
+import com.svaka.messenger.wire.CborMapBuilder
+import com.svaka.messenger.wire.CborValue
+import com.svaka.messenger.wire.bytes
+import com.svaka.messenger.wire.decodeCanonicalMap
+import com.svaka.messenger.wire.requireFields
+import com.svaka.messenger.wire.text
 
 sealed interface PushWakeResult {
     data class SyncWake(val kind: PushTicket.Kind, val originDeviceId: ByteArray) : PushWakeResult
@@ -11,6 +20,8 @@ sealed interface PushWakeResult {
     data class CallRingWake(val callSessionId: ByteArray, val originDeviceId: ByteArray, val ticketId: ByteArray) : PushWakeResult
 
     data class Dropped(val reason: DropReason, val code: ErrorCode? = null) : PushWakeResult
+
+    data class Staged(val appendResult: StagingAppendResult) : PushWakeResult
 }
 
 enum class DropReason {
@@ -20,6 +31,7 @@ enum class DropReason {
     REJECTED_TICKET,
     RATE_LIMITED,
     CLEARTEXT_TOO_LARGE,
+    STAGING_REJECTED,
 }
 
 /** Fixed-window anti-abuse wake rate limiter (IR-03: leaked UnifiedPush subscription wake spam). */
@@ -54,11 +66,13 @@ class PushWakeRateLimiter(
  */
 class PushIntakeCoordinator(
     private val store: PushKeyStore,
-    private val database: SvakaDatabase,
+    private val database: SvakaDatabase?,
     private val isActiveRosterDevice: (ByteArray) -> Boolean,
     private val originTransportPubKey: (ByteArray) -> ByteArray?,
     private val wallNowSec: () -> Long = { System.currentTimeMillis() / 1000L },
     private val rateLimiter: PushWakeRateLimiter = PushWakeRateLimiter(),
+    private val stagingStore: StrictStagingStore? = null,
+    private val isStrictLocked: () -> Boolean = { database == null },
 ) {
     fun handlePush(instance: String, messageContent: ByteArray, connectorDecrypted: Boolean): PushWakeResult {
         if (messageContent.size > MAX_TICKET_INPUT_BYTES) {
@@ -66,6 +80,18 @@ class PushIntakeCoordinator(
         }
         if (!rateLimiter.tryAcquire()) {
             return PushWakeResult.Dropped(DropReason.RATE_LIMITED)
+        }
+        val db = database
+        if (isStrictLocked() || db == null) {
+            val staging = stagingStore ?: return PushWakeResult.Dropped(DropReason.STAGING_REJECTED)
+            val stagedFrame = encodeStagedPush(instance, connectorDecrypted, messageContent)
+            val appendResult = runCatching { staging.append(stagedFrame) }
+                .getOrElse { return PushWakeResult.Dropped(DropReason.STAGING_REJECTED) }
+            return if (appendResult == StagingAppendResult.ACCEPTED) {
+                PushWakeResult.Staged(appendResult)
+            } else {
+                PushWakeResult.Dropped(DropReason.STAGING_REJECTED)
+            }
         }
         var plaintext: ByteArray? = null
         try {
@@ -88,8 +114,8 @@ class PushIntakeCoordinator(
             } catch (_: Exception) {
                 return PushWakeResult.Dropped(DropReason.MALFORMED_TICKET)
             }
-            val inviteDao = database.inviteDao()
-            val verdict = runAtomicTicketCheck(inviteDao, ticket)
+            val inviteDao = db.inviteDao()
+            val verdict = runAtomicTicketCheck(db, inviteDao, ticket)
             return when (verdict) {
                 is PushTicketVerdict.Rejected -> PushWakeResult.Dropped(DropReason.REJECTED_TICKET, verdict.code)
                 PushTicketVerdict.Accepted -> when (ticket.kind) {
@@ -106,11 +132,11 @@ class PushIntakeCoordinator(
         }
     }
 
-    private fun runAtomicTicketCheck(dao: InviteDao, ticket: PushTicket): PushTicketVerdict {
+    private fun runAtomicTicketCheck(db: SvakaDatabase, dao: InviteDao, ticket: PushTicket): PushTicketVerdict {
         val nowSec = wallNowSec()
         // Single blocking Room transaction guarantees check-then-insert is atomic under concurrency.
         var out: PushTicketVerdict = PushTicketVerdict.Rejected(ErrorCode.PUSH_TICKET_REPLAY_OR_EXPIRED)
-        database.runInTransaction {
+        db.runInTransaction {
             val innerVerifier = PushTicketVerifier(
                 isActiveRosterDevice = isActiveRosterDevice,
                 isTicketSeen = { id -> dao.seenTicketCount(id) > 0 },
@@ -121,7 +147,35 @@ class PushIntakeCoordinator(
         return out
     }
 
+    data class StagedPushPayload(
+        val instance: String,
+        val connectorDecrypted: Boolean,
+        val content: ByteArray,
+    )
+
     companion object {
         const val MAX_TICKET_INPUT_BYTES = PushCrypto.MAX_BODY_LENGTH
+        private const val STAGED_PUSH_TAG = "SVSP1"
+        private val STAGED_FIELDS = setOf(1, 2, 3, 4)
+
+        fun encodeStagedPush(instance: String, connectorDecrypted: Boolean, content: ByteArray): ByteArray =
+            CanonicalCbor.encode(
+                CborMapBuilder()
+                    .put(1, STAGED_PUSH_TAG)
+                    .put(2, instance)
+                    .put(3, connectorDecrypted)
+                    .put(4, content)
+                    .build(),
+            )
+
+        fun decodeStagedPush(bytes: ByteArray): StagedPushPayload? = runCatching {
+            val map = decodeCanonicalMap(bytes)
+            map.requireFields(STAGED_FIELDS)
+            if (map.text(1) != STAGED_PUSH_TAG) return@runCatching null
+            val instance = map.text(2)
+            val decrypted = (map.get(3UL) as? CborValue.Bool)?.value ?: return@runCatching null
+            val content = map.bytes(4)
+            StagedPushPayload(instance, decrypted, content)
+        }.getOrNull()
     }
 }

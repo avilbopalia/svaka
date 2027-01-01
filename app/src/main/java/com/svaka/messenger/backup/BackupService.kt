@@ -189,8 +189,9 @@ class BackupService(
         allowUnknownSigner: Boolean = true,
         applySettings: (Map<String, String>) -> Unit = {},
         restoreEnvelopePublic: (() -> HybridEncrypt)? = null,
+        onEnvelopeKeysetRestored: ((ByteArray) -> Unit)? = null,
     ): BackupRestoreReport {
-        val staging = StagingSink(database, blobStore, applySettings, restoreEnvelopePublic)
+        val staging = StagingSink(database, blobStore, applySettings, restoreEnvelopePublic, onEnvelopeKeysetRestored)
         return container.verifyBackup(source, passphrase, staging, expectedTransportPub, allowUnknownSigner)
     }
 
@@ -198,6 +199,7 @@ class BackupService(
         const val SCOPE_ALL = 0x0003
         const val CHUNK_BYTES = 8L * 1024 * 1024
         const val MAX_STAGED_BYTES = 512L * 1024 * 1024
+        private const val MAX_CHUNK_LOOKAHEAD = 64L
 
         fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
 
@@ -288,6 +290,7 @@ class BackupService(
         private val blobStore: LocalBlobStore,
         private val applySettings: (Map<String, String>) -> Unit,
         private val restoreEnvelopePublic: (() -> HybridEncrypt)? = null,
+        private val onEnvelopeKeysetRestored: ((ByteArray) -> Unit)? = null,
     ) : BackupRestoreSink {
         private val manifests = ArrayList<VaultManifestEntity>()
         private val sealedDeks = ArrayList<SealedDekEnvelopeEntity>()
@@ -311,7 +314,10 @@ class BackupService(
 
                 BackupRecordType.SETTINGS_SELF_SYNC -> settings = settingsFromPayload(payload)
 
-                BackupRecordType.VAULT_ENVELOPE_KEYSET -> envelopeKeysetBytes = payload.copyOf()
+                BackupRecordType.VAULT_ENVELOPE_KEYSET -> {
+                    envelopeKeysetBytes?.fill(0)
+                    envelopeKeysetBytes = payload.copyOf()
+                }
 
                 BackupRecordType.BLOB_CHUNK -> {
                     val meta = runCatching {
@@ -329,16 +335,21 @@ class BackupService(
                         blobMetas[meta.blobId] = meta
                         blobChunks.getOrPut(meta.blobId) { HashMap() }
                     } else {
-                        // Data chunk: find owning blob meta by chunk item id.
-                        val owner = blobMetas.keys.firstOrNull { blobId ->
-                            sha256(chunkIdBytes(blobId, recordIndexHint(itemId, blobId))).contentEquals(itemId)
-                        } ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob chunk without meta")
-                        val chunks = blobChunks.getOrPut(owner) { HashMap() }
-                        val index = chunks.size.toLong()
-                        check(sha256(chunkIdBytes(owner, index)).contentEquals(itemId)) {
-                            "blob chunk index mismatch"
+                        // Data chunk: sequential expectedIndex first, bounded lookahead <= 64 (no brute-force DoS).
+                        var matchedOwner: String? = null
+                        var matchedIndex = -1L
+                        for (blobId in blobMetas.keys) {
+                            val idx = findChunkIndex(itemId, blobId)
+                            if (idx != null) {
+                                matchedOwner = blobId
+                                matchedIndex = idx
+                                break
+                            }
                         }
-                        chunks[index] = payload.copyOf()
+                        val owner = matchedOwner ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob chunk without meta")
+                        val chunks = blobChunks.getOrPut(owner) { HashMap() }
+                        check(!chunks.containsKey(matchedIndex)) { "duplicate blob chunk index $matchedIndex" }
+                        chunks[matchedIndex] = payload.copyOf()
                     }
                 }
 
@@ -351,79 +362,95 @@ class BackupService(
         private fun itemIdMatchesMeta(itemId: ByteArray, blobId: String): Boolean =
             sha256("blob-meta:$blobId".toByteArray(Charsets.UTF_8)).contentEquals(itemId)
 
-        private fun recordIndexHint(itemId: ByteArray, blobId: String): Long {
-            var index = 0L
-            while (!sha256(chunkIdBytes(blobId, index)).contentEquals(itemId) && index < 1_000_000L) index++
-            return index
+        private fun findChunkIndex(itemId: ByteArray, blobId: String): Long? {
+            val expectedIndex = blobChunks[blobId]?.size?.toLong() ?: 0L
+            if (sha256(chunkIdBytes(blobId, expectedIndex)).contentEquals(itemId)) {
+                return expectedIndex
+            }
+            for (delta in 1L..MAX_CHUNK_LOOKAHEAD) {
+                val candidate = expectedIndex + delta
+                if (sha256(chunkIdBytes(blobId, candidate)).contentEquals(itemId)) {
+                    return candidate
+                }
+            }
+            return null
         }
 
         override fun commitRestore() {
-            // 1) Write + verify blob files before any DB mutation.
-            val written = ArrayList<File>()
             try {
-                for ((blobId, entity) in blobMetas) {
-                    val chunks = blobChunks[blobId] ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob $blobId has no chunks")
-                    val ordered = chunks.entries.sortedBy { it.key }
-                    require(ordered.map { it.key } == (0 until ordered.size).map { it.toLong() }) { "blob $blobId chunk gap" }
-                    val target = File(blobStore.committedDir, "$blobId.svblob")
-                    if (!target.isFile) {
-                        target.createNewFile()
+                // 1) Write + verify blob files before any DB mutation.
+                val written = ArrayList<File>()
+                try {
+                    for ((blobId, entity) in blobMetas) {
+                        val chunks = blobChunks[blobId] ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob $blobId has no chunks")
+                        val ordered = chunks.entries.sortedBy { it.key }
+                        require(ordered.map { it.key } == (0 until ordered.size).map { it.toLong() }) { "blob $blobId chunk gap" }
+                        val target = File(blobStore.committedDir, "$blobId.svblob")
+                        if (!target.isFile) {
+                            target.createNewFile()
+                        }
+                        written += target
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var total = 0L
+                        target.outputStream().use { out ->
+                            for ((_, bytes) in ordered) {
+                                out.write(bytes)
+                                digest.update(bytes)
+                                total += bytes.size
+                            }
+                        }
+                        require(total == entity.sizeBytes) { "blob $blobId size mismatch" }
+                        require(digest.digest().contentEquals(entity.cipherSha256)) { "blob $blobId SHA-256 mismatch" }
                     }
-                    written += target
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var total = 0L
-                    target.outputStream().use { out ->
-                        for ((_, bytes) in ordered) {
-                            out.write(bytes)
-                            digest.update(bytes)
-                            total += bytes.size
+                } catch (e: Exception) {
+                    written.forEach { runCatching { it.delete() } }
+                    throw e
+                }
+                // 1b) Re-seal DEKs to the restoring device's envelope public key, using the
+                // backed-up envelope private keyset (present only inside the authenticated
+                // container). On fresh install without a local keypair yet, hand keysetBytes
+                // to the caller callback before zeroizing.
+                val keysetBytes = envelopeKeysetBytes
+                val newEnvelopePublic = restoreEnvelopePublic?.invoke()
+                if (keysetBytes != null && newEnvelopePublic != null && sealedDeks.isNotEmpty()) {
+                    val oldPrivate = CleartextKeysetHandle.parseFrom(keysetBytes)
+                    val oldDecrypt = VaultCrypto.hybridDecrypt(oldPrivate)
+                    val resealed = sealedDeks.map { sealed ->
+                        val dek = VaultCrypto.openDek(oldDecrypt, sealed.blobId, sealed.sealedDek)
+                        try {
+                            val newSealed = VaultCrypto.sealDek(newEnvelopePublic, sealed.blobId, dek)
+                            sealed.copy(sealedDek = newSealed)
+                        } finally {
+                            dek.fill(0)
                         }
                     }
-                    require(total == entity.sizeBytes) { "blob $blobId size mismatch" }
-                    require(digest.digest().contentEquals(entity.cipherSha256)) { "blob $blobId SHA-256 mismatch" }
+                    sealedDeks.clear()
+                    sealedDeks.addAll(resealed)
+                } else if (keysetBytes != null && newEnvelopePublic == null) {
+                    onEnvelopeKeysetRestored?.invoke(keysetBytes.copyOf())
                 }
-            } catch (e: Exception) {
-                written.forEach { runCatching { it.delete() } }
-                throw e
-            }
-            // 1b) Re-seal DEKs to the restoring device's envelope public key, using the
-            // backed-up envelope private keyset (present only inside the authenticated
-            // container). Without either piece, sealed DEKs carry over verbatim.
-            val keysetBytes = envelopeKeysetBytes
-            val newEnvelopePublic = restoreEnvelopePublic?.invoke()
-            if (keysetBytes != null && newEnvelopePublic != null && sealedDeks.isNotEmpty()) {
-                val oldPrivate = CleartextKeysetHandle.parseFrom(keysetBytes)
-                val oldDecrypt = VaultCrypto.hybridDecrypt(oldPrivate)
-                val resealed = sealedDeks.map { sealed ->
-                    val dek = VaultCrypto.openDek(oldDecrypt, sealed.blobId, sealed.sealedDek)
-                    try {
-                        val newSealed = VaultCrypto.sealDek(newEnvelopePublic, sealed.blobId, dek)
-                        sealed.copy(sealedDek = newSealed)
-                    } finally {
-                        dek.fill(0)
+                // 2) One SQL transaction for all rows.
+                database.runInTransaction {
+                    val dao = database.vaultDao()
+                    for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
+                    for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
+                    for (manifest in manifests) {
+                        dao.insertManifestIfAbsent(manifest)
+                        dao.insertBlobReferenceIfAbsent(
+                            BlobReferenceEntity(
+                                SealedDekIntake.OWNER_VAULT_MANIFEST,
+                                manifest.fileId,
+                                manifest.blobId,
+                                manifest.createdAtMs,
+                            ),
+                        )
                     }
                 }
-                sealedDeks.clear()
-                sealedDeks.addAll(resealed)
+                if (settings.isNotEmpty()) applySettings(settings)
+            } finally {
+                envelopeKeysetBytes?.fill(0)
+                envelopeKeysetBytes = null
             }
-            // 2) One SQL transaction for all rows.
-            database.runInTransaction {
-                val dao = database.vaultDao()
-                for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
-                for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
-                for (manifest in manifests) {
-                    dao.insertManifestIfAbsent(manifest)
-                    dao.insertBlobReferenceIfAbsent(
-                        BlobReferenceEntity(
-                            SealedDekIntake.OWNER_VAULT_MANIFEST,
-                            manifest.fileId,
-                            manifest.blobId,
-                            manifest.createdAtMs,
-                        ),
-                    )
-                }
-            }
-            if (settings.isNotEmpty()) applySettings(settings)
         }
 
         override fun abortRestore() {

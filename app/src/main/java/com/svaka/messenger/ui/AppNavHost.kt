@@ -3,12 +3,18 @@ package com.svaka.messenger.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -19,6 +25,7 @@ import androidx.navigation.navArgument
 import com.svaka.messenger.roster.QrInvite
 import com.svaka.messenger.security.lock.AppLockState
 import com.svaka.messenger.ui.components.SquareButton
+import com.svaka.messenger.ui.screens.AdminRecoveryScreen
 import com.svaka.messenger.ui.screens.AssetDocumentScreen
 import com.svaka.messenger.ui.screens.BackupScreen
 import com.svaka.messenger.ui.screens.CallScreen
@@ -35,22 +42,27 @@ import com.svaka.messenger.ui.screens.OnboardingScreen
 import com.svaka.messenger.ui.screens.SecurityCenterScreen
 import com.svaka.messenger.ui.screens.SettingsScreen
 import com.svaka.messenger.ui.screens.UnlockScreen
+import com.svaka.messenger.ui.screens.UsbSyncScreen
 import com.svaka.messenger.ui.screens.VaultFolderScreen
 import com.svaka.messenger.ui.screens.VaultItemScreen
 import com.svaka.messenger.ui.screens.VaultScreen
 import com.svaka.messenger.ui.screens.ViewerScreen
-import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.wire.bytes
 import com.svaka.messenger.wire.decodeCanonicalMap
 import kotlinx.coroutines.launch
+
+private const val ROUTE_OFFLINE_SYNC = "offline_sync"
+private const val ROUTE_ADMIN_RECOVERY = "admin_recovery"
 
 @Composable
 fun AppNavHost(
     services: AppServices,
     navController: NavHostController = rememberNavController(),
     startDestination: String? = null,
+    externalRoute: String? = null,
+    onExternalRouteConsumed: () -> Unit = {},
 ) {
-    val lockState by services.lockController.state.collectAsState()
+    val lockState by services.lockController.state.collectAsStateWithLifecycle()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
 
@@ -68,6 +80,29 @@ fun AppNavHost(
         }
     }
 
+    // Consume external notification/shortcut route only after unlock & allowlist validation.
+    LaunchedEffect(externalRoute, lockState, currentRoute) {
+        val route = externalRoute ?: return@LaunchedEffect
+        if (lockState == AppLockState.STARTUP_LOCKED || lockState == AppLockState.STRICT_LOCKED) {
+            return@LaunchedEffect
+        }
+        if (currentRoute == null || currentRoute == NavRoutes.UNLOCK) {
+            return@LaunchedEffect
+        }
+        if (!services.isFamilyInitialized() &&
+            route != NavRoutes.ONBOARDING &&
+            route != NavRoutes.BACKUP &&
+            route != ROUTE_ADMIN_RECOVERY
+        ) {
+            onExternalRouteConsumed()
+            return@LaunchedEffect
+        }
+        if (isAllowedExternalRoute(route)) {
+            navController.navigate(route) { launchSingleTop = true }
+        }
+        onExternalRouteConsumed()
+    }
+
     val startRoute = startDestination ?: services.initialRoute()
 
     // Shared ViewModels surviving route transitions (invite flow shares state between QR and SAS screens).
@@ -75,7 +110,7 @@ fun AppNavHost(
     val unlockVm = remember { services.unlockVm() }
     val settingsVm = remember { services.settingsVm() }
     val bridge = services.enrollmentBridge
-    val bridgeStatus by bridge.statusText.collectAsState()
+    val bridgeStatus by bridge.statusText.collectAsStateWithLifecycle()
 
     LaunchedEffect(bridge) {
         bridge.sasWords.collect { words -> inviteVm.onBridgeSasWords(words) }
@@ -92,7 +127,7 @@ fun AppNavHost(
     NavHost(
         navController = navController,
         startDestination = startRoute,
-        modifier = Modifier.background(GraphiteColors.Bg),
+        modifier = Modifier.background(MaterialTheme.colorScheme.background),
     ) {
         composable(NavRoutes.ONBOARDING) {
             val vm = remember { services.onboardingVm() }
@@ -104,9 +139,22 @@ fun AppNavHost(
             )
         }
 
+        composable(ROUTE_ADMIN_RECOVERY) {
+            AdminRecoveryScreen(
+                onBack = { navController.popBackStack() },
+                onOpenBackup = { navController.navigate(NavRoutes.BACKUP) },
+                onOpenScan = { navController.navigate(NavRoutes.INVITE_SCAN) },
+                onImportKitCode = { code, pass -> services.importRecoveryKitCode(code, pass) },
+                onImportKitUri = { uri, pass -> services.importRecoveryKitFromUri(uri, pass) },
+            )
+        }
+
         composable(NavRoutes.GENESIS_SETUP) {
             val fp = navController.previousBackStackEntry?.savedStateHandle?.get<String>("genesisFp") ?: ""
-            GenesisSetupScreen(genesisFingerprint = fp, onDone = { navController.navigate(NavRoutes.CHATS) { popUpTo(NavRoutes.GENESIS_SETUP) { inclusive = true } } })
+            GenesisSetupScreen(
+                genesisFingerprint = fp,
+                onDone = { navController.navigate(NavRoutes.CHATS) { popUpTo(NavRoutes.GENESIS_SETUP) { inclusive = true } } },
+            )
         }
 
         composable(NavRoutes.UNLOCK) {
@@ -124,7 +172,8 @@ fun AppNavHost(
             val vm = remember { services.chatsVm() }
             LaunchedEffect(Unit) { vm.refresh() }
             ChatsScreen(
-                vm = vm, syncLabel = lockState.name.take(8),
+                vm = vm,
+                syncLabel = lockState.name.take(8),
                 onOpenConversation = { hex -> navController.navigate(NavRoutes.conversation(hex)) },
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
                 onInvite = { navController.navigate(NavRoutes.INVITE_CREATE) },
@@ -143,16 +192,27 @@ fun AppNavHost(
             if (convVm == null) {
                 LockedPlaceholder(onUnlock = { navController.navigate(NavRoutes.UNLOCK) })
             } else {
-                val convScope = androidx.compose.runtime.rememberCoroutineScope()
+                val convScope = rememberCoroutineScope()
+                var importError by remember(hex) { mutableStateOf<String?>(null) }
                 ConversationScreen(
                     vm = convVm,
                     onBack = { navController.popBackStack() },
                     onGroupInfo = { navController.navigate(NavRoutes.groupInfo(hex)) },
                     onAttachUri = { uri ->
-                        convScope.launch { services.importAttachmentFromUri(hex, uri) }
+                        importError = null
+                        convScope.launch {
+                            services.importAttachmentFromUri(hex, uri).onFailure { e ->
+                                importError = "Attachment failed: ${e.message?.take(100) ?: "unknown error"}"
+                            }
+                        }
                     },
                     onVoiceRecorded = { file, durationMs ->
-                        convScope.launch { services.importVoiceNoteFile(hex, file, durationMs) }
+                        importError = null
+                        convScope.launch {
+                            services.importVoiceNoteFile(hex, file, durationMs).onFailure { e ->
+                                importError = "Voice note failed: ${e.message?.take(100) ?: "unknown error"}"
+                            }
+                        }
                     },
                     onCall = { navController.navigate(NavRoutes.call(hex)) },
                     onBackfill = {
@@ -163,6 +223,7 @@ fun AppNavHost(
                     openPlaintextForBlob = { blobId -> services.openPlaintextForBlob(blobId) },
                     mediaRegistry = services.mediaDataSourceRegistry,
                     onOpenImage = { blobId -> navController.navigate(NavRoutes.viewer(blobId)) },
+                    importErrorMessage = importError,
                 )
             }
         }
@@ -172,9 +233,10 @@ fun AppNavHost(
             arguments = listOf(navArgument("conversationIdHex") { type = NavType.StringType }),
         ) { entry ->
             val hex = entry.arguments?.getString("conversationIdHex") ?: ""
+            val safetyDisplay = remember(hex, lockState) { services.groupSafetyDisplay(hex) }
             GroupInfoScreen(
                 conversationIdHex = hex,
-                safetyNumberDisplay = "Unverified until peer member safety keys loaded",
+                safetyNumberDisplay = safetyDisplay,
                 onBack = { navController.popBackStack() },
                 onScanSafetyQr = { navController.navigate(NavRoutes.INVITE_SCAN) },
             )
@@ -228,7 +290,11 @@ fun AppNavHost(
                 onOpenItem = { vHex -> navController.navigate(NavRoutes.vaultItem(vHex)) },
                 onOpenViewer = { blob -> navController.navigate(NavRoutes.viewer(blob)) },
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
-                onUnlockVault = { activityBiometric("Unlock vault") { ok -> if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.VAULT_ONLY) } },
+                onUnlockVault = {
+                    activityBiometric("Unlock vault") { ok ->
+                        if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.VAULT_ONLY)
+                    }
+                },
                 loadThumbnail = { blobId -> services.thumbnailCache.get("vault", blobId) },
             )
         }
@@ -269,10 +335,12 @@ fun AppNavHost(
         ) { entry ->
             val blobId = entry.arguments?.getString("blobIdHex") ?: ""
             ViewerScreen(
-                blobId = blobId, lockState = lockState,
+                blobId = blobId,
+                lockState = lockState,
                 onClose = { navController.popBackStack() },
                 openPlaintextForBlob = { services.openPlaintextForBlob(it) },
                 thumbnailCache = services.thumbnailCache,
+                openPdfViewer = { services.openPdfViewer(it) },
             )
         }
 
@@ -292,6 +360,7 @@ fun AppNavHost(
             arguments = listOf(navArgument("deviceIdHex") { type = NavType.StringType }),
         ) { entry ->
             val familyVm = remember { services.familyVm() }
+            val familyState by familyVm.uiState.collectAsStateWithLifecycle()
             val devHex = entry.arguments?.getString("deviceIdHex") ?: ""
             DeviceDetailScreen(
                 deviceIdHex = devHex,
@@ -304,6 +373,7 @@ fun AppNavHost(
                     }
                 },
                 onBack = { navController.popBackStack() },
+                statusMessage = familyState.message,
             )
         }
 
@@ -325,12 +395,20 @@ fun AppNavHost(
                 vm = settingsVm,
                 onRequestBiometric = { title, cb -> activityBiometric(title, cb) },
                 onBackup = { navController.navigate(NavRoutes.BACKUP) },
-                onOfflineSync = { navController.navigate(NavRoutes.vaultFolder(2, "offline-sync")) },
+                onOfflineSync = { navController.navigate(ROUTE_OFFLINE_SYNC) },
                 onOfflineHelp = { navController.navigate("doc/HELP") },
                 onLicenses = { navController.navigate("doc/NOTICES") },
                 onBack = { navController.popBackStack() },
                 storageInfo = "Storage: encrypted SQLCipher DB + .svblob blobs",
                 nativeInfo = services.nativeSummary(),
+            )
+        }
+
+        composable(ROUTE_OFFLINE_SYNC) {
+            UsbSyncScreen(
+                onBack = { navController.popBackStack() },
+                onExportBundle = { uri -> services.exportUsbSyncToUri(uri) },
+                onImportBundle = { uri -> services.importUsbSyncFromUri(uri) },
             )
         }
 
@@ -361,9 +439,36 @@ fun AppNavHost(
     }
 }
 
+private fun isAllowedExternalRoute(route: String): Boolean {
+    if (route in setOf(
+            NavRoutes.CHATS,
+            NavRoutes.SECURITY_CENTER,
+            NavRoutes.FAMILY,
+            NavRoutes.SETTINGS,
+            NavRoutes.VAULT,
+            NavRoutes.BACKUP,
+            NavRoutes.ONBOARDING,
+            ROUTE_ADMIN_RECOVERY,
+            ROUTE_OFFLINE_SYNC,
+        )
+    ) {
+        return true
+    }
+    val convPrefixes = listOf("conversation/", "call/", "group_info/")
+    val prefix = convPrefixes.firstOrNull { route.startsWith(it) } ?: return false
+    val hex = route.removePrefix(prefix)
+    return hex.length in 32..64 && hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
+
 @Composable
 private fun LockedPlaceholder(onUnlock: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg), contentAlignment = androidx.compose.ui.Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
         SquareButton("Database locked — unlock", onClick = onUnlock)
     }
 }

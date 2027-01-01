@@ -121,7 +121,13 @@ object SvakaNotificationFactory {
             .setSmallIcon(R.drawable.ic_svaka)
             .setContentTitle(title)
             .setContentText(body)
-            .setVisibility(if (lockScreenSecret || privacy == NotificationPrivacyLevel.GENERIC_ONLY) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
+            .setVisibility(
+                if (lockScreenSecret || privacy == NotificationPrivacyLevel.GENERIC_ONLY) {
+                    NotificationCompat.VISIBILITY_SECRET
+                } else {
+                    NotificationCompat.VISIBILITY_PRIVATE
+                },
+            )
             .setAutoCancel(true)
             .setSilent(muted)
             .setContentIntent(pi)
@@ -152,7 +158,7 @@ object SvakaNotificationFactory {
             .setSmallIcon(R.drawable.ic_svaka)
             .setContentTitle("SVAKA security")
             .setContentText(text)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

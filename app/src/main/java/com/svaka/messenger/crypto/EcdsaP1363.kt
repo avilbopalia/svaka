@@ -308,7 +308,7 @@ object EcdsaP1363 {
             throw DerFormatException("$name INTEGER exceeds 32 significant bytes")
         }
 
-        val value = BigInteger(1, content, start, length - start)
+        val value = BigInteger(1, content.copyOfRange(start, length))
         if (value.signum() == 0) throw DerFormatException("$name must not be zero")
         if (value >= N) throw DerFormatException("$name must be < curve order n")
         return value to contentEnd

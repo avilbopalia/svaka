@@ -53,6 +53,7 @@ class StrictStagingStore(
         if (freeSpace() - frameSize < minFreeBytes) return StagingAppendResult.REJECTED_LOW_DISK
         if (current + frameSize > maxBytes) return StagingAppendResult.REJECTED_CAP
 
+        directory.mkdirs()
         val segment = activeSegment()
         val header = ByteBuffer.allocate(HEADER_BYTES)
         header.put(MAGIC)

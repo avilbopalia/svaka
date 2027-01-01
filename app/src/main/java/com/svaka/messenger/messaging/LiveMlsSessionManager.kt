@@ -35,6 +35,7 @@ class LiveMlsSessionManager(
     private val rosterViewProvider: () -> RosterStateView,
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
+    private val onClientStateMutated: ((MlsClientHandle) -> Unit)? = null,
 ) {
     private var handle: MlsClientHandle? = null
     private var coordinatorRef: MlsMessageCoordinator? = null
@@ -68,6 +69,22 @@ class LiveMlsSessionManager(
         val created = handleFactory()
         handle = created
         return created
+    }
+
+    /** Closes and drops the in-RAM native MLS handle and coordinator (called on lock). */
+    @Synchronized
+    fun closeSession() {
+        val h = handle
+        handle = null
+        coordinatorRef = null
+        if (h != null) {
+            runCatching { onClientStateMutated?.invoke(h) }
+            runCatching { engineProvider().closeClient(h) }
+        }
+    }
+
+    private fun notifyStateMutated() {
+        handle?.let { h -> runCatching { onClientStateMutated?.invoke(h) } }
     }
 
     @Synchronized
@@ -133,6 +150,7 @@ class LiveMlsSessionManager(
             ),
         )
         coordinator().createSoloGroup(groupId, conversationId, clock())
+        notifyStateMutated()
         return conversationId
     }
 
@@ -147,11 +165,13 @@ class LiveMlsSessionManager(
             val meta = engineProvider().reloadGroupFromStorage(h, existing.groupId, existing.storageVersion, existing.statePayload)
                 .getOrElse { throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "MLS group reload failed", it) }
             addMissingDevicesFromPool(existing.groupId, conversationId, meta.leafDeviceIds)
+            notifyStateMutated()
             return existing.groupId.copyOf()
         }
         val groupId = ByteArray(32).also { random.nextBytes(it) }
         val created = coordinator().createSoloGroup(groupId, conversationId, clock())
         addMissingDevicesFromPool(groupId, conversationId, created.meta.leafDeviceIds)
+        notifyStateMutated()
         return groupId
     }
 
@@ -216,6 +236,7 @@ class LiveMlsSessionManager(
             )
         }
         coordinator().joinFromWelcome(welcomeBytes, descriptor.conversationId)
+        notifyStateMutated()
         return descriptor.conversationId.copyOf()
     }
 
@@ -347,7 +368,10 @@ class LiveMlsSessionManager(
             val result = runCatching {
                 coordinator().receiveMlsBytes(gs.groupId, conv.conversationId, commitBytes, senderDeviceId)
             }.getOrNull() ?: continue
-            if (result is MlsReceiveResult.Applied) return true
+            if (result is MlsReceiveResult.Applied) {
+                notifyStateMutated()
+                return true
+            }
         }
         return false
     }
@@ -390,7 +414,10 @@ class LiveMlsSessionManager(
                     group.groupId, conv.conversationId, relay.mlsCiphertextBytes, relay.originDeviceId,
                 )
             }.getOrNull() ?: continue
-            if (result is MlsReceiveResult.Applied) return true
+            if (result is MlsReceiveResult.Applied) {
+                notifyStateMutated()
+                return true
+            }
         }
         return false
     }
@@ -425,6 +452,7 @@ class LiveMlsSessionManager(
             ),
         )
         coordinator().createSoloGroup(groupId, conversationId, clock())
+        notifyStateMutated()
         return conversationId to groupId
     }
 
@@ -432,7 +460,9 @@ class LiveMlsSessionManager(
     fun sendText(conversationId: ByteArray, text: String, nowMs: Long = clock()): AppEnvelope {
         val groupId = ensureGroupForConversation(conversationId)
         runCatching { beforeEncryptCatchUp?.invoke() }
-        return coordinator().sendText(groupId, conversationId, text, nowMs)
+        val env = coordinator().sendText(groupId, conversationId, text, nowMs)
+        notifyStateMutated()
+        return env
     }
 
     /** Best-effort Delete-for-everyone: sends tombstone envelope, then purges local content+FTS. */

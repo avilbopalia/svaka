@@ -19,6 +19,7 @@ import com.svaka.messenger.notify.SvakaNotificationChannels
 class CallsForegroundService : Service() {
     private lateinit var engine: WebRtcCallProcessEngine
     private lateinit var stub: CallBinderStub
+    private val fgLock = Any()
     private var foregroundActive = false
     private var videoActive = false
 
@@ -26,7 +27,6 @@ class CallsForegroundService : Service() {
         super.onCreate()
         engine = WebRtcCallProcessEngine(applicationContext)
         stub = CallBinderStub(this, engine)
-        startCallForeground(isVideo = false)
     }
 
     override fun onBind(intent: Intent?): IBinder = stub
@@ -38,46 +38,51 @@ class CallsForegroundService : Service() {
     }
 
     fun startCallForeground(isVideo: Boolean) {
-        SvakaNotificationChannels.ensureCreated(this)
-        val n: Notification = NotificationCompat.Builder(this, SvakaNotificationChannels.CALLS_ONGOING)
-            .setSmallIcon(R.drawable.ic_svaka)
-            .setContentTitle("SVAKA call in progress")
-            .setContentText("Ongoing family call")
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-            (if (isVideo) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, n, type)
-            } else {
-                startForeground(NOTIFICATION_ID, n)
+        synchronized(fgLock) {
+            SvakaNotificationChannels.ensureCreated(this)
+            val n: Notification = NotificationCompat.Builder(this, SvakaNotificationChannels.CALLS_ONGOING)
+                .setSmallIcon(R.drawable.ic_svaka)
+                .setContentTitle("SVAKA call in progress")
+                .setContentText("Ongoing family call")
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                (if (isVideo || videoActive) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, n, type)
+                } else {
+                    startForeground(NOTIFICATION_ID, n)
+                }
+                foregroundActive = true
+                videoActive = videoActive || isVideo
+            } catch (_: SecurityException) {
+                // Missing microphone/camera grant: keep binder alive; UI surfaces permission state.
+                foregroundActive = false
             }
-            foregroundActive = true
-            videoActive = videoActive || isVideo
-        } catch (_: SecurityException) {
-            // Missing microphone/camera grant: keep binder alive; UI surfaces permission state.
-            foregroundActive = false
         }
     }
 
     fun stopCallForegroundWhenIdle() {
-        if (!foregroundActive) {
-            stopSelf()
-            return
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+        synchronized(fgLock) {
+            if (!foregroundActive) {
+                stopSelf()
+                return
             }
-        } catch (_: Exception) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Exception) {
+            }
+            foregroundActive = false
+            videoActive = false
+            stopSelf()
         }
-        foregroundActive = false
-        stopSelf()
     }
 
     override fun onDestroy() {

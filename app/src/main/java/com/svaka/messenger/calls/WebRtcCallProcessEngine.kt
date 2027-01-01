@@ -5,6 +5,7 @@ import com.svaka.messenger.ipc.CallProcessEngine
 import com.svaka.messenger.ipc.ICallProcessCallback
 import com.svaka.messenger.ipc.StatsRateLimiter
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -134,7 +135,10 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
             return
         }
         synchronized(lock) { expectedSdpFingerprints[hex(callSessionId) + hex(peerDeviceId)] = fingerprints.first() }
-        val type = SessionDescription.Type.fromCanonicalForm(sdpType)
+        val type = SessionDescription.Type.fromCanonicalForm(sdpType) ?: run {
+            emitState(callSessionId, peerDeviceId, 4, "invalid_sdp_type")
+            return
+        }
         pc.setRemoteDescription(
             SimpleSdpObserver(onError = {
                 emitState(callSessionId, peerDeviceId, 4, "set_remote_sdp_failed")
@@ -145,8 +149,12 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
 
     override fun addRemoteIceCandidate(callSessionId: ByteArray, peerDeviceId: ByteArray, candidateJson: String) {
         val pc = getOrCreatePeer(callSessionId, peerDeviceId)
-        val obj = JSONObject(candidateJson)
-        val ice = IceCandidate(obj.getString("sdpMid"), obj.getInt("sdpMLineIndex"), obj.getString("candidate"))
+        val ice = try {
+            val obj = JSONObject(candidateJson)
+            IceCandidate(obj.getString("sdpMid"), obj.getInt("sdpMLineIndex"), obj.getString("candidate"))
+        } catch (_: JSONException) {
+            return
+        }
         pc.addIceCandidate(ice)
     }
 
@@ -247,7 +255,10 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
     override fun closePeer(callSessionId: ByteArray, peerDeviceId: ByteArray) {
         val key = hex(callSessionId) + hex(peerDeviceId)
         stopStatsPolling(key)
-        val pc = synchronized(lock) { peers.remove(key) } ?: return
+        val pc = synchronized(lock) {
+            expectedSdpFingerprints.remove(key)
+            peers.remove(key)
+        } ?: return
         runCatching { pc.close() }
         runCatching { pc.dispose() }
         callback?.onForegroundServiceStateChanged(peersCount() > 0, hasActiveCamera())
@@ -263,18 +274,25 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
         val toClose = synchronized(lock) {
             val entries = peers.filterKeys { it.startsWith(prefix) }.values.toList()
             peers.keys.removeAll { it.startsWith(prefix) }
+            expectedSdpFingerprints.keys.removeAll { it.startsWith(prefix) }
+            sessionDefaults.remove(prefix)
             entries
         }
         for (pc in toClose) {
             runCatching { pc.close() }
             runCatching { pc.dispose() }
         }
-        synchronized(lock) { sessionDefaults.remove(prefix) }
         callback?.onForegroundServiceStateChanged(peersCount() > 0, hasActiveCamera())
     }
 
     fun shutdownEverything() {
         if (!released.compareAndSet(false, true)) return
+        synchronized(lock) {
+            statsTasks.clear()
+            statsHandler.removeCallbacksAndMessages(null)
+            expectedSdpFingerprints.clear()
+            sessionDefaults.clear()
+        }
         val allPcs = synchronized(lock) { peers.values.toList().also { peers.clear() } }
         for (pc in allPcs) {
             runCatching { pc.close() }
@@ -450,7 +468,15 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
 
     private fun parseIceServers(config: ByteArray): List<PeerConnection.IceServer> {
         val text = String(config, Charsets.UTF_8).trim()
-        val arr = if (text.startsWith("[")) JSONArray(text) else JSONArray()
+        val arr = if (text.startsWith("[")) {
+            try {
+                JSONArray(text)
+            } catch (_: JSONException) {
+                JSONArray()
+            }
+        } else {
+            JSONArray()
+        }
         val out = ArrayList<PeerConnection.IceServer>()
         for (i in 0 until arr.length()) {
             val item = arr.optString(i, "")
@@ -484,6 +510,8 @@ class WebRtcCallProcessEngine(private val context: Context) : CallProcessEngine 
         } catch (_: Exception) {
         }
     }
+
+    fun activePeerCount(): Int = peersCount()
 
     private fun peersCount(): Int = synchronized(lock) { peers.size }
 

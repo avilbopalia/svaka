@@ -43,20 +43,28 @@ class VoiceNoteRecorder(private val context: android.content.Context) {
 
         @Suppress("DEPRECATION")
         val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
-        mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-        mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        mr.setAudioSamplingRate(44_100)
-        mr.setAudioChannels(1)
-        mr.setAudioEncodingBitRate(64_000)
-        mr.setOutputFile(file.absolutePath)
-        mr.prepare()
-        mr.start()
+        try {
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioSamplingRate(44_100)
+            mr.setAudioChannels(1)
+            mr.setAudioEncodingBitRate(64_000)
+            mr.setOutputFile(file.absolutePath)
+            mr.prepare()
+            mr.start()
+        } catch (e: Exception) {
+            runCatching { mr.reset() }
+            runCatching { mr.release() }
+            runCatching { file.delete() }
+            throw e
+        }
         recorder = mr
         outputFile = file
         startedAtElapsedMs = SystemClock.elapsedRealtime()
         pausedAccumMs = 0
         paused = false
+        registerActive(this)
         return file
     }
 
@@ -98,32 +106,86 @@ class VoiceNoteRecorder(private val context: android.content.Context) {
                 paused = false
             }
             mr.stop()
+        } catch (e: Exception) {
+            runCatching { file.delete() }
+            if (duration < 1_000L) {
+                throw IllegalStateException("voice recording too short (< 1s)", e)
+            }
+            throw e
         } finally {
+            unregisterActive(this)
+            runCatching { mr.reset() }
             runCatching { mr.release() }
             recorder = null
             outputFile = null
+            paused = false
+            startedAtElapsedMs = 0L
+            pausedAccumMs = 0L
+            pauseStartedAtMs = 0L
         }
-        check(file.isFile && file.length() > 0) { "empty voice recording" }
-        require(duration in 1..3_600_000L) { "voice duration out of bounds" }
+        if (!file.isFile || file.length() <= 0L) {
+            runCatching { file.delete() }
+            throw IllegalStateException("empty voice recording")
+        }
+        if (duration !in 1..3_600_000L) {
+            runCatching { file.delete() }
+            throw IllegalArgumentException("voice duration out of bounds")
+        }
         return RecordedVoiceNote(file = file, durationMs = duration, plainSizeBytes = file.length())
     }
 
     /** Discards the current recording without sending (cancel button). */
     @Synchronized
     fun cancel() {
+        unregisterActive(this)
         val mr = recorder
         val file = outputFile
         recorder = null
         outputFile = null
         paused = false
+        startedAtElapsedMs = 0L
+        pausedAccumMs = 0L
+        pauseStartedAtMs = 0L
         if (mr != null) {
             runCatching { mr.stop() }
+            runCatching { mr.reset() }
             runCatching { mr.release() }
         }
-        file?.delete()
+        runCatching { file?.delete() }
     }
 
     companion object {
+        private val activeLock = Any()
+        private val activeRecorders = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<VoiceNoteRecorder, Boolean>(),
+        )
+
+        private fun registerActive(rec: VoiceNoteRecorder) {
+            synchronized(activeLock) { activeRecorders.add(rec) }
+        }
+
+        private fun unregisterActive(rec: VoiceNoteRecorder) {
+            synchronized(activeLock) { activeRecorders.remove(rec) }
+        }
+
         fun create(context: android.content.Context): VoiceNoteRecorder = VoiceNoteRecorder(context)
+
+        /** Cancels all active recorders and deletes any orphaned plaintext `voice-*.m4a` temp files. */
+        fun cancelAllAndSweep(cacheDir: File) {
+            val snapshot = synchronized(activeLock) { activeRecorders.toList() }
+            for (rec in snapshot) {
+                runCatching { rec.cancel() }
+            }
+            sweepOrphanedTempFiles(cacheDir)
+        }
+
+        /** Deletes any orphaned `voice-*.m4a` temp files in [cacheDir] (lock / startup hygiene). */
+        fun sweepOrphanedTempFiles(cacheDir: File) {
+            runCatching {
+                cacheDir.listFiles { f ->
+                    f.isFile && f.name.startsWith("voice-") && f.name.endsWith(".m4a")
+                }?.forEach { runCatching { it.delete() } }
+            }
+        }
     }
 }

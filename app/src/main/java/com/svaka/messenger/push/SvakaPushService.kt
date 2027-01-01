@@ -2,9 +2,12 @@ package com.svaka.messenger.push
 
 import android.content.Context
 import androidx.work.Constraints
+import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.WorkManager
+import com.svaka.messenger.SvakaApp
+import com.svaka.messenger.ui.AppServices
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.MessagingReceiver
 import org.unifiedpush.android.connector.UnifiedPush
@@ -21,12 +24,17 @@ class SvakaPushService : MessagingReceiver() {
         SvakaPushKeyManager(KeystorePushKeyStore(context))
 
     override fun onMessage(context: Context, message: PushMessage, instance: String) {
+        if (PushRuntimeHooks.intakeProvider == null) {
+            (context.applicationContext as? SvakaApp)?.appServices()
+                ?: AppServices.get(context.applicationContext)
+        }
         val intake = PushRuntimeHooks.intakeProvider?.invoke(context)
         val result = intake?.handlePush(instance, message.content, message.decrypted)
         PushRuntimeHooks.diagnosticCounter?.invoke(result)
         when (result) {
             is PushWakeResult.SyncWake -> enqueueMlsSync(context)
             is PushWakeResult.CallRingWake -> PushRuntimeHooks.callRingHandler?.invoke(result)
+            is PushWakeResult.Staged -> Unit
             is PushWakeResult.Dropped -> Unit
             null -> Unit
         }
@@ -81,12 +89,23 @@ object PushRuntimeHooks {
     var endpointChangedHandler: ((Context, String, String?, Boolean) -> Unit)? = null
     var registrationFailedHandler: ((Context, FailedReason, String) -> Unit)? = null
     var syncRunner: (() -> Boolean)? = null
+    var suspendSyncRunner: (suspend () -> Boolean)? = null
 }
 
 /** Background sync worker enqueued by push wakeups (network-constrained unique work). */
 class SvakaPushSyncWorker(context: Context, params: androidx.work.WorkerParameters) :
-    androidx.work.Worker(context, params) {
-    override fun doWork(): Result {
+    CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val suspendRunner = PushRuntimeHooks.suspendSyncRunner
+        if (suspendRunner != null) {
+            return try {
+                if (suspendRunner.invoke()) Result.success() else Result.retry()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Result.retry()
+            }
+        }
         val runner = PushRuntimeHooks.syncRunner
             ?: return Result.success() // nothing configured (e.g. locked/cold test process)
         return try {

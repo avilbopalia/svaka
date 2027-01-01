@@ -1,7 +1,11 @@
 package com.svaka.messenger.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -18,36 +22,44 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.svaka.messenger.roster.InviteMode
 import com.svaka.messenger.roster.InviteState
 import com.svaka.messenger.roster.MemberRole
@@ -57,6 +69,7 @@ import com.svaka.messenger.ui.components.SquareButton
 import com.svaka.messenger.ui.components.SquareButtonStyle
 import com.svaka.messenger.ui.components.StatusChip
 import com.svaka.messenger.ui.components.StatusLevel
+import com.svaka.messenger.ui.findActivity
 import com.svaka.messenger.ui.qr.QrBitmapEncoder
 import com.svaka.messenger.ui.qr.QrPayloadCodec
 import com.svaka.messenger.ui.theme.GraphiteColors
@@ -75,19 +88,34 @@ fun InviteCreateScreen(
     onShowSas: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.uiState.collectAsStateWithLifecycle()
     DisposableEffect(Unit) {
         onDispose { /* leaving screen without consuming handled by cancel button / timer */ }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
-        GraphiteTopBar("Invite to family", onBack = {
-            vm.cancelAndBurn()
-            onBack()
-        })
-        Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState())) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            GraphiteTopBar(
+                title = "Invite to family",
+                onBack = {
+                    vm.cancelAndBurn()
+                    onBack()
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
             if (!state.inviteReady) {
-                Text("1. Choose invite type", color = GraphiteColors.TextPrimary, fontSize = 16.sp)
+                Text("1. Choose invite type", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
                     "New member (a person joining family)",
@@ -96,12 +124,19 @@ fun InviteCreateScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("Additional device for an existing member requires entering their 16-byte member ID (hex):", color = GraphiteColors.TextSecondary, fontSize = 12.sp)
+                Text(
+                    "Additional device for an existing member requires entering their 16-byte member ID (hex):",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                )
                 var memberHex by remember { mutableStateOf("") }
                 OutlinedTextField(
-                    value = memberHex, onValueChange = { memberHex = it.take(32) },
+                    value = memberHex,
+                    onValueChange = { memberHex = it.take(32) },
                     label = { Text("Target memberId hex (32 chars)") },
-                    singleLine = true, colors = inviteFieldColors(), modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    colors = inviteFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
                 SquareButton(
@@ -115,17 +150,31 @@ fun InviteCreateScreen(
                 )
                 if (state.mode == InviteMode.NEW_MEMBER) {
                     Spacer(Modifier.height(12.dp))
-                    Text("Role (joiner cannot self-select; signed into QR):", color = GraphiteColors.TextSecondary, fontSize = 13.sp)
+                    Text(
+                        "Role (joiner cannot self-select; signed into QR):",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SquareButton("Member", onClick = { vm.selectRole(MemberRole.MEMBER) }, style = if (state.role == MemberRole.MEMBER) SquareButtonStyle.Accent else SquareButtonStyle.Plain)
-                        SquareButton("Co-admin", onClick = { vm.selectRole(MemberRole.CO_ADMIN) }, style = if (state.role == MemberRole.CO_ADMIN) SquareButtonStyle.Accent else SquareButtonStyle.Plain)
+                        SquareButton(
+                            "Member",
+                            onClick = { vm.selectRole(MemberRole.MEMBER) },
+                            style = if (state.role == MemberRole.MEMBER) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                        )
+                        SquareButton(
+                            "Co-admin",
+                            onClick = { vm.selectRole(MemberRole.CO_ADMIN) },
+                            style = if (state.role == MemberRole.CO_ADMIN) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                        )
                     }
                 }
                 Spacer(Modifier.height(20.dp))
                 SquareButton(
                     text = if (state.busy) "Generating…" else "Confirm with biometrics & show QR",
                     onClick = { onRequestBiometric("Confirm to show invite QR") { ok -> vm.issueInviteAfterBiometric(ok) } },
-                    enabled = !state.busy, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    style = SquareButtonStyle.Accent,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             } else {
                 StatusChip("SINGLE USE · ACTIVE", StatusLevel.VERIFIED)
@@ -135,12 +184,17 @@ fun InviteCreateScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     val qrText = state.qrContent ?: ""
-                    val bitmap by produceState<Bitmap?>(initialValue = null, qrText) {
-                        value = withContext(Dispatchers.Default) { QrBitmapEncoder.render(qrText, sizePx = 560) }
+                    var bitmap by remember(qrText) { mutableStateOf<Bitmap?>(null) }
+                    LaunchedEffect(qrText) {
+                        bitmap = withContext(Dispatchers.Default) { QrBitmapEncoder.render(qrText, sizePx = 560) }
                     }
                     val bmp = bitmap
                     if (bmp != null) {
-                        Image(bitmap = bmp.asImageBitmap(), contentDescription = "Single-use invite QR code", modifier = Modifier.aspectRatio(1f).fillMaxWidth())
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Single-use invite QR code",
+                            modifier = Modifier.aspectRatio(1f).fillMaxWidth(),
+                        )
                     } else {
                         Text("Rendering QR…", color = Color.Black)
                     }
@@ -149,7 +203,11 @@ fun InviteCreateScreen(
                 // Isolated countdown composable: recomposition per second never touches QR Image above.
                 InviteCountdownLabel(vm, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
-                Text("Joiner scans this QR on their phone. Then compare the six numbered SAS words together — never approve over chat screenshot alone.", color = GraphiteColors.TextSecondary, fontSize = 13.sp)
+                Text(
+                    "Joiner scans this QR on their phone. Then compare the six numbered SAS words together — never approve over chat screenshot alone.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                )
                 Spacer(Modifier.height(12.dp))
                 SquareButton("Open SAS comparison screen", onClick = onShowSas, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
@@ -163,18 +221,22 @@ fun InviteCreateScreen(
     }
 }
 
-/** Owns its local 1s tick state so parent QR composable never recomposes on timer ticks. */
+/** Owns its local 1s tick effect so parent QR composable never recomposes on timer ticks. */
 @Composable
 private fun InviteCountdownLabel(vm: InviteViewModel, modifier: Modifier = Modifier) {
-    var secondsLeft by remember { mutableStateOf(300L) }
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0L) {
+    val state by vm.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(state.inviteIdHex, state.nonceState) {
+        while (state.nonceState == InviteState.ACTIVE) {
             delay(1_000L)
-            secondsLeft = (secondsLeft - 1).coerceAtLeast(0L)
-            if (secondsLeft == 0L) vm.tickMonotonic(System.currentTimeMillis() / 1000L + 10_000L)
+            vm.tickMonotonic(System.currentTimeMillis() / 1000L)
         }
     }
-    Text("Expires in $secondsLeft s (monotonic timer — 5 min max)", color = GraphiteColors.Warning, fontFamily = FontFamily.Monospace, modifier = modifier)
+    Text(
+        "Expires in ${state.remainingSec} s (monotonic timer — 5 min max)",
+        color = GraphiteColors.Warning,
+        fontFamily = FontFamily.Monospace,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -185,7 +247,7 @@ fun InviteSasScreen(
     onCancelOrMismatch: (() -> Unit)? = null,
     bridgeStatusText: String = "",
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.uiState.collectAsStateWithLifecycle()
     var showBurnConfirm by remember { mutableStateOf(false) }
     val isActive = state.nonceState == InviteState.ACTIVE || state.nonceState == null
 
@@ -200,10 +262,14 @@ fun InviteSasScreen(
             title = { Text("Cancel SAS verification?") },
             text = { Text("Leaving or mismatching burns this invite immediately. No roster entry is written. Ask admin for a new QR next time.") },
             confirmButton = {
-                SquareButton("Cancel & burn nonce", onClick = {
-                    showBurnConfirm = false
-                    (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke()
-                }, style = SquareButtonStyle.Destructive)
+                SquareButton(
+                    "Cancel & burn nonce",
+                    onClick = {
+                        showBurnConfirm = false
+                        (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke()
+                    },
+                    style = SquareButtonStyle.Destructive,
+                )
             },
             dismissButton = {
                 SquareButton("Keep comparing", onClick = { showBurnConfirm = false })
@@ -211,59 +277,78 @@ fun InviteSasScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg).padding(16.dp).verticalScroll(rememberScrollState())) {
-        GraphiteTopBar("Verify 6 SAS words", onBack = { if (isActive) showBurnConfirm = true else onFinished() })
-        Spacer(Modifier.height(12.dp))
-        StatusChip(
-            "STATE: ${state.nonceState?.name ?: "NOT STARTED"}",
-            when (state.nonceState) {
-                InviteState.CONSUMED -> StatusLevel.VERIFIED
-                InviteState.BURNED, InviteState.EXPIRED -> StatusLevel.DANGER
-                else -> StatusLevel.WARNING
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            GraphiteTopBar(
+                title = "Verify 6 SAS words",
+                onBack = { if (isActive) showBurnConfirm = true else onFinished() },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
+            StatusChip(
+                "STATE: ${state.nonceState?.name ?: "NOT STARTED"}",
+                when (state.nonceState) {
+                    InviteState.CONSUMED -> StatusLevel.VERIFIED
+                    InviteState.BURNED, InviteState.EXPIRED -> StatusLevel.DANGER
+                    else -> StatusLevel.WARNING
+                },
+            )
+            Spacer(Modifier.height(16.dp))
+            if (bridgeStatusText.isNotEmpty()) {
+                Text(bridgeStatusText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
             }
-        )
-        Spacer(Modifier.height(16.dp))
-        if (bridgeStatusText.isNotEmpty()) {
-            Text(bridgeStatusText, color = GraphiteColors.TextSecondary, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
-        }
-        Text("Both phones must show these exact words and numbers in the same order:", color = GraphiteColors.TextPrimary)
-        Spacer(Modifier.height(12.dp))
-        FlatPanel(borderColor = GraphiteColors.InteractiveBorder) {
-            if (state.sasWords.isEmpty()) {
-                Text("Words appear once both peers exchange the authenticated handshake transcript.", color = GraphiteColors.TextSecondary)
-            } else {
-                state.sasWords.forEachIndexed { i, word ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Text("%02d".format(i + 1), color = GraphiteColors.Accent, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
-                        Text("  $word", color = GraphiteColors.TextPrimary, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
+            Text("Both phones must show these exact words and numbers in the same order:", color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(12.dp))
+            FlatPanel(borderColor = MaterialTheme.colorScheme.outline) {
+                if (state.sasWords.isEmpty()) {
+                    Text(
+                        "Words appear once both peers exchange the authenticated handshake transcript.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    state.sasWords.forEachIndexed { i, word ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            Text("%02d".format(i + 1), color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Monospace, fontSize = 18.sp)
+                            Text("  $word", color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, fontSize = 20.sp)
+                        }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        if (isActive) {
-            SquareButton(
-                "Codes match — commit enrollment",
-                onClick = { (onConfirmMatch ?: vm::confirmSasMatch).invoke() },
-                enabled = state.sasWords.size == 6,
-                style = SquareButtonStyle.Accent,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            SquareButton(
-                "Codes mismatch / cancel (burn nonce)",
-                onClick = { (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke() },
-                style = SquareButtonStyle.Destructive,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Spacer(Modifier.height(8.dp))
-            SquareButton("Done", onClick = onFinished, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
-        }
-        state.notice?.let {
-            Spacer(Modifier.height(12.dp))
-            Text(it, color = GraphiteColors.Warning)
+            Spacer(Modifier.height(16.dp))
+            if (isActive) {
+                SquareButton(
+                    "Codes match — commit enrollment",
+                    onClick = { (onConfirmMatch ?: vm::confirmSasMatch).invoke() },
+                    enabled = state.sasWords.size == 6,
+                    style = SquareButtonStyle.Accent,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                SquareButton(
+                    "Codes mismatch / cancel (burn nonce)",
+                    onClick = { (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke() },
+                    style = SquareButtonStyle.Destructive,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Spacer(Modifier.height(8.dp))
+                SquareButton("Done", onClick = onFinished, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
+            }
+            state.notice?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(it, color = GraphiteColors.Warning)
+            }
         }
     }
 }
@@ -273,8 +358,17 @@ fun InviteScanScreen(
     onQrScanned: (ByteArray) -> Unit,
     onCancel: () -> Unit,
 ) {
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var hasPermission by remember { mutableStateOf(false) }
+    val activity = remember(context) { context.findActivity() }
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var showRationaleDialog by remember { mutableStateOf(false) }
+    var permanentlyDenied by remember { mutableStateOf(false) }
+    var requestedOnce by remember { mutableStateOf(false) }
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var torchOn by remember { mutableStateOf(false) }
     var manualText by remember { mutableStateOf("") }
@@ -283,11 +377,60 @@ fun InviteScanScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
-        if (!granted) statusText = "Camera permission denied — use manual paste below or grant in system settings"
+        if (granted) {
+            permanentlyDenied = false
+            showRationaleDialog = false
+            statusText = "Point camera at the admin's QR code"
+        } else {
+            val shouldShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+            permanentlyDenied = !shouldShowRationale
+            statusText = if (permanentlyDenied) {
+                "Camera permission permanently denied — open App Settings to enable, or paste SVAKAQ1 payload below."
+            } else {
+                "Camera permission denied — tap Enable camera or paste SVAKAQ1 payload below."
+            }
+        }
+    }
+
+    fun requestCameraPermissionSafely() {
+        val perm = Manifest.permission.CAMERA
+        when {
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED -> {
+                hasPermission = true
+                permanentlyDenied = false
+            }
+            activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, perm) -> {
+                showRationaleDialog = true
+            }
+            else -> {
+                permissionLauncher.launch(perm)
+            }
+        }
+    }
+
+    // Re-check runtime permission on resume (never rely on stale cached state after Settings return).
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                hasPermission = granted
+                if (granted) {
+                    permanentlyDenied = false
+                    showRationaleDialog = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
-        permissionLauncher.launch(Manifest.permission.CAMERA)
+        if (!hasPermission && !requestedOnce) {
+            requestedOnce = true
+            requestCameraPermissionSafely()
+        }
     }
 
     // Torch must turn OFF when leaving scanner/unbinding camera (FF-02).
@@ -298,90 +441,164 @@ fun InviteScanScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(GraphiteColors.Bg)) {
-        GraphiteTopBar("Scan invite QR", onBack = {
-            cameraRef?.let { c -> c.cameraControl.enableTorch(false) }
-            torchOn = false
-            onCancel()
-        })
-        if (hasPermission) {
-            Box(modifier = Modifier.fillMaxWidth().height(320.dp).background(Color.Black)) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        val previewView = PreviewView(ctx)
-                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                        cameraProviderFuture.addListener({
-                            try {
-                                val provider = cameraProviderFuture.get()
-                                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-                                val analysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                analysis.setAnalyzer(ContextCompat.getMainExecutor(ctx)) { imageProxy ->
-                                    val now = android.os.SystemClock.elapsedRealtime()
-                                    try {
-                                        // Throttle decode attempts to ~10 fps max; always close ImageProxy in finally.
-                                        if (now - lastDecodeMs[0] >= 100L) {
-                                            lastDecodeMs[0] = now
-                                            val result = decodeImageProxyQr(imageProxy)
-                                            if (result != null) {
-                                                val inviteBytes = QrPayloadCodec.decodeInvitePayload(result)
-                                                if (inviteBytes != null) {
-                                                    cameraRef?.cameraControl?.enableTorch(false)
-                                                    onQrScanned(inviteBytes)
+    if (showRationaleDialog) {
+        AlertDialog(
+            onDismissRequest = { showRationaleDialog = false },
+            title = { Text("Camera permission required") },
+            text = { Text("SVAKA needs camera access to scan the admin's single-use invite QR code locally without internet.") },
+            confirmButton = {
+                SquareButton(
+                    "Continue",
+                    onClick = {
+                        showRationaleDialog = false
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    style = SquareButtonStyle.Accent,
+                )
+            },
+            dismissButton = {
+                SquareButton("Cancel", onClick = { showRationaleDialog = false })
+            },
+        )
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            GraphiteTopBar(
+                title = "Scan invite QR",
+                onBack = {
+                    cameraRef?.let { c -> c.cameraControl.enableTorch(false) }
+                    torchOn = false
+                    onCancel()
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            if (hasPermission) {
+                Box(modifier = Modifier.fillMaxWidth().height(320.dp).background(Color.Black)) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            val previewView = PreviewView(ctx)
+                            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                            cameraProviderFuture.addListener({
+                                try {
+                                    val provider = cameraProviderFuture.get()
+                                    val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                                    val analysis = ImageAnalysis.Builder()
+                                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                        .build()
+                                    analysis.setAnalyzer(ContextCompat.getMainExecutor(ctx)) { imageProxy ->
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        try {
+                                            // Throttle decode attempts to ~10 fps max; always close ImageProxy in finally.
+                                            if (now - lastDecodeMs[0] >= 100L) {
+                                                lastDecodeMs[0] = now
+                                                val result = decodeImageProxyQr(imageProxy)
+                                                if (result != null) {
+                                                    val inviteBytes = QrPayloadCodec.decodeInvitePayload(result)
+                                                    if (inviteBytes != null) {
+                                                        cameraRef?.cameraControl?.enableTorch(false)
+                                                        onQrScanned(inviteBytes)
+                                                    }
                                                 }
                                             }
+                                        } finally {
+                                            imageProxy.close()
                                         }
-                                    } finally {
-                                        imageProxy.close()
                                     }
+                                    val selector = CameraSelector.DEFAULT_BACK_CAMERA
+                                    provider.unbindAll()
+                                    val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                                    cameraRef = cam
+                                } catch (_: Exception) {
+                                    statusText = "Camera unavailable on this device — use manual paste below"
                                 }
-                                val selector = CameraSelector.DEFAULT_BACK_CAMERA
-                                provider.unbindAll()
-                                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
-                                cameraRef = cam
-                            } catch (e: Exception) {
-                                statusText = "Camera unavailable on this device — use manual paste below"
+                            }, ContextCompat.getMainExecutor(ctx))
+                            previewView
+                        },
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    SquareButton(
+                        text = if (torchOn) "Torch OFF" else "Torch ON",
+                        onClick = {
+                            val cam = cameraRef
+                            if (cam != null && cam.cameraInfo.hasFlashUnit()) {
+                                val next = !torchOn
+                                torchOn = next
+                                cam.cameraControl.enableTorch(next)
+                            } else {
+                                statusText = "No flash unit on this camera"
                             }
-                        }, ContextCompat.getMainExecutor(ctx))
-                        previewView
-                    },
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                SquareButton(
-                    text = if (torchOn) "Torch OFF" else "Torch ON",
-                    onClick = {
-                        val cam = cameraRef
-                        if (cam != null && cam.cameraInfo.hasFlashUnit()) {
-                            val next = !torchOn
-                            torchOn = next
-                            cam.cameraControl.enableTorch(next)
+                        },
+                        enabled = cameraRef?.cameraInfo?.hasFlashUnit() == true,
+                    )
+                }
+            } else {
+                FlatPanel(
+                    borderColor = GraphiteColors.Warning,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                ) {
+                    Text(
+                        if (permanentlyDenied) {
+                            "Camera permission is disabled in system settings."
                         } else {
-                            statusText = "No flash unit on this camera"
-                        }
+                            "Camera access is needed to scan invite QR codes."
+                        },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (permanentlyDenied) {
+                        SquareButton(
+                            "Open App Settings",
+                            onClick = {
+                                val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                                context.startActivity(settingsIntent)
+                            },
+                            style = SquareButtonStyle.Accent,
+                        )
+                    } else {
+                        SquareButton(
+                            "Enable camera",
+                            onClick = { requestCameraPermissionSafely() },
+                            style = SquareButtonStyle.Accent,
+                        )
+                    }
+                }
+            }
+            Text(statusText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Manual / offline payload fallback (SVAKAQ1:… string):", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                OutlinedTextField(
+                    value = manualText,
+                    onValueChange = { manualText = it },
+                    maxLines = 3,
+                    colors = inviteFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                SquareButton(
+                    "Import QR payload",
+                    onClick = {
+                        val b = QrPayloadCodec.decodeInvitePayload(manualText)
+                        if (b != null) onQrScanned(b) else statusText = "Invalid SVAKAQ1: payload string"
                     },
-                    enabled = cameraRef?.cameraInfo?.hasFlashUnit() == true,
+                    style = SquareButtonStyle.Accent,
                 )
             }
-        }
-        Text(statusText, color = GraphiteColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("Manual / offline payload fallback (SVAKAQ1:… string):", color = GraphiteColors.TextPrimary, fontSize = 13.sp)
-            OutlinedTextField(
-                value = manualText, onValueChange = { manualText = it }, maxLines = 3,
-                colors = inviteFieldColors(), modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            SquareButton(
-                "Import QR payload",
-                onClick = {
-                    val b = QrPayloadCodec.decodeInvitePayload(manualText)
-                    if (b != null) onQrScanned(b) else statusText = "Invalid SVAKAQ1: payload string"
-                },
-                style = SquareButtonStyle.Accent,
-            )
         }
     }
 }
