@@ -15,7 +15,9 @@ internal object NativeCore {
     }
 
     @Keep private external fun hello(): ByteArray?
+
     @Keep private external fun abiVersion(): Int
+
     @Keep private external fun selfTest(): ByteArray?
 
     fun helloString(): String {

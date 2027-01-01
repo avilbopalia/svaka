@@ -1,24 +1,49 @@
 # SVAKA Implementation Status
 
-Updated automatically during build. Workstream plan mirrors `productmap.md` Section 12.
+Manual workstream tracker mirroring `productmap.md` Section 12. `productmap.md` checkboxes are only marked `[x]` where locally evidenced. Physical-device proofs, real SQLCipher on hardware, WebRTC NAT matrix, 14-day soak, and independent external audit remain open — **no Android device or emulator is attached** (`adb devices` empty, no AVD/system image installed).
 
-- [x] W0.1 Git repository + ignore rules
-- [ ] W0.2 Version catalog + Gradle wrapper + shell APK
-- [ ] W0.3 Rust workspace (`svaka-core` + `svaka-jni`) + 16 KB ELF check
-- [ ] W0.4 License / SBOM / symbol / 16 KB CI gate scripts with negative tests
-- [ ] W0.5 SasWordListV1 (256 words, SHA-256 committed)
-- [ ] W0.6 Shell app + release-minified arm64 APK
-- [ ] W1 Proof A: OpenMLS JNI + storage + group lifecycle
-- [ ] W1 Proof B: Staged MLS overlay atomic SQLite commit
-- [ ] W1 Proof C: RFC 8291 push encoder + vector test
-- [ ] W1 Proof D: WebRTC isolation / signalling baseline
-- [ ] W1 Proof E: Tink streaming + encrypted media pipeline baseline
-- [ ] W2 Lock, Keystore, vault crypto, Room/SQLCipher schema, blob store
-- [ ] W3 Genesis, invites, attestation verifier, governance, recovery, KeyPackages
-- [ ] W4 MLS messaging, chat features, FTS, search, outbox
-- [ ] W5 LAN TLS, sync/relay, UnifiedPush, notifications, offline hotspot/sync bundles
-- [ ] W6 Networked vault, versions, trash, GC, backups/restores
-- [ ] W7 Calls service + WebRTC signalling/calling UI
-- [ ] W8 Full Compose UI, Security Center, accessibility, offline guide
-- [ ] W9 Tests/verification (host-passing scope documented)
-- [ ] W10 Release documentation and verification report
+Last updated: 2027-01-01 (local checkpoint commit after W0 + host-verified W1/W2/W3/W4 foundations).
+
+## Verified evidence (this workstation)
+
+- **Full JVM unit suite**: **145 tests, 0 failures, 0 errors, 0 skipped** across 27 test classes (`./gradlew :app:testDebugUnitTest -PskipRust=true`).
+- **Static analysis**: `:app:ktlintCheck` and `:app:detekt` pass with `maxIssues: 0`.
+- **Rust**: `cargo test --release --locked` host tests pass (MLS lifecycle 5 + KDF 3 + JNI memfd name check 1); `cargo clippy --workspace --all-targets --locked -- -D warnings` clean.
+- **Release pipeline (`scripts/release_pipeline.py --skip-rust --through 7`)**: stages R1–R7 pass on prebuilt arm64 Rust `.so`:
+  - `licenses`: 240 Cargo + 128 Gradle artifacts allowed (MPL restricted to unmodified `hpke-rs*`).
+  - `symbols`: 7 JNI-only `Java_com_svaka_messenger_*` dynamic exports in rebuilt `libsvaka_jni.so` (2,056,240 B).
+  - `elf16k`: 16 KiB `PT_LOAD` alignment passes on release APK (`app-release-unsigned.apk`); `ci_gates.py self-test` negative tests pass.
+  - `mpl-bundle`: 4 verified `.crate` archives in `dist/mpl-sources` with `SHA256SUMS`; SBOM written to `app/build/reports/svaka-sbom.cdx.json`; `THIRD_PARTY_NOTICES.md` generated (438 KB, all SPDX text blocks incl. MPL-2.0).
+  - R4 release APK is arm64-v8a only (`rustAbis` default), minified (`isMinifyEnabled = true`), and packages `assets/offline/*.md` (5 plain-language guides) + `assets/legal/THIRD_PARTY_NOTICES.md` while **excluding** test attestation DER roots.
+  - R6 explicitly emits unsigned local verification copies when maintainer signing env vars are absent; R7 verified byte-identical rebuild SHA-256 (`dist/local-release/SHA256SUMS`).
+
+## Workstream status
+
+- [x] **W0** — SDLC baseline, repository, toolchain & compliance gates (local Git repo, Gradle/Rust pins, `.dev`/`.qa` suffixes, Room schema export V1, Kover, `HardcodedText` error, ktlint/detekt, SasWordListV1 256 words + pinned SHA-256 `0e23610d…77a`, canonical CBOR + JCA AES-GCM + `memfd` PDF ADR 0001, R1–R7 script + negative self-tests, release-minified arm64-v8a 16 KB APK, license/MPL/SBOM gates). *Only open host bullet: separate nightly toolchain + `cargo-fuzz` + zeroize MIR tool install not yet done (stable 1.98.1 cross targets `aarch64-linux-android`/`x86_64-linux-android` installed).*
+- [ ] **W1** — Mandatory high-risk technical proofs:
+  - **Proof A (partial)**: OpenMLS 0.10 JNI bridge, `SvakaProvider` staged overlay, random 64-bit handles, full KV snapshot persistence, 2-leaf & 40-leaf host tests + metrics all pass (`docs/w1-proof-a.md`). **Pending**: physical-phone PSS and `svaka-mls` idle CPU measurement.
+  - **Proof B (host/JVM portion pass)**: Room `MlsCommitTransaction` CAS + fault hook ≥10,000 rollback/crash cycles pass on JVM/Robolectric. **Pending**: SQLCipher on-device fault runs.
+  - **Proof C (encoder portion pass; delivery pending)**: RFC 8291 Appendix A intermediate values + §5 byte-exact body vectors pass via JCA `HmacSHA256`/`AES/GCM/NoPadding`, fixed `rs=3072` / 3,158-byte padded body, `PushTicket` Ed25519 signatures/freshness/replay + TTL/Urgency headers verified. **Pending**: UnifiedPush connector runtime with a real ntfy distributor, endpoint rotation + real Pixel/Samsung/OEM locked-phone delivery tests.
+  - **Proof D (open)**: `:calls` WebRTC and `:syncnet` DataChannel NAT/CGNAT matrix require physical phones + WebRTC integration.
+  - **Proof E (partial)**: Tink StreamingAead local `.svblob` tests pass; `memfd` JNI bridge + `MemfdPdfSource` + `PdfViewerSession` + `VaultFdRegistry` close-on-lock tests pass (FD lifecycle unit-tested on JVM; `memfd_create` native host-guarded). **Pending**: physical `PdfRenderer` rendering, filesystem snapshot diff on Android, and Media3 custom decrypting `DataSource`.
+- [ ] **W2** — Hardware security, lock modes & local vault engine (substantial host-verified code, physical-device proofs open):
+  - Verified on JVM: hardware root key manager wrapper policy (StrongBox preference, TEE opt-in fallback, non-exportability/attestation check hooks; real Keystore calls on device pending), `BiometricPrompt` `CryptoObject` wrapper + sealer tests, Argon2id Rust JNI + bounded Kotlin bridge (host native execution requires Android `.so`), recovery passphrase Argon2id+AES-GCM wrap/open/parameter-bounds/“Test passphrase” unit tests, `KeyPermanentlyInvalidatedException` mapping.
+  - Lock modes: `LockController` (Standard/Strict, monotonic timer, synchronous panic wipe, 15s..24h bounds) and `StrictStagingStore` (`SVSG` CRC frames, 4 MiB rotation, 50 MB cap / 256 MB floor, backpressure, segment delete only after processor commit) tests pass.
+  - Schema & vault: Room V1 29 tables + FTS4 standalone table + partial family singleton index + exported schema 1.json + DAOs; `.svblob` atomic store + Tink StreamingAead + DEK sealing + interval merge + two-phase GC; local pre-network vault repository/UI still open.
+  - Attestation: strict DER parser, KeyDescription/RootOfTrust extension parser, verifier with policy matrix + CRL provider, `CrlCache` offline cache/stale logic + canonical persistence, `TrustAnchorStore` fail-closed asset loader — all unit-tested with generated DER vectors. **Pending**: provision official Google root `.der` assets (`docs/attestation-roots.md`), live HTTP CRL fetcher, on-device Keystore attestation checks, SQLCipher native device benchmarks, Media3 decrypting `DataSource`, image viewer, local vault UI.
+- [ ] **W3** — Genesis, enrollment, governance, recovery & KeyPackage pools (domain + storage layers verified; UI & multi-phone field tests open):
+  - Verified on JVM/Robolectric: Genesis 1–2 founder canonical CBOR signing/verify/fingerprint; `QrInvite` 15-field canonical CBOR with `expiry - issuedAt <= 300` + 60s skew; invite nonce state machine (terminal absorbing, proof fail burn, SAS mismatch burn, 300s+skew expiry); portable bootstrap transcript hash + HKDF-SHA256 proofs constant-time verify + `BootstrapHello` raw-digest PoP + TLS record sequence guard; 48-bit SAS (`SasDerivation` + pinned wordlist); attestation policy verifier; `GovernanceVerifier` M-of-N distinct `memberId` quorum (anti-Sybil device counting), co-admin promote/demote, device revoke, member remove, self-leave rules, admin-quorum anti-orphan guards; acyclic role delegation chain verifier anchored to genesis; Algorithm B `SequencerGrant` (FAMILY admin quorum, DIRECT both-member/handover, SELF_SYNC owner scope, strict monotonic `newTerm`, `SequencerTermFence` commit author/term fencing); `SignedKeyPackage` cross-signed wrapper + KeyPackage pool policy/rate-limited last-resort + transactional pop rollback; Member Safety Numbers + persistent key-change banner policy + `safety_verifications` DAOs; signed `SecurityAuditRecord` log; `RecoveryKitManager` Argon2id+AES-GCM kit export (plaintext private key wiped post-export) + open + succession issuance + unacknowledged `ADMIN_RECOVERY_SUCCESSION` event verification; `RosterRepository` `TX_InitGenesis` (`family_meta`), `TX_CommitEnrollment`, `TX_RevokeDevice`, remove-member, role-change in one Room TX with rollback tests.
+  - **Pending**: invite/enrollment ViewModels + `FLAG_SECURE` + CameraX/ZXing scanner UI + local TLS bootstrap server/client sockets, real Keystore PoP + native Argon2id on device, joiner onboarding orchestration (vault envelope + KeyPackage + UP subscription), Recovery Kit SAF file picker & backup code UI, roster transparency version log persistence (hash chain fields partially present in `family_meta`), 4-physical-device airplane-mode enrollment tests.
+- [ ] **W4** — MLS messaging, chat features, FTS, search, outbox (core pipeline verified; feature polish & UI open):
+  - Verified on Room/Robolectric: `AppEnvelope` all 16 kinds canonical CBOR + per-kind byte caps + TEXT 64KB/16,000-char limits; `LamportClock`; `MlsMessageCoordinator` send path in one TX (`messages` + `message_fts` + `local_send_counters` + signed outer `RelayEnvelope` + `relay_envelopes` + `outbox` — matches §8.5 `TX_QueueUserMessage`); receive path Algorithm C (`stageProcessIncoming` → pre-commit membership diff via `MembershipPolicy` + inner sender/MLS leaf/roster binding checks → `MlsCommitTransaction` CAS commit → `engine.commitStaged` post-SQL); E-3001 dedup pre-check + bounded 1,024-entry auth-failure ciphertext quarantine; expired/malformed inner payloads still commit ratchet + processed hash while skipping visible insert; receipts confined to `DIRECT(S,M)` routing helper and applied only to local outgoing messages honoring `read_receipts_enabled`; delete-for-everyone tombstones restricted to original sender + FTS delete; disappearing sweep purges content + FTS rows; FTS query quoting against MATCH syntax injection; `OutboxDispatcher` (relay cache ack never deletes outbox, target ack only clears, backoff ±20% cap 2h, 3/7/14-day hard expiry → `EXPIRED_UNDELIVERED`, explicit user retry/cancel).
+  - **Pending**: voice-note Media3 recording/playback & waveform, image/file attachment pipeline & transfer chunking, `AppEnvelope` FILE_META/FILE_KEY/FILE/VAULT wire models, history backfill chunking & Paging 3 UI, self-sync settings sync, all chat Compose screens, `TX_CommitStagedMls` vault manifest & sequencer grant table hooks wired in production callers (hooks exist).
+- [ ] **W5** — Transports, relays, UnifiedPush, notifications & offline sync (wire/policy layers done; sockets/services open):
+  - Done on JVM: `RelayEnvelope` Ed25519 outer signature, 256 KB cap pre-allocation, 72h TTL clamp, sequence `originSeq`, `SequenceVector` (512B bitmap over 4,096 window) + `SequenceReconciler` bounded `wantRanges` (`floor` intersection, 128/page, 2 MB page cap), `PushTicketVerifier` replay/freshness/roster gates, `PushHttpHeaders` TTL/Urgency.
+  - **Pending**: LAN TLS 1.3 + cross-certified transport keys + certificate pinning (`E-4002`), NSD/manual/hotspot discovery, peer session framing & mutual handshake, relay cache server/storage anti-abuse quotas, UnifiedPush connector integration + ntfy setup flow + background service restrictions handling, notification channels with `PendingIntent` security (`FLAG_IMMUTABLE` etc.), emergency hotspot and USB `.svsync` bundle crypto/streaming format (§8.3.10).
+- [ ] **W6** — Networked vaults, storage manager, Media pipeline & backups (local storage primitives done; networked/sync flows open):
+  - Done on JVM: `.svblob` store + range interval merge + hash verify + partial reset + two-phase orphan GC + `blob_references` schema; Tink envelope/streaming crypto + DEK sealed intake; PDF `memfd` bridge.
+  - **Pending**: Media3 decrypting `DataSource`, image downsampling viewer, cross-device vault manifest sync & version/conflict branches, vault DEK delivery via MLS `VAULT_FILE_KEY`, full `.svbackup` container (Ed25519 header signature + Tink StreamingAead + trailer hash verify + SAF streaming restore) and storage manager UI.
+- [ ] **W7** — Calls (`:calls` process + WebRTC + DTLS binding + CallSession admission + UI): not started (pure policy tests & call admission model pending; physical calls require devices).
+- [ ] **W8** — Full `Graphite` Compose UI, Security Center, accessibility & offline help: offline plain-language Markdown assets + `THIRD_PARTY_NOTICES.md` are bundled into APK `assets/`; Compose theme/screens/ViewModels/CameraX QR flow not yet built.
+- [ ] **W9** — System verification: 145 JVM/Robolectric tests pass; host Rust tests pass; physical device test matrix, fuzz campaigns (requires `cargo-fuzz`/nightly install), performance/battery/thermal tuning and 14-day soak pending.
+- [ ] **W10** — External audit, remediation & v1.0.0 cut: local R1–R7 release pipeline script (`scripts/release_pipeline.py`), SBOM, license gate, notices and MPL source bundle implemented and passing; independent external audit, signing key custody run and release tag pending.

@@ -3,6 +3,7 @@
 //! Security-sensitive buffers are zeroized with `zeroize::Zeroizing`/`ZeroizeOnDrop`.
 //! All exported functionality is deterministic and platform-independent.
 
+pub mod kdf;
 pub mod mls;
 
 use zeroize::Zeroizing;

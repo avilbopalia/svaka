@@ -14,3 +14,4 @@ svaka-core = { path = "../svaka-core" }
 jni.workspace = true
 zeroize.workspace = true
 rand.workspace = true
+libc.workspace = true

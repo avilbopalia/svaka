@@ -1,5 +1,4 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -7,11 +6,15 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.kover)
+    alias(libs.plugins.detekt)
+    alias(libs.plugins.ktlint)
 }
 
 val skippRust = (project.findProperty("skipRust") as String?)?.equals("true", ignoreCase = true) == true
-val rustAbis = ((project.findProperty("rustAbis") as String?) ?: "arm64-v8a")
-    .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+val rustAbis =
+    ((project.findProperty("rustAbis") as String?) ?: "arm64-v8a")
+        .split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
 android {
     namespace = "com.svaka.messenger"
@@ -58,6 +61,13 @@ android {
         }
     }
 
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        warningsAsErrors = false
+        error += setOf("HardcodedText")
+        disable += setOf("GradleDependency", "OldTargetApi", "AndroidGradlePluginVersion")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -78,14 +88,15 @@ android {
     }
     packaging {
         resources {
-            excludes += setOf(
-                "/META-INF/{AL2.0,LGPL2.1}",
-                "META-INF/DEPENDENCIES",
-                "META-INF/LICENSE*",
-                "META-INF/NOTICE*",
-                "META-INF/INDEX.LIST",
-                "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
-            )
+            excludes +=
+                setOf(
+                    "/META-INF/{AL2.0,LGPL2.1}",
+                    "META-INF/DEPENDENCIES",
+                    "META-INF/LICENSE*",
+                    "META-INF/NOTICE*",
+                    "META-INF/INDEX.LIST",
+                    "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                )
         }
     }
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
@@ -101,7 +112,7 @@ configurations.configureEach {
             "org.jetbrains.kotlin:kotlin-stdlib-common:$kv",
             "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kv",
             "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kv",
-            "org.jetbrains.kotlin:kotlin-reflect:$kv"
+            "org.jetbrains.kotlin:kotlin-reflect:$kv",
         )
     }
 }
@@ -188,20 +199,20 @@ tasks.named("preBuild") {
     dependsOn(buildRustAndroid)
 }
 
-
 // Emits the resolved production runtime/compile classpath coordinates for license gating.
 tasks.register("writeRuntimeArtifacts") {
     group = "verification"
     description = "Writes resolved release classpath coordinates to build/reports/runtime-artifacts.txt."
     doLast {
-        val names = listOf("releaseRuntimeClasspath", "releaseCompileClasspath")
-            .flatMap { name ->
-                configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.map {
-                    "${it.moduleVersion.id.group}:${it.moduleVersion.id.name}:${it.moduleVersion.id.version}"
+        val names =
+            listOf("releaseRuntimeClasspath", "releaseCompileClasspath")
+                .flatMap { name ->
+                    configurations.getByName(name).resolvedConfiguration.resolvedArtifacts.map {
+                        "${it.moduleVersion.id.group}:${it.moduleVersion.id.name}:${it.moduleVersion.id.version}"
+                    }
                 }
-            }
-            .distinct()
-            .sorted()
+                .distinct()
+                .sorted()
         val out = layout.buildDirectory.file("reports/runtime-artifacts.txt").get().asFile
         out.parentFile.mkdirs()
         out.writeText(names.joinToString("\n") + "\n")
@@ -209,10 +220,32 @@ tasks.register("writeRuntimeArtifacts") {
     }
 }
 
-// Copy Python/SBOM/notice gate inputs into generated build assets when present.
+// Package offline guide and third-party notices into app assets.
+val svakaGeneratedAssets = layout.buildDirectory.dir("generated/svakaAssets")
+
 tasks.register<Copy>("bundleOfflineAssets") {
     from(rootProject.file("docs/offline")) { into("offline") }
     from(rootProject.file("THIRD_PARTY_NOTICES.md")) { into("legal") }
-    into(layout.buildDirectory.dir("generated/svakaAssets"))
-    doFirst { destinationDir.mkdirs() }
+    into(svakaGeneratedAssets)
+}
+
+android {
+    sourceSets["main"].assets.srcDir(svakaGeneratedAssets)
+}
+
+tasks.named("preBuild") {
+    dependsOn("bundleOfflineAssets")
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    source.setFrom("src/main/java", "src/test/java")
+}
+
+ktlint {
+    android.set(true)
+    filter {
+        exclude { it.file.path.contains("/build/") }
+    }
 }

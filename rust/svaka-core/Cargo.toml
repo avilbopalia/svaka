@@ -23,6 +23,7 @@ openmls_rust_crypto = "0.7.0"
 openmls_memory_storage = "0.7.0"
 openmls_basic_credential = "0.7.0"
 tls_codec = { version = "0.5", features = ["derive"] }
+argon2.workspace = true
 
 [dev-dependencies]
 proptest = "1"

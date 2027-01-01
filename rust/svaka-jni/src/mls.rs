@@ -173,7 +173,7 @@ fn dispatch(handle: u64, opcode: u32, args: &[u8]) -> Vec<u8> {
     macro_rules! req {
         ($e:expr) => { match $e { Ok(v) => v, Err(e) => return status_err(4001, e) } };
     }
-    let result = match opcode {
+    match opcode {
         3 => { // GENERATE_KEY_PACKAGES
             let count = req!(r.u32()) as usize;
             if !r.done() { return status_err(4001, "trailing request bytes"); }
@@ -265,8 +265,7 @@ fn dispatch(handle: u64, opcode: u32, args: &[u8]) -> Vec<u8> {
             match client.export_state() { Ok(b) => encode_bytes(&b), Err(e) => map_err(e) }
         }
         _ => status_err(4001, "unknown opcode"),
-    };
-    result
+    }
 }
 
 fn guarded_dispatch(handle: u64, opcode: u32, args: &[u8]) -> Vec<u8> {

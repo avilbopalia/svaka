@@ -20,3 +20,7 @@
 # Tink optional XWing HPKE path references Android 16+ framework classes.
 -dontwarn android.crypto.hpke.**
 -dontwarn org.conscrypt.**
+
+# Native MLS JNI boundary (raw external methods are private on this class).
+-keep class com.svaka.messenger.nativebridge.NativeMlsJni { *; }
+-keep class com.svaka.messenger.nativebridge.MlsBridgeException { *; }

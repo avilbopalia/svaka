@@ -26,18 +26,10 @@ const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_KEY_PACKAGES: usize = 64;
 
 /// Provider wrapper exposing the in-memory KV map for staging and snapshots.
+#[derive(Default)]
 pub struct SvakaProvider {
     crypto: RustCrypto,
     storage: MemoryStorage,
-}
-
-impl Default for SvakaProvider {
-    fn default() -> Self {
-        Self {
-            crypto: RustCrypto::default(),
-            storage: MemoryStorage::default(),
-        }
-    }
 }
 
 impl SvakaProvider {
@@ -221,9 +213,12 @@ impl MlsClient {
         next_track: GroupTrack,
     ) -> Result<StagedOutcome, CoreError> {
         let base_map = self.provider.map();
-        let payload = encode_delta(&base_map, &working_map, &outcome.group_id);
-        if payload.len() > MAX_STATE_BYTES {
-            return Err(CoreError::InvalidInput("MLS state delta exceeds 4 MiB"));
+        // Persist the full canonical KV snapshot. A 40-leaf snapshot is ~50 KiB and makes
+        // cold-start recovery independent of any earlier process-local map or delta chain.
+        let _ = &base_map;
+        let payload = encode_full(&working_map);
+        if payload.is_empty() || payload.len() > MAX_STATE_BYTES {
+            return Err(CoreError::InvalidInput("MLS state snapshot is empty or exceeds 4 MiB"));
         }
         let mut token = 0u64;
         while token == 0 || self.pending.contains_key(&token) {
@@ -235,6 +230,7 @@ impl MlsClient {
         outcome.base_storage_version = base_version;
         outcome.next_storage_version = base_version + 1;
         outcome.group_id = group_id.clone();
+        outcome.state_payload = payload;
         self.pending.insert(
             token,
             Pending {
@@ -578,7 +574,6 @@ impl MlsClient {
         let mut decoded = Vec::new();
         let mut artifacts = Vec::new();
         let mut track = GroupTrack { storage_version: base_version + 1, ..self.track(group_id) };
-        let mut new_group = false;
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
                 let plaintext = app.into_bytes();
@@ -607,17 +602,14 @@ impl MlsClient {
                 track.last_commit_seq += 1;
                 track.last_commit_hash = ciphertext_hash;
             }
-            ProcessedMessageContent::OwnPendingCommit => {
+            ProcessedMessageContent::OwnPendingCommit if group.pending_commit().is_some() => {
                 // Echo of our own commit: merge local pending commit exactly once.
-                if group.pending_commit().is_some() {
-                    group
-                        .merge_pending_commit(&work)
-                        .map_err(|_| CoreError::InvalidInput("own pending merge failed"))?;
-                }
+                group
+                    .merge_pending_commit(&work)
+                    .map_err(|_| CoreError::InvalidInput("own pending merge failed"))?;
             }
             _ => {}
         }
-        let _ = &mut new_group;
         let after = Self::leaf_device_ids(&group);
         let outcome = StagedOutcome {
             conversation_id: conversation_id.to_vec(),
@@ -832,25 +824,11 @@ fn put_map(out: &mut Vec<u8>, map: &BTreeMap<Vec<u8>, Vec<u8>>) {
     }
 }
 
-fn encode_delta(
-    base: &BTreeMap<Vec<u8>, Vec<u8>>,
-    next: &BTreeMap<Vec<u8>, Vec<u8>>,
-    _group_id: &[u8],
-) -> Vec<u8> {
-    let upserts: Vec<_> = next.iter().filter(|(k, v)| base.get(*k) != Some(*v)).collect();
-    let removals: Vec<_> = base.keys().filter(|k| !next.contains_key(*k)).collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(b"SVKD");
+fn encode_full(map: &BTreeMap<Vec<u8>, Vec<u8>>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64 + map.len() * 64);
+    out.extend_from_slice(b"SVK1");
     out.push(1);
-    put_u32(&mut out, upserts.len() as u32);
-    for (k, v) in upserts {
-        put_bytes(&mut out, k);
-        put_bytes(&mut out, v);
-    }
-    put_u32(&mut out, removals.len() as u32);
-    for k in removals {
-        put_bytes(&mut out, k);
-    }
+    put_map(&mut out, map);
     out
 }
 
@@ -961,7 +939,7 @@ mod tests {
         g.to_vec()
     }
 
-    fn find_artifact<'a>(o: &'a StagedOutcome, kind: ArtifactKind) -> &'a [u8] {
+    fn find_artifact(o: &StagedOutcome, kind: ArtifactKind) -> &[u8] {
         &o.artifacts.iter().find(|a| a.kind == kind).expect("artifact").wire_bytes
     }
 
@@ -1056,8 +1034,8 @@ mod tests {
         let conv = b"conv-forty";
         let mut clients: Vec<MlsClient> = (1..=40).map(|i| MlsClient::new(&dev(i), None).unwrap()).collect();
         let mut kps = Vec::new();
-        for i in 1..40 {
-            let (batch, _last) = clients[i].generate_key_packages(1).unwrap();
+        for c in clients.iter().skip(1) {
+            let (batch, _last) = c.generate_key_packages(1).unwrap();
             kps.push(batch[0].clone());
         }
         let create = clients[0].stage_create_group(&gid(2), conv).unwrap();
@@ -1104,6 +1082,116 @@ mod tests {
         let auth2 = clients[2].current_group_authenticator(&gid(2)).unwrap();
         assert_eq!(auth0, auth2);
         assert_eq!(auth0.len(), 32);
+    }
+
+
+    fn percentile(sorted: &[u128], p: f64) -> u128 {
+        if sorted.is_empty() { return 0; }
+        let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+        sorted[idx]
+    }
+
+    #[test]
+    fn proof_a_metrics_2_leaf_and_40_leaf() {
+        use std::time::Instant;
+        let conv = b"proof-a";
+        // Two-leaf lifecycle: record state payload sizes.
+        let mut a = MlsClient::new(&dev(1), None).unwrap();
+        let mut b = MlsClient::new(&dev(2), None).unwrap();
+        let (bkp, _) = b.generate_key_packages(1).unwrap();
+        let create = a.stage_create_group(&gid(7), conv).unwrap();
+        let create_len = create.state_payload.len();
+        a.commit_staged(create.token).unwrap();
+        let add = a.stage_add_members(&gid(7), &[bkp[0].clone()], conv).unwrap();
+        let add_len = add.state_payload.len();
+        let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
+        let commit_wire = find_artifact(&add, ArtifactKind::Commit).to_vec();
+        a.commit_staged(add.token).unwrap();
+        let join_len = {
+            let j = b.stage_join_from_welcome(&welcome, conv).unwrap();
+            let l = j.state_payload.len();
+            b.commit_staged(j.token).unwrap();
+            l
+        };
+        let mut app_lens = Vec::new();
+        let mut lat = Vec::new();
+        for i in 0..200u32 {
+            let msg = format!("proof-a message {i}");
+            let t0 = Instant::now();
+            let out = a.stage_outgoing_application(&gid(7), msg.as_bytes(), conv).unwrap();
+            app_lens.push(out.state_payload.len());
+            let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
+            a.commit_staged(out.token).unwrap();
+            lat.push(t0.elapsed().as_nanos());
+            let inc = b.stage_process_incoming(&gid(7), &wire, conv).unwrap();
+            assert_eq!(inc.decoded[0].plaintext, msg.as_bytes());
+            b.commit_staged(inc.token).unwrap();
+        }
+        lat.sort_unstable();
+        println!(
+            "PROOF_A_2LEAF create_payload={} add_payload={} join_payload={} app_payload_min={} app_payload_max={} app_write_p50_us={:.1} app_write_p95_us={:.1} app_write_max_us={:.1}",
+            create_len, add_len, join_len,
+            app_lens.iter().min().unwrap(), app_lens.iter().max().unwrap(),
+            percentile(&lat, 0.50) as f64 / 1000.0,
+            percentile(&lat, 0.95) as f64 / 1000.0,
+            percentile(&lat, 1.0) as f64 / 1000.0,
+        );
+
+        // 40-leaf group: snapshot size, delta sizes, and per-op write latency.
+        let mut clients: Vec<MlsClient> = (1u8..=40).map(|i| MlsClient::new(&dev(i.wrapping_add(10)), None).unwrap()).collect();
+        let mut kps = Vec::new();
+        for c in clients.iter().skip(1) {
+            let (batch, _) = c.generate_key_packages(1).unwrap();
+            kps.push(batch[0].clone());
+        }
+        let create = clients[0].stage_create_group(&gid(8), conv).unwrap();
+        let c_create_len = create.state_payload.len();
+        clients[0].commit_staged(create.token).unwrap();
+        let add = clients[0].stage_add_members(&gid(8), &kps, conv).unwrap();
+        let add_len40 = add.state_payload.len();
+        let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
+        let commit_len40 = find_artifact(&add, ArtifactKind::Commit).len();
+        clients[0].commit_staged(add.token).unwrap();
+        let mut join_lens = Vec::new();
+        for c in clients.iter_mut().skip(1) {
+            let j = c.stage_join_from_welcome(&welcome, conv).unwrap();
+            join_lens.push(j.state_payload.len());
+            c.commit_staged(j.token).unwrap();
+        }
+        let snapshot_len = clients[0].export_state().unwrap().len();
+        let mut app_lens40 = Vec::new();
+        let mut lat40 = Vec::new();
+        let mut ratchet_ok = 0usize;
+        for i in 0..200u32 {
+            let msg = format!("forty-leaf message {i} with a realistic payload of about one hundred bytes {}", "x".repeat(32));
+            let t0 = Instant::now();
+            let out = clients[0].stage_outgoing_application(&gid(8), msg.as_bytes(), conv).unwrap();
+            app_lens40.push(out.state_payload.len());
+            let wire = find_artifact(&out, ArtifactKind::Application).to_vec();
+            clients[0].commit_staged(out.token).unwrap();
+            lat40.push(t0.elapsed().as_nanos());
+            // Decrypt on the farthest leaf to exercise the widest tree path.
+            let inc = clients[39].stage_process_incoming(&gid(8), &wire, conv).unwrap();
+            assert_eq!(inc.decoded[0].plaintext, msg.as_bytes());
+            clients[39].commit_staged(inc.token).unwrap();
+            ratchet_ok += 1;
+        }
+        lat40.sort_unstable();
+        join_lens.sort_unstable();
+        println!(
+            "PROOF_A_40LEAF create_payload={} add_payload={} join_payload_min={} join_payload_p50={} join_payload_max={} welcome_bytes={} commit_bytes={} full_snapshot_bytes={} app_snapshot_min={} app_snapshot_p50={} app_snapshot_max={} app_write_p50_ms={:.2} app_write_p95_ms={:.2} app_write_max_ms={:.2} deliveries={}",
+            c_create_len, add_len40,
+            join_lens.first().unwrap(), percentile(&join_lens.iter().map(|x| *x as u128).collect::<Vec<_>>(), 0.5), join_lens.last().unwrap(),
+            welcome.len(), commit_len40, snapshot_len,
+            app_lens40.iter().min().unwrap(),
+            percentile(&app_lens40.iter().map(|x| *x as u128).collect::<Vec<_>>(), 0.5),
+            app_lens40.iter().max().unwrap(),
+            percentile(&lat40, 0.50) as f64 / 1_000_000.0,
+            percentile(&lat40, 0.95) as f64 / 1_000_000.0,
+            percentile(&lat40, 1.0) as f64 / 1_000_000.0,
+            ratchet_ok,
+        );
+        let _ = commit_wire;
     }
 
     #[test]

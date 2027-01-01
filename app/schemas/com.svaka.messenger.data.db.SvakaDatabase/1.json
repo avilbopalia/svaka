@@ -1,0 +1,1892 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "000dab573dc8bfe5beb0c82d3620ee15",
+    "entities": [
+      {
+        "tableName": "conversations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversation_id` BLOB NOT NULL, `kind` INTEGER NOT NULL, `member_a` BLOB, `member_b` BLOB, `self_sync_owner` BLOB, `family_group` INTEGER NOT NULL, `read_receipts_enabled` INTEGER NOT NULL, `typing_enabled` INTEGER NOT NULL, `disappearing_sec` INTEGER NOT NULL, `notif_privacy` INTEGER NOT NULL, `muted` INTEGER NOT NULL, `group_descriptor` BLOB NOT NULL, PRIMARY KEY(`conversation_id`))",
+        "fields": [
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "memberA",
+            "columnName": "member_a",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "memberB",
+            "columnName": "member_b",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "selfSyncOwner",
+            "columnName": "self_sync_owner",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "familyGroup",
+            "columnName": "family_group",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "readReceiptsEnabled",
+            "columnName": "read_receipts_enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "typingEnabled",
+            "columnName": "typing_enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "disappearingSec",
+            "columnName": "disappearing_sec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notifPrivacy",
+            "columnName": "notif_privacy",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "muted",
+            "columnName": "muted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupDescriptor",
+            "columnName": "group_descriptor",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "conversation_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_conv_direct_pair",
+            "unique": true,
+            "columnNames": [
+              "member_a",
+              "member_b"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `idx_conv_direct_pair` ON `${TABLE_NAME}` (`member_a`, `member_b`)"
+          },
+          {
+            "name": "idx_conv_self_sync",
+            "unique": true,
+            "columnNames": [
+              "self_sync_owner"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `idx_conv_self_sync` ON `${TABLE_NAME}` (`self_sync_owner`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "group_states",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` BLOB NOT NULL, `conversation_id` BLOB NOT NULL, `storage_version` INTEGER NOT NULL, `epoch` INTEGER NOT NULL, `last_commit_seq` INTEGER NOT NULL, `last_commit_hash` BLOB NOT NULL, `sequencer_term` INTEGER NOT NULL, `state_encoding` INTEGER NOT NULL, `state_payload` BLOB NOT NULL, PRIMARY KEY(`group_id`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`conversation_id`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "storageVersion",
+            "columnName": "storage_version",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epoch",
+            "columnName": "epoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastCommitSeq",
+            "columnName": "last_commit_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastCommitHash",
+            "columnName": "last_commit_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequencerTerm",
+            "columnName": "sequencer_term",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stateEncoding",
+            "columnName": "state_encoding",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statePayload",
+            "columnName": "state_payload",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "group_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_group_states_conversation_id",
+            "unique": true,
+            "columnNames": [
+              "conversation_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_group_states_conversation_id` ON `${TABLE_NAME}` (`conversation_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "conversations",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "conversation_id"
+            ],
+            "referencedColumns": [
+              "conversation_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "commit_log",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` BLOB NOT NULL, `commit_seq` INTEGER NOT NULL, `epoch_from` INTEGER NOT NULL, `previous_commit_hash` BLOB NOT NULL, `commit_hash` BLOB NOT NULL, `sequencer_term` INTEGER NOT NULL, `envelope_bytes` BLOB NOT NULL, PRIMARY KEY(`group_id`, `commit_seq`), FOREIGN KEY(`group_id`) REFERENCES `group_states`(`group_id`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commitSeq",
+            "columnName": "commit_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epochFrom",
+            "columnName": "epoch_from",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previousCommitHash",
+            "columnName": "previous_commit_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "commitHash",
+            "columnName": "commit_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequencerTerm",
+            "columnName": "sequencer_term",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "envelopeBytes",
+            "columnName": "envelope_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "group_id",
+            "commit_seq"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_commit_log_group_id_commit_hash",
+            "unique": true,
+            "columnNames": [
+              "group_id",
+              "commit_hash"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_commit_log_group_id_commit_hash` ON `${TABLE_NAME}` (`group_id`, `commit_hash`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "group_states",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "group_id"
+            ],
+            "referencedColumns": [
+              "group_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "processed_mls_ciphertext_hashes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`cipher_hash` BLOB NOT NULL, `group_id` BLOB NOT NULL, `processed_at_ms` INTEGER NOT NULL, PRIMARY KEY(`cipher_hash`))",
+        "fields": [
+          {
+            "fieldPath": "cipherHash",
+            "columnName": "cipher_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processedAtMs",
+            "columnName": "processed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "cipher_hash"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`outbox_id` BLOB NOT NULL, `target_delivery_key` BLOB NOT NULL, `target_group_id` BLOB NOT NULL, `target_kind` INTEGER NOT NULL, `target_device_id` BLOB, `outer_envelope_bytes` BLOB NOT NULL, `attempts` INTEGER NOT NULL, `next_attempt_at_ms` INTEGER NOT NULL, `last_error_code` INTEGER, `created_at_ms` INTEGER NOT NULL, `acked_at_ms` INTEGER, `cancelled` INTEGER NOT NULL, PRIMARY KEY(`outbox_id`))",
+        "fields": [
+          {
+            "fieldPath": "outboxId",
+            "columnName": "outbox_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetDeliveryKey",
+            "columnName": "target_delivery_key",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetGroupId",
+            "columnName": "target_group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetKind",
+            "columnName": "target_kind",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetDeviceId",
+            "columnName": "target_device_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "outerEnvelopeBytes",
+            "columnName": "outer_envelope_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAtMs",
+            "columnName": "next_attempt_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastErrorCode",
+            "columnName": "last_error_code",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackedAtMs",
+            "columnName": "acked_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "cancelled",
+            "columnName": "cancelled",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "outbox_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_outbox_pending",
+            "unique": false,
+            "columnNames": [
+              "cancelled",
+              "acked_at_ms",
+              "next_attempt_at_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_outbox_pending` ON `${TABLE_NAME}` (`cancelled`, `acked_at_ms`, `next_attempt_at_ms`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "family_meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`family_id` BLOB NOT NULL, `genesis_hash` BLOB NOT NULL, `genesis_cbor` BLOB NOT NULL, `roster_version` INTEGER NOT NULL, `current_roster_hash` BLOB NOT NULL, PRIMARY KEY(`family_id`))",
+        "fields": [
+          {
+            "fieldPath": "familyId",
+            "columnName": "family_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "genesisHash",
+            "columnName": "genesis_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "genesisCbor",
+            "columnName": "genesis_cbor",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rosterVersion",
+            "columnName": "roster_version",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currentRosterHash",
+            "columnName": "current_roster_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "family_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "members",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`member_id` BLOB NOT NULL, `role` INTEGER NOT NULL, `status` INTEGER NOT NULL, `display_name` TEXT NOT NULL, `avatar_blob_id` TEXT, `profile_delegation` BLOB NOT NULL, `removed_at_ms` INTEGER, PRIMARY KEY(`member_id`))",
+        "fields": [
+          {
+            "fieldPath": "memberId",
+            "columnName": "member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "display_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarBlobId",
+            "columnName": "avatar_blob_id",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "profileDelegation",
+            "columnName": "profile_delegation",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "removedAtMs",
+            "columnName": "removed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "member_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "devices",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`device_id` BLOB NOT NULL, `member_id` BLOB NOT NULL, `keystore_pubkey_sec1` BLOB NOT NULL, `transport_pubkey` BLOB NOT NULL, `transport_key_cert` BLOB NOT NULL, `security_level` INTEGER NOT NULL, `boot_state` INTEGER NOT NULL, `attested_at_ms` INTEGER NOT NULL, `crl_checked_at_ms` INTEGER NOT NULL, `status` INTEGER NOT NULL, `revoked_at_ms` INTEGER, `last_contact_ms` INTEGER NOT NULL, PRIMARY KEY(`device_id`), FOREIGN KEY(`member_id`) REFERENCES `members`(`member_id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        "fields": [
+          {
+            "fieldPath": "deviceId",
+            "columnName": "device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "memberId",
+            "columnName": "member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "keystorePubkeySec1",
+            "columnName": "keystore_pubkey_sec1",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transportPubkey",
+            "columnName": "transport_pubkey",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transportKeyCert",
+            "columnName": "transport_key_cert",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "securityLevel",
+            "columnName": "security_level",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bootState",
+            "columnName": "boot_state",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attestedAtMs",
+            "columnName": "attested_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "crlCheckedAtMs",
+            "columnName": "crl_checked_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "revokedAtMs",
+            "columnName": "revoked_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "lastContactMs",
+            "columnName": "last_contact_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "device_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_devices_member",
+            "unique": false,
+            "columnNames": [
+              "member_id",
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_devices_member` ON `${TABLE_NAME}` (`member_id`, `status`)"
+          },
+          {
+            "name": "index_devices_keystore_pubkey_sec1",
+            "unique": true,
+            "columnNames": [
+              "keystore_pubkey_sec1"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_devices_keystore_pubkey_sec1` ON `${TABLE_NAME}` (`keystore_pubkey_sec1`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "members",
+            "onDelete": "RESTRICT",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "member_id"
+            ],
+            "referencedColumns": [
+              "member_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "push_targets",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`device_id` BLOB NOT NULL, `endpoint_url` TEXT NOT NULL, `p256dh_pub` BLOB NOT NULL, `auth_secret` BLOB NOT NULL, `vapid_pubkey` BLOB, `updated_at_ms` INTEGER NOT NULL, PRIMARY KEY(`device_id`), FOREIGN KEY(`device_id`) REFERENCES `devices`(`device_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "deviceId",
+            "columnName": "device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endpointUrl",
+            "columnName": "endpoint_url",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "p256dhPub",
+            "columnName": "p256dh_pub",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authSecret",
+            "columnName": "auth_secret",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vapidPubkey",
+            "columnName": "vapid_pubkey",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "device_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "devices",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "device_id"
+            ],
+            "referencedColumns": [
+              "device_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "invite_nonces",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`invite_id` BLOB NOT NULL, `state` INTEGER NOT NULL, `mode` INTEGER NOT NULL, `target_member_id` BLOB, `role` INTEGER NOT NULL, `expiry_unix_sec` INTEGER NOT NULL, `secret_enc` BLOB NOT NULL, `bootstrap_priv_key_pkcs8_enc` BLOB NOT NULL, `bound_joiner_pubkey` BLOB, `created_at_ms` INTEGER NOT NULL, `terminal_at_ms` INTEGER, PRIMARY KEY(`invite_id`))",
+        "fields": [
+          {
+            "fieldPath": "inviteId",
+            "columnName": "invite_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetMemberId",
+            "columnName": "target_member_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiryUnixSec",
+            "columnName": "expiry_unix_sec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "secretEnc",
+            "columnName": "secret_enc",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bootstrapPrivKeyPkcs8Enc",
+            "columnName": "bootstrap_priv_key_pkcs8_enc",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "boundJoinerPubkey",
+            "columnName": "bound_joiner_pubkey",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "terminalAtMs",
+            "columnName": "terminal_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "invite_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_invite_state_expiry",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "expiry_unix_sec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_invite_state_expiry` ON `${TABLE_NAME}` (`state`, `expiry_unix_sec`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "safety_verifications",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`member_id` BLOB NOT NULL, `pubkeys_set_hash` BLOB NOT NULL, `verified_at_ms` INTEGER NOT NULL, PRIMARY KEY(`member_id`, `pubkeys_set_hash`))",
+        "fields": [
+          {
+            "fieldPath": "memberId",
+            "columnName": "member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pubkeysSetHash",
+            "columnName": "pubkeys_set_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verifiedAtMs",
+            "columnName": "verified_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "member_id",
+            "pubkeys_set_hash"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "security_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`event_id` BLOB NOT NULL, `occurred_at_ms` INTEGER NOT NULL, `event_type` INTEGER NOT NULL, `actor_device_id` BLOB, `subject_id` BLOB, `event_cbor` BLOB NOT NULL, `acknowledged_at_ms` INTEGER, PRIMARY KEY(`event_id`))",
+        "fields": [
+          {
+            "fieldPath": "eventId",
+            "columnName": "event_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "occurredAtMs",
+            "columnName": "occurred_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventType",
+            "columnName": "event_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "actorDeviceId",
+            "columnName": "actor_device_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "subjectId",
+            "columnName": "subject_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "eventCbor",
+            "columnName": "event_cbor",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "acknowledgedAtMs",
+            "columnName": "acknowledged_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "event_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "sequencer_grants",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_id` BLOB NOT NULL, `term` INTEGER NOT NULL, `grant_cbor` BLOB NOT NULL, `signatures_blob` BLOB NOT NULL, PRIMARY KEY(`group_id`, `term`))",
+        "fields": [
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "term",
+            "columnName": "term",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "grantCbor",
+            "columnName": "grant_cbor",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signaturesBlob",
+            "columnName": "signatures_blob",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "group_id",
+            "term"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "available_key_packages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key_package_hash` BLOB NOT NULL, `target_device_id` BLOB NOT NULL, `member_id` BLOB NOT NULL, `wrapper_bytes` BLOB NOT NULL, `expires_at_sec` INTEGER NOT NULL, `batch_id` BLOB NOT NULL, PRIMARY KEY(`key_package_hash`))",
+        "fields": [
+          {
+            "fieldPath": "keyPackageHash",
+            "columnName": "key_package_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetDeviceId",
+            "columnName": "target_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "memberId",
+            "columnName": "member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrapperBytes",
+            "columnName": "wrapper_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAtSec",
+            "columnName": "expires_at_sec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "batchId",
+            "columnName": "batch_id",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key_package_hash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_kp_pool_expiry",
+            "unique": false,
+            "columnNames": [
+              "target_device_id",
+              "expires_at_sec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_kp_pool_expiry` ON `${TABLE_NAME}` (`target_device_id`, `expires_at_sec`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "issued_key_package_log",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`key_package_hash` BLOB NOT NULL, `used_in_commit_hash` BLOB, `issued_at_ms` INTEGER NOT NULL, PRIMARY KEY(`key_package_hash`))",
+        "fields": [
+          {
+            "fieldPath": "keyPackageHash",
+            "columnName": "key_package_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "usedInCommitHash",
+            "columnName": "used_in_commit_hash",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "issuedAtMs",
+            "columnName": "issued_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "key_package_hash"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "local_send_counters",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_tag` BLOB NOT NULL, `group_id` BLOB NOT NULL, `last_origin_seq` INTEGER NOT NULL, `valid_from_epoch` INTEGER NOT NULL, `valid_until_epoch` INTEGER, PRIMARY KEY(`group_tag`))",
+        "fields": [
+          {
+            "fieldPath": "groupTag",
+            "columnName": "group_tag",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastOriginSeq",
+            "columnName": "last_origin_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validFromEpoch",
+            "columnName": "valid_from_epoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "validUntilEpoch",
+            "columnName": "valid_until_epoch",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "group_tag"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_local_send_group",
+            "unique": false,
+            "columnNames": [
+              "group_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_local_send_group` ON `${TABLE_NAME}` (`group_id`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "origin_seq_floors",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`group_tag` BLOB NOT NULL, `origin_device_id` BLOB NOT NULL, `first_available_seq` INTEGER NOT NULL, `updated_at_ms` INTEGER NOT NULL, PRIMARY KEY(`group_tag`, `origin_device_id`))",
+        "fields": [
+          {
+            "fieldPath": "groupTag",
+            "columnName": "group_tag",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originDeviceId",
+            "columnName": "origin_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstAvailableSeq",
+            "columnName": "first_available_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updated_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "group_tag",
+            "origin_device_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "relay_envelopes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`envelope_hash` BLOB NOT NULL, `group_tag` BLOB NOT NULL, `origin_device_id` BLOB NOT NULL, `origin_seq` INTEGER NOT NULL, `expiry_unix_sec` INTEGER NOT NULL, `cached_at_ms` INTEGER NOT NULL, `outer_wire_bytes` BLOB NOT NULL, `is_relay_copy` INTEGER NOT NULL, `acked` INTEGER NOT NULL, PRIMARY KEY(`envelope_hash`))",
+        "fields": [
+          {
+            "fieldPath": "envelopeHash",
+            "columnName": "envelope_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupTag",
+            "columnName": "group_tag",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originDeviceId",
+            "columnName": "origin_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originSeq",
+            "columnName": "origin_seq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiryUnixSec",
+            "columnName": "expiry_unix_sec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cachedAtMs",
+            "columnName": "cached_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outerWireBytes",
+            "columnName": "outer_wire_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRelayCopy",
+            "columnName": "is_relay_copy",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "acked",
+            "columnName": "acked",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "envelope_hash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_relay_unique",
+            "unique": true,
+            "columnNames": [
+              "group_tag",
+              "origin_device_id",
+              "origin_seq"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `idx_relay_unique` ON `${TABLE_NAME}` (`group_tag`, `origin_device_id`, `origin_seq`)"
+          },
+          {
+            "name": "idx_relay_expiry",
+            "unique": false,
+            "columnNames": [
+              "is_relay_copy",
+              "expiry_unix_sec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_relay_expiry` ON `${TABLE_NAME}` (`is_relay_copy`, `expiry_unix_sec`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "seen_push_tickets",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ticket_id` BLOB NOT NULL, `processed_at_ms` INTEGER NOT NULL, PRIMARY KEY(`ticket_id`))",
+        "fields": [
+          {
+            "fieldPath": "ticketId",
+            "columnName": "ticket_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "processedAtMs",
+            "columnName": "processed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ticket_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_seen_push_gc",
+            "unique": false,
+            "columnNames": [
+              "processed_at_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_seen_push_gc` ON `${TABLE_NAME}` (`processed_at_ms`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "call_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`call_session_id` BLOB NOT NULL, `peer_member_id` BLOB, `mode` INTEGER NOT NULL, `direction` INTEGER NOT NULL, `started_at_ms` INTEGER NOT NULL, `duration_ms` INTEGER NOT NULL, `relay_used` INTEGER NOT NULL, PRIMARY KEY(`call_session_id`))",
+        "fields": [
+          {
+            "fieldPath": "callSessionId",
+            "columnName": "call_session_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "peerMemberId",
+            "columnName": "peer_member_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "direction",
+            "columnName": "direction",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAtMs",
+            "columnName": "started_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "duration_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relayUsed",
+            "columnName": "relay_used",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "call_session_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`msg_id` BLOB NOT NULL, `conversation_id` BLOB NOT NULL, `sender_device_id` BLOB NOT NULL, `sender_member_id` BLOB NOT NULL, `lamport` INTEGER NOT NULL, `local_received_at_ms` INTEGER NOT NULL, `reply_to_msg_id` BLOB, `expires_at_ms` INTEGER, `kind` INTEGER NOT NULL, `text_body` TEXT, `payload_cbor` BLOB, `delivery_state` INTEGER NOT NULL, `is_outgoing` INTEGER NOT NULL, `deleted_marker` INTEGER NOT NULL, PRIMARY KEY(`msg_id`), FOREIGN KEY(`conversation_id`) REFERENCES `conversations`(`conversation_id`) ON UPDATE NO ACTION ON DELETE NO ACTION )",
+        "fields": [
+          {
+            "fieldPath": "msgId",
+            "columnName": "msg_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conversationId",
+            "columnName": "conversation_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderDeviceId",
+            "columnName": "sender_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "senderMemberId",
+            "columnName": "sender_member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lamport",
+            "columnName": "lamport",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localReceivedAtMs",
+            "columnName": "local_received_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "replyToMsgId",
+            "columnName": "reply_to_msg_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "expiresAtMs",
+            "columnName": "expires_at_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textBody",
+            "columnName": "text_body",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "payloadCbor",
+            "columnName": "payload_cbor",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "deliveryState",
+            "columnName": "delivery_state",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isOutgoing",
+            "columnName": "is_outgoing",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedMarker",
+            "columnName": "deleted_marker",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "msg_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_messages_conv_time",
+            "unique": false,
+            "columnNames": [
+              "conversation_id",
+              "lamport",
+              "local_received_at_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_messages_conv_time` ON `${TABLE_NAME}` (`conversation_id`, `lamport`, `local_received_at_ms`)"
+          },
+          {
+            "name": "idx_messages_expiry",
+            "unique": false,
+            "columnNames": [
+              "expires_at_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_messages_expiry` ON `${TABLE_NAME}` (`expires_at_ms`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "conversations",
+            "onDelete": "NO ACTION",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "conversation_id"
+            ],
+            "referencedColumns": [
+              "conversation_id"
+            ]
+          }
+        ]
+      },
+      {
+        "ftsVersion": "FTS4",
+        "ftsOptions": {
+          "tokenizer": "simple",
+          "tokenizerArgs": [],
+          "contentTable": "",
+          "languageIdColumnName": "",
+          "matchInfo": "FTS4",
+          "notIndexedColumns": [],
+          "prefixSizes": [],
+          "preferredOrder": "ASC"
+        },
+        "contentSyncTriggers": [],
+        "tableName": "message_fts",
+        "createSql": "CREATE VIRTUAL TABLE IF NOT EXISTS `${TABLE_NAME}` USING FTS4(`msg_id_hex` TEXT NOT NULL, `text_body` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "msgIdHex",
+            "columnName": "msg_id_hex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textBody",
+            "columnName": "text_body",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "rowid"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "message_receipts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`msg_id` BLOB NOT NULL, `recipient_device_id` BLOB NOT NULL, `recipient_member_id` BLOB NOT NULL, `receipt_type` INTEGER NOT NULL, `received_at_ms` INTEGER NOT NULL, PRIMARY KEY(`msg_id`, `recipient_device_id`, `receipt_type`), FOREIGN KEY(`msg_id`) REFERENCES `messages`(`msg_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "msgId",
+            "columnName": "msg_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientDeviceId",
+            "columnName": "recipient_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientMemberId",
+            "columnName": "recipient_member_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receiptType",
+            "columnName": "receipt_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedAtMs",
+            "columnName": "received_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "msg_id",
+            "recipient_device_id",
+            "receipt_type"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "messages",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "msg_id"
+            ],
+            "referencedColumns": [
+              "msg_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "blobs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`blob_id` TEXT NOT NULL, `cipher_sha256` BLOB NOT NULL, `size_bytes` INTEGER NOT NULL, `committed_at_ms` INTEGER NOT NULL, PRIMARY KEY(`blob_id`))",
+        "fields": [
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cipherSha256",
+            "columnName": "cipher_sha256",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "committedAtMs",
+            "columnName": "committed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "blob_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_blobs_cipher_sha256",
+            "unique": true,
+            "columnNames": [
+              "cipher_sha256"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_blobs_cipher_sha256` ON `${TABLE_NAME}` (`cipher_sha256`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "partial_blobs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`blob_id` TEXT NOT NULL, `expected_cipher_sha256` BLOB NOT NULL, `expected_cipher_size` INTEGER NOT NULL, `temp_file_name` TEXT NOT NULL, `last_active_ms` INTEGER NOT NULL, PRIMARY KEY(`blob_id`))",
+        "fields": [
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expectedCipherSha256",
+            "columnName": "expected_cipher_sha256",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expectedCipherSize",
+            "columnName": "expected_cipher_size",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tempFileName",
+            "columnName": "temp_file_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActiveMs",
+            "columnName": "last_active_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "blob_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "partial_blob_intervals",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`blob_id` TEXT NOT NULL, `start_offset` INTEGER NOT NULL, `end_offset_exclusive` INTEGER NOT NULL, PRIMARY KEY(`blob_id`, `start_offset`, `end_offset_exclusive`), FOREIGN KEY(`blob_id`) REFERENCES `partial_blobs`(`blob_id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startOffset",
+            "columnName": "start_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endOffsetExclusive",
+            "columnName": "end_offset_exclusive",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "blob_id",
+            "start_offset",
+            "end_offset_exclusive"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": [
+          {
+            "table": "partial_blobs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "blob_id"
+            ],
+            "referencedColumns": [
+              "blob_id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "vault_manifests",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`file_version_id` BLOB NOT NULL, `file_id` BLOB NOT NULL, `scope_type` INTEGER NOT NULL, `scope_owner_member_id` BLOB, `parent_version_hash` BLOB, `folder_path` TEXT NOT NULL, `filename` TEXT NOT NULL, `mime_type` TEXT NOT NULL, `plain_size_bytes` INTEGER NOT NULL, `cipher_size_bytes` INTEGER NOT NULL, `cipher_sha256` BLOB NOT NULL, `blob_id` TEXT NOT NULL, `writer_device_id` BLOB NOT NULL, `created_at_ms` INTEGER NOT NULL, `tombstone` INTEGER NOT NULL, `purge_after_ms` INTEGER, `manifest_cbor` BLOB NOT NULL, `manifest_hash` BLOB NOT NULL, PRIMARY KEY(`file_version_id`))",
+        "fields": [
+          {
+            "fieldPath": "fileVersionId",
+            "columnName": "file_version_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileId",
+            "columnName": "file_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeType",
+            "columnName": "scope_type",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scopeOwnerMemberId",
+            "columnName": "scope_owner_member_id",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "parentVersionHash",
+            "columnName": "parent_version_hash",
+            "affinity": "BLOB",
+            "notNull": false
+          },
+          {
+            "fieldPath": "folderPath",
+            "columnName": "folder_path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filename",
+            "columnName": "filename",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mime_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "plainSizeBytes",
+            "columnName": "plain_size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cipherSizeBytes",
+            "columnName": "cipher_size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cipherSha256",
+            "columnName": "cipher_sha256",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "writerDeviceId",
+            "columnName": "writer_device_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tombstone",
+            "columnName": "tombstone",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "purgeAfterMs",
+            "columnName": "purge_after_ms",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "manifestCbor",
+            "columnName": "manifest_cbor",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "manifestHash",
+            "columnName": "manifest_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "file_version_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_vault_file",
+            "unique": false,
+            "columnNames": [
+              "file_id",
+              "created_at_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_vault_file` ON `${TABLE_NAME}` (`file_id`, `created_at_ms`)"
+          },
+          {
+            "name": "idx_vault_tombstone",
+            "unique": false,
+            "columnNames": [
+              "tombstone",
+              "purge_after_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_vault_tombstone` ON `${TABLE_NAME}` (`tombstone`, `purge_after_ms`)"
+          },
+          {
+            "name": "index_vault_manifests_manifest_hash",
+            "unique": true,
+            "columnNames": [
+              "manifest_hash"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_vault_manifests_manifest_hash` ON `${TABLE_NAME}` (`manifest_hash`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "sealed_dek_envelopes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`blob_id` TEXT NOT NULL, `sealed_dek` BLOB NOT NULL, `aad_bytes` BLOB NOT NULL, `sealed_at_ms` INTEGER NOT NULL, PRIMARY KEY(`blob_id`))",
+        "fields": [
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sealedDek",
+            "columnName": "sealed_dek",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "aadBytes",
+            "columnName": "aad_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sealedAtMs",
+            "columnName": "sealed_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "blob_id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "blob_references",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`owner_kind` INTEGER NOT NULL, `owner_id` BLOB NOT NULL, `blob_id` TEXT NOT NULL, `created_at_ms` INTEGER NOT NULL, PRIMARY KEY(`owner_kind`, `owner_id`, `blob_id`))",
+        "fields": [
+          {
+            "fieldPath": "ownerKind",
+            "columnName": "owner_kind",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownerId",
+            "columnName": "owner_id",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "blobId",
+            "columnName": "blob_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "created_at_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "owner_kind",
+            "owner_id",
+            "blob_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_blob_refs_blob",
+            "unique": false,
+            "columnNames": [
+              "blob_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_blob_refs_blob` ON `${TABLE_NAME}` (`blob_id`)"
+          }
+        ],
+        "foreignKeys": []
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '000dab573dc8bfe5beb0c82d3620ee15')"
+    ]
+  }
+}

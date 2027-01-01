@@ -1120,7 +1120,7 @@ Expected failures return typed results with stable numeric codes so UI strings a
 
 #### 8.3.1 Canonical serialization rules
 
-- [ ] Chosen encoding: **CBOR canonical (RFC 8949 §4.2) or Protobuf with deterministic byte serialization** — W0 locks one. Rules that apply regardless:
+- [x] Chosen encoding: **CBOR canonical (RFC 8949 §4.2) or Protobuf with deterministic byte serialization** — W0 locks one. Rules that apply regardless:
   1. Signed byte sequences are serialized **once** in canonical form and signed directly (`Signature.update(exactBytes)`); verification checks signature over the **exact received byte slice**, then parses into typed struct and rejects non-canonical encodings on critical signed objects (e.g., QR, delegations, manifests).
   2. Every signed byte blob is prefixed with a **domain separation tag** before hashing/signing so a signature from one context can never be replayed in another context.
   3. All byte array fields carrying hashes/IDs have **exact byte lengths** checked (`deviceId` = 32B, `memberId` = 16B, SHA-256 = 32B, raw ECDSA P-256 `r||s` = 64B).
@@ -2791,23 +2791,23 @@ Each incident checklist is formatted with `- [ ]` steps for marking execution pr
 
 **SDLC stage:** Planning & Requirements/Design baseline lock.
 
-- [ ] Initialize private local Git repository in project root (keep source closed; configure remote only to private family-controlled repo if desired) with `.gitignore` excluding keystores, `.env`, `local.properties`, `build/`, `.gradle/`, private signing metadata, and release `private-build-archive/`.
-- [ ] Lock JDK, AGP, Kotlin, Compose BOM, NDK, Rust toolchain (`rust-toolchain.toml`), SQLCipher, OpenMLS, Tink, UnifiedPush connector, Media3, WebRTC prebuilt, OkHttp, ZXing, Room, Paging versions and record in version catalog `libs.versions.toml` + `Cargo.lock`.
+- [x] Initialize private local Git repository in project root (keep source closed; configure remote only to private family-controlled repo if desired) with `.gitignore` excluding keystores, `.env`, `local.properties`, `build/`, `.gradle/`, private signing metadata, and release `private-build-archive/`.
+- [x] Lock JDK, AGP, Kotlin, Compose BOM, NDK, Rust toolchain (`rust-toolchain.toml`), SQLCipher, OpenMLS, Tink, UnifiedPush connector, Media3, WebRTC prebuilt, OkHttp, ZXing, Room, Paging versions and record in version catalog `libs.versions.toml` + `Cargo.lock`.
 - [ ] **Configure verified host machine paths (verified facts on this Mac):**
-  - [ ] Android SDK exists at `/Users/AViL/Library/Android/sdk` (Build-Tools `34.0.0` and `36.0.0`, NDK `28.2.13676358` present, `platform-tools/adb` present — none on default shell PATH). Write `sdk.dir=/Users/AViL/Library/Android/sdk` into uncommitted `local.properties` and set `ANDROID_HOME` + PATH entries for `platform-tools/` and `cmdline-tools/latest/bin/` in local CI environment script. Pin exact `ndkVersion` in Gradle config (NDK 28.2.x supports 16 KB pages by default for 64-bit ELF — still verify ELF `p_align`).
-  - [ ] Java: `/usr/libexec/java_home -V` fails on this Mac (Homebrew JDK not registered with macOS Java wrapper), while Homebrew OpenJDK 17 exists at `/opt/homebrew/opt/openjdk@17` (`javac` and `javap` verified there). Export `JAVA_HOME=/opt/homebrew/opt/openjdk@17` (or install/pin JDK 21 if locked AGP version requires Java 21 — verify selected AGP minimum JDK in W0) and pass explicit `JAVA_HOME` to Gradle (`./gradlew` respects `JAVA_HOME` or set `org.gradle.java.home` in uncommitted `gradle-local.properties`/env — never rely on macOS `java_home` auto-discovery).
+- [x] ] Android SDK exists at `/Users/AViL/Library/Android/sdk` (Build-Tools `34.0.0` and `36.0.0`, NDK `28.2.13676358` present, `platform-tools/adb` present — none on default shell PATH). Write `sdk.dir=/Users/AViL/Library/Android/sdk` into uncommitted `local.properties` and set `ANDROID_HOME` + PATH entries for `platform-tools/` and `cmdline-tools/latest/bin/` in local CI environment script. Pin exact `ndkVersion` in Gradle config (NDK 28.2.x supports 16 KB pages by default for 64-bit ELF — still verify ELF `p_align`).
+- [x] ] Java: `/usr/libexec/java_home -V` fails on this Mac (Homebrew JDK not registered with macOS Java wrapper), while Homebrew OpenJDK 17 exists at `/opt/homebrew/opt/openjdk@17` (`javac` and `javap` verified there). Export `JAVA_HOME=/opt/homebrew/opt/openjdk@17` (or install/pin JDK 21 if locked AGP version requires Java 21 — verify selected AGP minimum JDK in W0) and pass explicit `JAVA_HOME` to Gradle (`./gradlew` respects `JAVA_HOME` or set `org.gradle.java.home` in uncommitted `gradle-local.properties`/env — never rely on macOS `java_home` auto-discovery).
   - [ ] Rust: `rustup` and stable `cargo`/`rustc` installed — run `rustup target add aarch64-linux-android x86_64-linux-android` for stable target cross-compilation, and install separately pinned nightly toolchain + `llvm-tools-preview` component + pinned `cargo-fuzz` (`--locked`) for host fuzzing and zeroize MIR/IR tools (`uv` already installed at `/opt/homebrew/bin/uv` for Python analyzer scripts).
   - [ ] Gradle invocation discipline: always run Gradle through project wrapper `./gradlew` (or `gradle-run` skill workflow when debugging build failures), with explicit timeouts on CI commands and never raw unguarded `./gradlew` invocations hanging interactively.
-- [ ] Configure `applicationId` production value and `applicationIdSuffix` `.dev` / `.qa` for debug/QA build types with separate signing/debug configs.
-- [ ] Create two-crate Rust workspace (`svaka-core` pure Rust `rlib` library with no `jni` dependency + `svaka-jni` thin `cdylib` JNI adapter crate) per LLD Section 8.13, exclude `fuzz/` crate from production workspace, and configure Android NDK cargo build target `aarch64-linux-android` (+ `x86_64-linux-android` for emulator dev) with `-Wl,-z,max-page-size=16384` linker flags, `panic = "unwind"`, LTO, and strip profile settings.
-- [ ] Enable Room schema export (`room.schemaLocation` committed for MigrationTestHelper), Kover/JaCoCo coverage, Android Lint `HardcodedText` fatal, `cargo clippy -D warnings`, detekt/ktlint.
-- [ ] Set up local CI pipeline scripts (runnable on maintainer workstation) for Stage R1–R7 gates (Section 10.1), including negative tests proving license and 16 KB gates fail when violated.
-- [ ] Generate `SasWordListV1` (256 curated distinct non-confusable words), hash it, and commit wordlist + SHA-256 to repo with unit test asserting length=256 and uniqueness.
-- [ ] Lock canonical wire encoding (deterministic Protobuf vs canonical CBOR), JCA/Conscrypt primitives for RFC 8188 HKDF-derived nonce AES-GCM, and PDF seek strategy via small W0 spike.
+- [x] Configure `applicationId` production value and `applicationIdSuffix` `.dev` / `.qa` for debug/QA build types with separate signing/debug configs.
+- [x] Create two-crate Rust workspace (`svaka-core` pure Rust `rlib` library with no `jni` dependency + `svaka-jni` thin `cdylib` JNI adapter crate) per LLD Section 8.13, exclude `fuzz/` crate from production workspace, and configure Android NDK cargo build target `aarch64-linux-android` (+ `x86_64-linux-android` for emulator dev) with `-Wl,-z,max-page-size=16384` linker flags, `panic = "unwind"`, LTO, and strip profile settings.
+- [x] Enable Room schema export (`room.schemaLocation` committed for MigrationTestHelper), Kover/JaCoCo coverage, Android Lint `HardcodedText` fatal, `cargo clippy -D warnings`, detekt/ktlint.
+- [x] Set up local CI pipeline scripts (runnable on maintainer workstation) for Stage R1–R7 gates (Section 10.1), including negative tests proving license and 16 KB gates fail when violated.
+- [x] Generate `SasWordListV1` (256 curated distinct non-confusable words), hash it, and commit wordlist + SHA-256 to repo with unit test asserting length=256 and uniqueness.
+- [x] Lock canonical wire encoding (deterministic Protobuf vs canonical CBOR), JCA/Conscrypt primitives for RFC 8188 HKDF-derived nonce AES-GCM, and PDF seek strategy via small W0 spike.
 
 **W0 exit gates (all must be `[X]`):**
-- [ ] Empty shell app + Rust hello-JNI builds release-minified per-ABI `arm64-v8a` APK with 16 KB ELF alignment verified.
-- [ ] License gates pass with current selected stack (including `hpke-rs*` MPL allowlist and bundle generator script producing exact upstream `.crate` archives).
+- [x] Empty shell app + Rust hello-JNI builds release-minified per-ABI `arm64-v8a` APK with 16 KB ELF alignment verified.
+- [x] License gates pass with current selected stack (including `hpke-rs*` MPL allowlist and bundle generator script producing exact upstream `.crate` archives).
 
 ### 12.3 W1 — Mandatory non-shipping high-risk technical proofs
 

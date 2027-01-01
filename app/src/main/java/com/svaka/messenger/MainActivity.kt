@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
                         verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("SVAKA", style = MaterialTheme.typography.headlineMedium)
                         Text("v${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}")

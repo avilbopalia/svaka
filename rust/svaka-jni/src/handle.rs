@@ -3,7 +3,6 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
-use zeroize::Zeroize;
 
 pub const MAX_HANDLES: usize = 1_000_000;
 
@@ -44,16 +43,5 @@ impl<T> Registry<T> {
     pub fn remove(&self, id: u64) -> Option<T> {
         self.lock().remove(&id)
     }
-
-    pub fn clear(&self) {
-        self.lock().clear();
-    }
 }
 
-/// Wrapper that zeroizes a Vec<u8> on drop.
-pub struct SecretVec(pub Vec<u8>);
-impl Drop for SecretVec {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}

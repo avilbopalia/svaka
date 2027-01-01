@@ -11,8 +11,9 @@ use jni::JNIEnv;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use zeroize::Zeroize;
 
-mod error;
 mod handle;
+mod kdf;
+mod memfd;
 mod mls;
 
 type BridgeResult = Result<Vec<u8>, (&'static str, &'static str)>;
@@ -66,7 +67,6 @@ pub extern "system" fn Java_com_svaka_messenger_nativebridge_NativeCore_selfTest
 }
 
 /// Region-copy helper: never pins input arrays. Re-checks length in Rust.
-#[allow(dead_code)]
 pub(crate) fn copy_byte_array(env: &mut JNIEnv, arr: &JByteArray, max_len: usize) -> Result<Vec<u8>, &'static str> {
     if arr.as_raw().is_null() {
         return Err("null byte array");

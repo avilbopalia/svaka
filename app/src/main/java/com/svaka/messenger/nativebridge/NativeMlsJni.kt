@@ -13,9 +13,17 @@ internal object NativeMlsJni {
     }
 
     @Keep
-    private external fun invoke(handle: Long, opcode: Int, args: ByteArray?): ByteArray?
+    private external fun invoke(
+        handle: Long,
+        opcode: Int,
+        args: ByteArray?,
+    ): ByteArray?
 
-    fun call(handle: Long, opcode: Int, args: ByteArray): ByteArray {
+    fun call(
+        handle: Long,
+        opcode: Int,
+        args: ByteArray,
+    ): ByteArray {
         return invoke(handle, opcode, args)
             ?: throw MlsBridgeException(NativeMlsJniErrorCodes.NULL_RESPONSE, "native MLS bridge returned null")
     }
