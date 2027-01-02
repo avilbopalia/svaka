@@ -19,6 +19,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 PACKAGE = "com.svaka.messenger"
 MAX_APK_BYTES = 60 * 1024 * 1024
 REQUIRED_ABIS = ["arm64-v8a"]
@@ -40,27 +41,35 @@ def find_build_tools(sdk: Path) -> Path:
     return sorted(candidates, key=lambda p: [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", p.name)])[-1]
 
 
+def clean_output(text: str) -> str:
+    text = ANSI_ESCAPE.sub("", text)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def run_tool(cmd: list[str]) -> str:
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-    out = f"{res.stdout}\n{res.stderr}"
+    out = clean_output(f"{res.stdout}\n{res.stderr}")
     if res.returncode != 0:
-        fail(f"{Path(cmd[0]).name} exited {res.returncode}: {out.strip()[-500:]}")
+        fail(f"{Path(cmd[0]).name} exited {res.returncode}: {out.strip()[-1200:]}")
     return out
 
 
 def verify_signature(apksigner: Path, apk: Path, expected_sha256: str) -> str:
     out = run_tool([str(apksigner), "verify", "--verbose", "--print-certs", str(apk)])
-    if not re.search(r"^Verifies$", out, re.M):
-        fail("apksigner did not report Verifies")
-    if not re.search(r"^Verified using v2 scheme \(APK Signature Scheme v2\): true$", out, re.M):
-        fail("APK Signature Scheme v2 verification did not pass")
-    digests = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", out, re.M)
+    if not re.search(r"^\s*Verifies\s*$", out, re.M):
+        fail(f"apksigner did not report Verifies; output:\n{out[-1200:]}")
+    if not re.search(r"Verified using v2 scheme \(APK Signature Scheme v2\):\s*true\b", out):
+        fail(f"APK Signature Scheme v2 verification did not pass; output:\n{out[-1200:]}")
+    signers = re.search(r"Number of signers:\s*(\d+)", out)
+    if not signers or signers.group(1) != "1":
+        fail(f"expected exactly one signer, got {signers.group(1) if signers else 'unknown'}; output:\n{out[-1200:]}")
+    digests = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", out)
     if len(digests) != 1:
-        fail(f"expected exactly one signer certificate, found {len(digests)}")
+        fail(f"expected exactly one signer certificate digest, found {len(digests)}; output:\n{out[-1200:]}")
     actual = digests[0].lower()
     if actual != expected_sha256.lower():
         fail(f"signer certificate SHA-256 mismatch: got {actual}, expected {expected_sha256.lower()}")
-    dn = re.search(r"^Signer #1 certificate DN: (.+)$", out, re.M)
+    dn = re.search(r"Signer #1 certificate DN:\s*(.+)", out)
     return f"signer={dn.group(1).strip() if dn else 'unknown'} cert_sha256={actual}"
 
 
