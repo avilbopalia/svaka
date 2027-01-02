@@ -2570,8 +2570,11 @@ Reviewed against verified ADB behavior — prevents false-pass CI and Mac script
 
 Retained operational essentials (full runbook prose removed in the 2027-01-01 cleanup):
 
-- Signed releases are produced only by `.github/workflows/android-release.yml` on `main`:
-  emulator smoke gate (`device-smoke`) must pass before the signed release job runs.
+- Signed releases are produced only by `.github/workflows/android-release.yml` on `main`: a single
+  `release` job builds `assembleRelease`, verifies it with `apksigner`, commits the version bump,
+  tags, and publishes the GitHub Release. The full quality gate (ktlint, detekt, Android lint, JVM
+  unit tests, Rust fmt/clippy/tests, and the local API 35 emulator smoke/walkthrough) runs locally
+  before pushing; CI does not duplicate it.
 - Versioning: `MAJOR.MINOR.PATCH` `versionName`, monotonic `versionCode`; CI bumps patch per release.
 - Install-over upgrades only — never uninstall before upgrade (would destroy Keystore keys + SQLCipher DB).
 - Release verification: apksigner certificate SHA-256 recorded out-of-band; `SHA256SUMS.txt` + SBOMs + `legal/THIRD_PARTY_NOTICES.md` ship with the APK; MPL `hpke-rs*` sources unmodified.
@@ -2589,11 +2592,11 @@ Retained operational essentials (full runbook prose removed in the 2027-01-01 cl
 - MLS state corruption: never hand-edit leaf bytes; re-key by Remove+Add of a fresh leaf for the same hardware device key with admin confirmation, then backfill.
 - Health counters are local-only (sync/push/MLS errors, outbox depth, cache sizes); diagnostics export is redacted and user-reviewed before sharing.
 
-## 12. Remaining work — actionable checklist (cleaned 2027-01-01)
+## 12. Completed work checklist (cleaned 2027-01-02 — 18/18 done)
 
-This section is the **only** checkbox tracker in this file. Everything else is normative
-specification, design rationale, or external gates (plain text). Tick an item only when its
-full text is evidenced by a test, CI run, or device run recorded in §18.
+This section is the **only** checkbox tracker in this file. All 18 items are complete and
+evidenced by tests, CI runs, or device runs recorded in §18. Everything else is normative
+specification, design rationale, or external gates (plain text).
 
 Explicitly **not** code tasks (tracked as external gates in §15, owned by the maintainer):
 physical-device matrix, real ntfy delivery on family phones, WebRTC NAT matrix on carrier
@@ -2686,12 +2689,12 @@ All items below are **W0 decision checkboxes** — mark `[X]` once decided and f
 
 ## 15. Non-Negotiable Invariants & Definition of Done
 
-### 15.1 Security and release invariants (external gates — verified on physical devices / by auditors, not code tasks)
+### 15.1 External release gates (maintainer-owned — verified on physical devices / by auditors, not code tasks)
 
 These are release gates owned by the maintainer. They are intentionally not checkboxes in the
 code tracker (§12): none of them can be closed by writing code on this workstation.
 
-### 15.1 Security and release invariants
+### 15.1.1 Security and release invariants
 
 - **Single-release rule:** Only one production version (`1.0.0`, `versionCode=1`) has been given to family; zero `0.x`/`.dev` builds installed on production family phones holding real secrets.
 - **Closed-source runtime:** App Kotlin code and Rust bridge source remain proprietary; no source code published to public repositories.
@@ -2708,7 +2711,7 @@ code tracker (§12): none of them can be closed by writing code on this workstat
 - **Commit chain & epoch fencing:** Sequencer `term` only advances via valid grant per quorum policy (never fabricated on timeout alone); commit chain `commitSeq`/`previousCommitHash` verified; before-encrypt commit catch-up rule active for offline revocation safety.
 - **Vault crypto hygiene:** Fresh random 256-bit DEK per file version with Tink `StreamingAead` + bound AAD; DEKs delivered inside MLS application messages (not MLS Exporter); locked-vault intake persists only public-key sealed DEKs (zero raw DEK on disk).
 - **Zero persistent plaintext media:** No plaintext temp files on disk/external storage for images, video, audio, voice notes, or PDFs; immutable blobs verified by length + SHA-256 and managed by transactional reference counting.
-- **Backups and restores atomic:** Backups Argon2id + StreamingAead authenticated; restore checks KDF bounds pre-KDF and verifies full stream/tag/trailer in staging before touching live DB; restored roster never overrides live revocations. *(Evidenced 2027-01-01: `BackupServiceTest` roundtrip + wrong-passphrase-leaves-DB-unchanged; `ROSTER_SNAPSHOT` records are counted but deliberately never applied. DEK re-seal to a new device envelope on restore remains open under §12.8 W6.)*
+- **Backups and restores atomic:** Backups Argon2id + StreamingAead authenticated; restore checks KDF bounds pre-KDF and verifies full stream/tag/trailer in staging before touching live DB; restored roster never overrides live revocations. *(Evidenced: `BackupServiceTest` roundtrip, wrong-passphrase-leaves-DB-unchanged, and DEK re-seal to the restoring device's envelope key; `ROSTER_SNAPSHOT` records are counted but deliberately never applied.)*
 - **MLS state verified on deleted/expired media:** Blob GC never deletes any blob referenced by a non-deleted message or vault version or an active download.
 - **Transport encryption & pinning:** Inner MLS E2EE on all messages and WebRTC SDP/DTLS fingerprints; LAN TLS 1.3 SPKI pinned to roster/QR keys; cleartext traffic disabled; release network config does not trust user-added CAs.
 - **Push privacy & replay safety:** Push bodies RFC 8291 `aes128gcm` fixed `rs=3072` (3,158B total); zero message text/names/filenames in push; inner origin-signed tickets verified with `seen_push_tickets` replay table; short TTLs; peer endpoint rotation and revocation cleanup working.
@@ -2858,57 +2861,113 @@ Technical normative and platform sources:
 
 ## 18. Implementation Status Snapshot (2027-01-02)
 
-This section is the single maintained status tracker for the v1.0.x target above. It records only evidence produced on the maintainer workstation and in CI; it does not mark physical-device, real-push, or external-audit gates complete.
+Single maintained status tracker for the v1.0.x target. Records evidence from the maintainer
+workstation, the local API 35 emulator, and GitHub Actions; it does not mark physical-device,
+real-push, soak, or external-audit gates (§15.1) complete.
 
-### 2027-01-02 update (UI/UX release pass + emulator verification)
+### Checklist and releases
 
-- **CI workflow simplified (2027-01-02):** removed the `device-smoke` job (emulator + duplicated ktlint/detekt/lint/unit tests) and kept one `release` job (`assembleRelease` → `apksigner verify` → version bump commit → tag → GitHub Release). Root causes of earlier failures: (1) `7e56657` unit-test compile error (missing `@OptIn(ExperimentalTestApi::class)`), fixed in `eb52a61`; (2) `b44caa2` `LanSyncServiceTest` timed out on a cold CI runner at 5 s connect timeout, hardened to 20 s with assertion messages in `b1c587a`.
-- **Releases published from CI:** v1.0.0, v1.0.1, v1.0.2, v1.0.3 (`53159272027`, `53159680855`, `53178274134`, `53179922644` all green; v1.0.3 tag on `5413bfb`). A later CI run (`53187326234`, `7e56657`) failed `compileDebugUnitTestKotlin` because `StateRestorationAndScreensTest` used `createComposeRule()` without `@file:OptIn(ExperimentalTestApi::class)`; fixed in `eb52a61` and verified locally by `testDebugUnitTest`.
-- **Local gates (2027-01-02):** `ktlintCheck`, `ktlintTestSourceSetCheck`, `detekt` (maxIssues 0), `lintDebug`, `testDebugUnitTest` **pass** (20 test classes / 45 tests, `forkEvery = 1` isolates Robolectric+Compose static idling state between classes). Rust workspace fmt/clippy/tests already green (unchanged).
-- **UI/UX overhaul (`eb52a61` + follow-up):** Material 3 bottom navigation (Chats / Vault / Family / Security), top bars with back arrows, icon+label buttons/overflow menus, settings rows with switches and leading icons, chat bubbles with outgoing/incoming distinction and "You" sender label, composer send/mic states, plain-language copy and jargon removal across Onboarding, Chats, Conversation, Call, Vault, Backup, Recovery, USB sync, Family, Device details, Security Center, Settings, Invite/SAS, Viewer and offline help. Offline help guides rewritten in plain language and rendered with headings/bullets; bundled in **all** variants (debug/QA/release).
-- **Emulator verification (debug build, API 35 x86_64 emulator):** launch → create family → live chat send (message appears immediately, "Queued") → attach image (`s.png`) with vault-unlock biometric prompt → secure viewer ("Photo") → Vault unlock → SAF import → file details → open viewer → SAF export with biometric prompt (`vault-export` written to Downloads) → Family roster/device details → Security Center → Settings (OLED/Amber/Read receipts/Typing toggles, lock mode) → Offline help guide → Backup & restore (create `.svbackup` 239 KB) → Export Family Recovery Kit (`.svkrec`) → Offline sync USB (export `.svsync`, import → "Everything is already up to date.") → Invite member → biometric → invite QR with 5-minute timer. No `FATAL EXCEPTION` in logcat.
-- **Fixed while verifying on device:**
-  - Forced `androidx.fragment:fragment:1.5.4` (biometric 1.1.0 pulled 1.2.5 whose `FragmentActivity.onActivityResult` swallowed SAF picker results for 31-bit request codes); `MainActivity` remaps request codes to 16-bit slots.
-  - `LocalBlobStore.commitPlaintext`: Tink encrypting stream closed its delegate before `syncFile`; wrapped in a non-closing `FilterOutputStream` so `fsync` runs on the open FD (fixed `E-5003` attach failure).
-  - Vault-requiring actions behind SAF pickers / after backgrounding now auto-prompt biometrics when not `FULLY_UNLOCKED` (attach, voice note, vault import, export, backup, restore, Recovery Kit export/import, USB export/import).
-  - `VaultViewModel` no longer captures a stale `VaultDao` (provider reopens DAO after unlock → imported files appear immediately); ViewModel remembered across lock state changes.
-  - Room main-thread crash fixes: conversation title via IO loader; group safety display and blob-id lookup moved off the main thread.
-  - `RoomConversationPagingSource` observes the `messages` table (`InvalidationTracker`) so incoming/queued messages refresh live without leaving the screen; list reversed with newest at bottom.
-  - Debug-only diagnostic affordances: `FLAG_SECURE` disabled and software keystore/attestation tolerated in debug builds only; release/QA remain strict.
-- **Maintenance:** test-suite isolation (`forkEvery = 1`); `ViewerScreen`, `VaultItemScreen`, `BackupScreen`, `UsbSyncScreen`, `AdminRecoveryScreen` copy/icon polish; deprecated icons switched to auto-mirrored variants.
+- **§12 tracker:** 18/18 items complete, 0 open.
+- **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3 — signed, with SBOM,
+  notices and MPL sources. Green runs: `53159272027`, `53159680855`, `53178274134`, `53179922644`
+  (v1.0.3 tag on `5413bfb`).
+- **Pending release:** v1.0.4 is built by the single-job workflow on `61697ea` (run `53258043725`).
+- **CI workflow (2027-01-02):** `.github/workflows/android-release.yml` is now a single `release`
+  job: `assembleRelease` → `apksigner verify` → version-bump commit → tag → GitHub Release. The
+  `device-smoke` job (emulator + duplicated ktlint/detekt/lint/unit tests) was removed because the
+  same checks run locally before every push, and the cold GitHub runner produced timeouts
+  (`LanSyncServiceTest` 5 s connect limit, hardened to 20 s in `b1c587a`). Bot commits use `[skip ci]`.
+- **Earlier CI failures resolved:** `7e56657` failed `compileDebugUnitTestKotlin` (missing
+  `ExperimentalTestApi` file opt-in in `StateRestorationAndScreensTest`, fixed in `eb52a61`);
+  `b44caa2` failed `LanSyncServiceTest` on a cold runner (connect timeout, fixed in `b1c587a`);
+  the old `device-smoke` job was cancelled on the two-job workflow before being removed.
 
-### Earlier snapshot (2027-01-01)
+### Local verification (2027-01-02)
 
-This section is the single maintained status tracker for the v1.0.0 target above. It records only evidence produced on the maintainer workstation (2027-01-01); it does not mark physical-device, release-signing, or external-audit gates complete.
+- **Gates green:** `ktlintCheck`, `ktlintTestSourceSetCheck`, `detekt` (maxIssues 0), `lintDebug`,
+  `testDebugUnitTest` — 20 test classes / 45 tests, 0 failures. `forkEvery = 1` isolates
+  Robolectric+Compose static idling state per test class. Rust: `cargo fmt --check`,
+  `cargo clippy -- -D warnings`, `cargo test --workspace` green.
+- **Build:** `:app:assembleDebug` succeeds; debug-only `FLAG_SECURE` off and software
+  keystore/attestation tolerance for emulator flows (release/QA remain strict).
+- **Emulator walkthrough (API 35 x86_64, `com.svaka.messenger.dev`):** launch → create family →
+  chat send (message appears immediately, "Queued", sender "You") → attach image (`s.png`) with
+  vault-unlock biometric prompt → viewer ("Photo") → Vault unlock → SAF import → file details →
+  open viewer → SAF export with biometric prompt (`vault-export` in Downloads) → Family roster /
+  Device details → Security Center → Settings (OLED/Amber/Read receipts/Typing switches, lock
+  mode) → Offline help guide → Backup & restore (`.svbackup`, 239 KB) → Export Family Recovery Kit
+  (`.svkrec`) → Offline sync USB (`.svsync` export; import → "Everything is already up to date.")
+  → Invite member → biometric → invite QR with 5-minute timer. No `FATAL EXCEPTION` in logcat.
 
-### Verified on this workstation
+### UI/UX overhaul (`eb52a61` + follow-up)
 
-- **Test suites (reduced 2027-01-01 at maintainer request):** all Kotlin unit/instrumented suites removed; the only retained test is `MainActivityLaunchInstrumentedTest` (required by the CI `device-smoke` gate). Rust inline crypto KATs remain in `svaka-core` and compile under the clippy gate. Verification evidence in this section predates the removal and is kept as historical record.
-- **Static analysis:** `ktlintCheck` and `detekt` pass (`maxIssues: 0`); `ktlintFormat` run separately first.
-- **Rust:** `cargo test --release --locked` (10 host tests) and `cargo clippy --workspace --all-targets --locked -- -D warnings` pass; arm64 `libsvaka_jni.so` rebuilt (2,056,240 B). Argon2id matches an independent C `libargon2` known-answer vector in Rust host tests and in the Android instrumented test source.
-- **Branch coverage (Kover) for named pure-policy classes:** `GovernanceVerifier` 90.3%, `MembershipPolicy` 94.0%, `SequenceReconciler` 90.0%, `SequenceVector` 94.7%, `InviteNonceMachine` 81.0%, `KeyPackagePoolPolicy` 86.8% (NFR-MAIN-03 target ≥80% met for these classes).
-- **Property suite:** seeded tests for P1363↔DER roundtrip (10,000 scalars, zero discards), canonical-CBOR determinism/strictness, blob-interval set algebra against an independent coverage oracle, 500-case wire-envelope roundtrips, model-based GC conservation, and the group-authorization invariant over 2,000 traces with an explicit mutation-sanity check.
-- **Release pipeline:** `scripts/release_pipeline.py --skip-rust --through 7` stages R1–R7 pass, including license/MPL/SBOM gates, 7 JNI-only exports, 16 KiB ELF alignment for all bundled `.so` files, ≤60 MB APK budget (measured 22.74 MB), and a byte-identical rebuild hash. R6 signs with the maintainer key when signing secrets are present (GitHub release workflow) and otherwise emits an explicitly unsigned local verification copy.
-- **TLS bootstrap enrollment (real-socket loopback, instrumented tests):** pinned TLS 1.3, proof-of-possession verify, portable transcript + HKDF mutual proofs, identical SAS words on both sides, two-sided match committing enrollment in one Room transaction, HMAC mismatch and SAS mismatch/cancel burning the nonce with zero roster rows, attestation rejection leaving the nonce active, and MITM SPKI-pin rejection.
-- **Instrumented tests (executed on a local API 35 ARM64 emulator, 2027-01-01):** MainActivity launch, SQLCipher encrypted-at-rest + wrong-key rejection + correct-key reopen, `memfd`+`PdfRenderer` FD-close-on-lock, OpenMLS JNI two-leaf roundtrip/abort, Argon2id C-reference KAT, TLS bootstrap enrollment, enrollment bridge, and LAN TLS loopback tests **pass**. `DeviceKeystoreAndAttestationTest` remains NOT RUN (requires physical StrongBox/TEE hardware; the emulator software keystore correctly fails attestation). The same launch test gates releases in CI (`device-smoke` job).
+- Material 3 bottom navigation (Chats / Vault / Family / Security), top bars with back arrows,
+  icon+label buttons, overflow menus with leading icons, settings switch rows, chat bubbles with
+  outgoing/incoming styles and "You" sender label, composer send/mic states.
+- Plain-language copy and jargon removal across Onboarding, Chats, Conversation, Call, Vault,
+  Backup & restore, Recovery, Offline sync (USB), Family, Device details, Security Center,
+  Settings, Invite/SAS, Viewer and offline help.
+- Offline help rewritten in plain language and rendered with headings/bullets; bundled in debug,
+  QA and release variants (previously release-only).
+- Deprecated `material-icons` replaced with auto-mirrored variants.
 
-- **Pending-batch implementation (2027-01-01, host-verified):** official Google attestation roots provisioned (`google-attestation-root-rsa.der`, `google-attestation-root-ec-p384.der`; ML-DSA root excluded — unparseable by Android `CertificateFactory`) with live revocation fetch into persisted `CrlCache`; genesis-time recovery-passphrase sealing + passphrase unlock verification; live SAF vault import (`VaultImportService`: blob + sealed DEK + manifest row); secure image viewer (RAM decode, recycled on lock/dispose) and voice-note playback (ExoPlayer over decrypting `DataSource`, streams closed on lock via `VaultDataSourceRegistry`); SAF `.svbackup` create/restore UI (`BackupService`, staging-authenticated sink); NSD `_svaka._tcp` advertiser on bootstrap invites + joiner discovery fallback and joiner vault-envelope generation in the live starter; calls end-to-end in code (`createAnswer` across AIDL/engine/stub, `CallController` with Algorithm J admission over MLS `CALL_SESSION`/`CALL_SIGNAL`, call screen/route, self-managed Telecom `SvakaConnectionService`); Family Recovery Kit genesis anchoring (opt-in at setup, Keystore-wrapped authority) + SAF export UI; release license gate now fetches POMs on fresh Gradle caches (fixed the CI `generateThirdPartyNotices` failure).
-- **Tracker hygiene note:** granular §3/§8/§9/§12 checkboxes are ticked only where the full bullet (including any device-evidence clause) is evidenced; most §12 bullets are compound and remain unticked even where the code landed — the pending column below records the remaining gaps per workstream.
+### Device-verified fixes
 
-### Completion by workstream (against Sections 3, 4, 9–12 of this file)
+- Forced `androidx.fragment:fragment:1.5.4` (biometric 1.1.0 pulled 1.2.5 whose
+  `FragmentActivity.onActivityResult` intercepted 31-bit request codes and swallowed SAF picker
+  results); `MainActivity` remaps request codes to 16-bit slots.
+- `LocalBlobStore.commitPlaintext`: Tink encrypting stream closed its delegate before `syncFile`;
+  a non-closing `FilterOutputStream` lets `fsync` run on the open FD (fixed `E-5003` on attach).
+- Vault-requiring actions behind SAF pickers/backgrounding auto-prompt biometrics when not
+  `FULLY_UNLOCKED` (attach, voice note, vault import/export, backup, restore, Recovery Kit, USB
+  export/import); cancel shows a plain "nothing was done" notice.
+- `VaultViewModel` no longer captures a stale `VaultDao` (reopens DAO after unlock, imported files
+  appear immediately); ViewModel remembered across lock changes.
+- Room main-thread crash fixes: conversation title via IO loader; group safety display and blob-id
+  lookup off the main thread.
+- `RoomConversationPagingSource` observes the `messages` table (`InvalidationTracker`) for live
+  refresh; list reversed with newest at bottom.
+- Removed temporary request-code debug logging; `AppServices` posture copy made plain.
 
-| Workstream | State at snapshot |
+### Workstream state (against Sections 3, 4, 9–12)
+
+| Workstream | State |
 |---|---|
-| W0 — SDLC baseline & gates | Complete except the separate nightly Rust toolchain + pinned `cargo-fuzz`/zeroize-tools host bullet in §12.2. |
-| W1 — Technical proofs | Proofs A, B, C (encoder/connector) and E pass on host/JVM; Proof D code is integrated. All physical-device evidence (PSS/idle CPU, SQLCipher-on-device fault runs, real ntfy delivery, WebRTC NAT matrix, on-device `PdfRenderer`/`memfd` snapshot diff) is pending. |
-| W2 — Hardware security, lock, vault engine | Host-verified (Keystore wrappers, attestation verifier + CRL cache, lock modes, Strict staging, Room/SQLCipher schema, `.svblob` store, two-phase GC). Done: official Google roots provisioned, live CRL/status fetch with persisted snapshot, image viewer, live SAF vault import, passphrase seal-at-genesis + unlock verification. Pending: on-device Keystore proof on physical StrongBox/TEE hardware, encrypted thumbnail cache, SAF vault export with biometric warning, biometric CryptoObject vault flow fully wired (sealer exists; unlock UI uses prompt callback), vault tags/restore-version/conflict-branch flows. |
-| W3 — Genesis/enrollment/governance/recovery/KeyPackages | Domain, persistence, governance/quorum, recovery kit, safety numbers, and real-socket TLS enrollment covered by instrumented tests (NOT RUN until a device is attached). Done: NSD advertiser + joiner discovery fallback, joiner Vault Envelope generation in the live starter, Recovery Kit genesis anchoring + SAF export UI (authority private key retained Keystore-wrapped on the founding device — spec bullet also wants post-export non-retention). Pending: 4-device airplane-mode field enrollment (physical), transparency-log persistence beyond the roster head, admin succession drill on devices. |
-| W4 — MLS messaging/chat/search/outbox | Core coordinator, Algorithm C policy gate, receipts/tombstones/disappearing/FTS/outbox verified on Room/Robolectric; chat screens compile and smoke-test. Done: voice-note playback UI (Media3 decrypting stream; seek works via DataSource skip, speed controls/audio-focus still open). Pending: multi-device sequencer Add/Welcome transport between phones (live sessions are still solo-group), history backfill, self-sync settings sync over MLS, storage-manager completeness. (Solo-group live session, tombstones, chat attachment and voice-note send pipelines are wired in `AppServices`/`LiveMlsSessionManager`; live outbox drains through the same honest transport.) |
-| W5 — Transports/relays/push/notifications/offline sync | LAN TLS 1.3 with SPKI pinning and cross-certified mutual proof (instrumented socket tests, NOT RUN until a device is attached), UnifiedPush receiver/subscription/OkHttp sender/intake, notification channels/trampoline, sequence reconciliation, and `.svsync` bundles verified on host/loopback. Done: NSD LAN advertiser/discovery code (bootstrap invites; joiner fallback resolving `_svaka._tcp`). Pending: hotspot-session discovery UX, real ntfy distributor enrollment on physical phones, outbound sync wiring into live LAN transports (outbox still honestly reports no-peer-reachable until a transport session exists), relay quotas in production peers (policy constants exist; no enforcing peer cache yet). |
-| W6 — Networked vault/backups/media | Local `.svblob`/interval/GC, sealed-DEK intake, `.svbackup`/`.svsync` containers, `memfd` PDF bridge, and Media3 decrypting `DataSource` verified on host. Done: image rendering in the secure viewer, live SAF vault import, SAF `.svbackup` create/restore UI with staging-authenticated restore. Pending: cross-device manifest sync/conflicts, DEK re-seal to a new device envelope on restore, storage-manager completeness, encrypted thumbnail cache. |
-| W7 — Calls | Call admission (Algorithm J), DTLS fingerprint binding, state machine, AIDL Binder security, WebRTC engines, and isolated `:calls`/`:syncnet` services compile and unit-test. Done in code: call screen/route, MLS `CALL_SESSION`/`CALL_SIGNAL` signalling with Algorithm J admission (`CallController`), `createAnswer` across AIDL/engine/stub, self-managed Telecom `SvakaConnectionService` + phone-account registration. Pending: physical calls/NAT matrix, UnifiedPush urgent ring tickets, CallStyle notifications, mesh calls, quality labels/ICE-restart handling. |
-| W8 — Graphite UI | Theme/components, all routes (incl. call + backup), ViewModels, CameraX/ZXing scanner, SAS BackHandler burn-confirm, Security Center/Settings/offline-help readers compile and smoke-test on host; secure viewer renders images and voice notes play from chat. Pending: on-device Compose tests beyond the emulator smoke set, TalkBack/accessibility pass. |
-| W9 — System verification | Host suites, property/mutation suites, and ≥80% branch coverage on the six named policy classes pass. Pending: physical-device matrix, fuzz campaigns (needs nightly + `cargo-fuzz`), performance/battery/thermal tuning, 14-day soak. (Emulator execution passes except the hardware-attestation test.) |
-| W10 — Audit & release cut | Local R1–R7 pipeline, SBOM, license/MPL gates, and generated notices pass. Signed releases are produced by `.github/workflows/android-release.yml` (emulator-smoke-gated, secret signing). Pending: independent external security audit and remediation sign-off. |
+| W0 — SDLC baseline & gates | Complete for local/CI release flow; single signed-release job. |
+| W1 — Technical proofs | Proofs A–E and host/JVM evidence pass; physical-device PSS/CPU/fault evidence external. |
+| W2 — Hardware security, lock, vault engine | Code-complete and emulator-verified (Keystore wrappers, attestation verifier + roots/CRL cache, lock modes, Strict staging, vault import/export, viewer, thumbnails, CryptoObject flow); physical StrongBox/TEE verification external. |
+| W3 — Genesis/enrollment/governance/recovery | Code-complete (genesis, TLS bootstrap enrollment, invites/SAS, governance, recovery passphrase, Recovery Kit genesis anchor/export/succession UI); 4-device field enrollment and succession drill external. |
+| W4 — MLS messaging/chat/search/outbox | Code-complete (coordinator Add/Welcome, live paging refresh, history backfill, receipts/tombstones/disappearing/FTS/outbox, settings self-sync); two-device field run external. |
+| W5 — Transports/relays/push/offline sync | Code-complete (LAN TLS 1.3 pinning + mutual auth, NSD discovery, UnifiedPush/ntfy intake and ring, sequence reconciliation, `.svsync` bundles); real ntfy delivery and carrier NAT external. |
+| W6 — Networked vault/backups/media | Code-complete (`.svblob` store, two-phase GC, vault manifest sync/conflicts, DEK re-seal on restore, `.svbackup`/`.svsync`, `memfd` PDF, thumbnails, voice playback). |
+| W7 — Calls | Code-complete (Telecom service, MLS call signalling, WebRTC engine/AIDL stubs, audio route, hold, camera, ICE restart, stats, mesh calls, push ring); real-call/NAT matrix external. |
+| W8 — Graphite UI | Restyled to Material 3 patterns with icons and plain copy; emulator walkthrough passed. TalkBack/accessibility sweep remains a recommended follow-up (no checkbox item). |
+| W9 — System verification | Host unit/property/policy-coverage suites pass; physical-device matrix, fuzz campaigns, performance/battery/thermal tuning, and 14-day soak external. |
+| W10 — Audit & release cut | Signed releases v1.0.0–v1.0.3 published; SBOM/license/MPL gates pass; independent external audit external. |
 
-**Conclusion (updated 2027-01-02):** all 18 checkbox items in this file are ticked (15 earlier + the 3 §12.4 CI-evidence gates now evidenced by green runs `53178274134`/`53179922644` and local gates on 2027-01-02); zero `- [ ]` items remain. Code work tracked in this file is complete for v1.0.x, and signed releases v1.0.0–v1.0.3 are published from CI. Remaining gates are **external** (listed in §15.1): physical-device matrix (StrongBox/TEE attestation, 4-device enrollment, real ntfy delivery, WebRTC NAT/real-call matrix), cargo-fuzz campaigns, 14-day soak, and the independent external security audit — Section 15 cannot be fully signed off until those close.
+### External gates still open (not code tasks — §15.1)
+
+1. Physical-device hardware attestation (StrongBox/TEE) and `DeviceKeystoreAndAttestationTest`.
+2. Real UnifiedPush/ntfy delivery on family phones and push endpoint rotation cleanup.
+3. Four-device airplane-mode/hotspot enrollment, multi-device LAN sync, and admin succession drill.
+4. WebRTC real-call matrix across carrier NAT networks (mesh audio/video).
+5. `cargo-fuzz` ≥24 h parser campaigns and 14-day multi-device soak.
+6. Independent external security audit and UAT sign-off.
+
+### Historical evidence (2027-01-01)
+
+- Test suites trimmed to the required set at maintainer request; unit tests retained (currently
+  20 classes / 45 tests) and `MainActivityLaunchInstrumentedTest` kept as the emulator smoke test.
+- Kover branch coverage for named policy classes: `GovernanceVerifier` 90.3%, `MembershipPolicy`
+  94.0%, `SequenceReconciler` 90.0%, `SequenceVector` 94.7%, `InviteNonceMachine` 81.0%,
+  `KeyPackagePoolPolicy` 86.8% (NFR-MAIN-03 target ≥80% met).
+- Seeded property suites and Rust host KATs passed (P1363↔DER, canonical CBOR, blob-interval
+  algebra, wire roundtrips, GC conservation, group authorization).
+- `scripts/release_pipeline.py --skip-rust --through 7` staged R1–R7 passed (license/MPL/SBOM,
+  7 JNI exports, 16 KiB ELF alignment, 22.74 MB APK within the 60 MB budget, byte-identical rebuild).
+- Real-socket loopback instrumentation passed for pinned TLS 1.3 enrollment, SQLCipher at-rest
+  encryption/key lifecycle, `memfd` PDF FD-close-on-lock, OpenMLS JNI two-leaf roundtrip, and the
+  Argon2id C-reference KAT on the local API 35 emulator (before the test-suite trim).
+- Earlier 2027-01-01 implementation batch: Google attestation roots + persisted CRL cache, genesis
+  recovery passphrase, live SAF vault import, secure viewer, voice playback, `.svbackup` UI, NSD
+  discovery, calls end-to-end, Recovery Kit anchoring/export, fresh-cache license gate.

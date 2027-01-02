@@ -3,6 +3,9 @@ name: Android Release
 on:
   push:
     branches: [main]
+    # Tracker-only edits do not change the app; skip the signed release for them.
+    paths-ignore:
+      - productmap.md
   workflow_dispatch:
 
 concurrency:
@@ -16,7 +19,9 @@ jobs:
   release:
     # Single job: the full test/lint/emulator smoke pass runs locally on a real device
     # emulator before pushing; CI only builds, signs, tags, and publishes the release.
-    if: github.actor != 'github-actions[bot]'
+    if: >-
+      github.actor != 'github-actions[bot]' &&
+      !contains(github.event.head_commit.message || '', '[skip ci]')
     permissions:
       contents: write
     runs-on: ubuntu-latest
