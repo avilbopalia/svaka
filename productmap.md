@@ -2868,15 +2868,21 @@ real-push, soak, or external-audit gates (§15.1) complete.
 ### Checklist and releases
 
 - **§12 tracker:** 18/18 items complete, 0 open.
-- **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3 — signed, with SBOM,
-  notices and MPL sources. Green runs: `53159272027`, `53159680855`, `53178274134`, `53179922644`
-  (v1.0.3 tag on `5413bfb`).
-- **Pending release:** v1.0.4 is built by the single-job workflow on `61697ea` (run `53258043725`).
+- **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3, v1.0.4 — each
+  publishes the signed `Svaka-vX.Y.Z-release.apk` asset. Green runs: `53159272027`, `53159680855`,
+  `53178274134`, `53179922644` (v1.0.3 tag on `5413bfb`), and `53258739304` (v1.0.4, job 2m52s,
+  tag on `2de103d`). SBOM, notices, `SHA256SUMS` and MPL source archives are built and verified
+  by the local release pipeline (`dist/local-release`, `dist/mpl-sources`); the GitHub Release
+  currently attaches the APK only (optional follow-up: upload the companion artifacts).
 - **CI workflow (2027-01-02):** `.github/workflows/android-release.yml` is now a single `release`
   job: `assembleRelease` → `apksigner verify` → version-bump commit → tag → GitHub Release. The
   `device-smoke` job (emulator + duplicated ktlint/detekt/lint/unit tests) was removed because the
   same checks run locally before every push, and the cold GitHub runner produced timeouts
   (`LanSyncServiceTest` 5 s connect limit, hardened to 20 s in `b1c587a`). Bot commits use `[skip ci]`.
+- **Release-push race fixed (`3ebbdf2`):** run `53258043725` on `61697ea` built and verified the
+  APK but its version-bump push was rejected because `productmap.md` was pushed while it ran; the
+  workflow now fetches/rebase-retries the bump up to 5 times before pushing, and tracker-only
+  pushes are ignored via `paths-ignore` + `[skip ci]`.
 - **Earlier CI failures resolved:** `7e56657` failed `compileDebugUnitTestKotlin` (missing
   `ExperimentalTestApi` file opt-in in `StateRestorationAndScreensTest`, fixed in `eb52a61`);
   `b44caa2` failed `LanSyncServiceTest` on a cold runner (connect timeout, fixed in `b1c587a`);
@@ -2953,6 +2959,8 @@ real-push, soak, or external-audit gates (§15.1) complete.
 4. WebRTC real-call matrix across carrier NAT networks (mesh audio/video).
 5. `cargo-fuzz` ≥24 h parser campaigns and 14-day multi-device soak.
 6. Independent external security audit and UAT sign-off.
+7. Optional distribution follow-up: attach SBOM, `SHA256SUMS`, notices and MPL sources to GitHub
+   Releases (already produced/verified by the local release pipeline).
 
 ### Historical evidence (2027-01-01)
 
