@@ -43,7 +43,9 @@ class SvakaPushService : MessagingReceiver() {
 
     override fun onNewEndpoint(context: Context, endpoint: PushEndpoint, instance: String) {
         if (!instance.matches(Regex("^[A-Za-z0-9_.-]{1,64}$"))) return
-        KeystorePushKeyStore(context).updateEndpoint(instance, endpoint.url)
+        val store = KeystorePushKeyStore(context)
+        if (store.load(instance) == null) return
+        store.updateEndpoint(instance, endpoint.url)
         PushRuntimeHooks.endpointChangedHandler?.invoke(context, instance, endpoint.url, endpoint.temporary)
         enqueueMlsSync(context)
     }
@@ -55,7 +57,9 @@ class SvakaPushService : MessagingReceiver() {
 
     override fun onUnregistered(context: Context, instance: String) {
         if (!instance.matches(Regex("^[A-Za-z0-9_.-]{1,64}$"))) return
-        KeystorePushKeyStore(context).delete(instance)
+        val store = KeystorePushKeyStore(context)
+        if (store.load(instance) == null) return
+        store.delete(instance)
         PushRuntimeHooks.endpointChangedHandler?.invoke(context, instance, null, false)
     }
 
