@@ -346,6 +346,13 @@ class CallController(
                     }
 
                     CallSignalType.ANSWER -> {
+                        if (_machine.value.state != CallState.RINGING_OUT &&
+                            _machine.value.state != CallState.CONNECTING &&
+                            _machine.value.state != CallState.ACTIVE
+                        ) {
+                            return
+                        }
+                        if (payload.sdpType != null && payload.sdpType != "answer") return
                         if (_machine.value.state == CallState.RINGING_OUT) {
                             _machine.value = _machine.value.copy(state = CallState.CONNECTING)
                         }
@@ -357,7 +364,10 @@ class CallController(
                         val candidate = payload.candidateJson ?: return
                         val peerConnected = _machine.value.state == CallState.CONNECTING || _machine.value.state == CallState.ACTIVE
                         if (engine == null || !peerConnected || pendingOffers.containsKey(key)) {
-                            bufferedIce.getOrPut(key) { ArrayList() } += candidate
+                            val buffered = bufferedIce.getOrPut(key) { ArrayList() }
+                            if (buffered.size < MAX_BUFFERED_ICE) {
+                                buffered += candidate
+                            }
                         } else {
                             engine.addRemoteIceCandidate(payload.callSessionId, senderDeviceId, candidate)
                         }
@@ -372,6 +382,7 @@ class CallController(
                     }
 
                     CallSignalType.HANGUP -> {
+                        if (activePeers.none { it.contentEquals(senderDeviceId) }) return
                         if (isMesh() && activePeers.size > 1) {
                             // Peer left the mesh call; close only that peer's connection.
                             val peer = activePeers.firstOrNull { it.contentEquals(senderDeviceId) }
@@ -481,6 +492,10 @@ class CallController(
             isDaemon = true
             name = "svaka-ring-timeout"
         }.start()
+    }
+
+    private companion object {
+        const val MAX_BUFFERED_ICE = 256
     }
 
     private fun closeActiveEngineSession() {

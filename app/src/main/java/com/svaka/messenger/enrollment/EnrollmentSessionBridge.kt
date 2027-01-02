@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -62,15 +63,20 @@ class EnrollmentSessionBridge {
             adminServer = server
             listenerJob?.cancel()
             listenerJob = scope.launch {
-                try {
-                    val p = server.acceptUntilSas()
-                    synchronized(lock) { pending = p }
-                    _sasWords.value = p.sasWords
-                    _statusText.value = "TLS + HMAC proofs verified. Compare 6 SAS words with joiner."
-                } catch (e: ProtocolException) {
-                    _statusText.value = "${e.error.symbol}: ${e.message ?: "bootstrap rejected"}"
-                } catch (e: Exception) {
-                    _statusText.value = "Bootstrap listener ended (${e.javaClass.simpleName})"
+                while (coroutineContext.isActive && adminServer != null) {
+                    try {
+                        val p = server.acceptUntilSas()
+                        synchronized(lock) { pending = p }
+                        _sasWords.value = p.sasWords
+                        _statusText.value = "TLS + HMAC proofs verified. Compare 6 SAS words with joiner."
+                        break
+                    } catch (e: ProtocolException) {
+                        _statusText.value = "${e.error.symbol}: ${e.message ?: "bootstrap rejected"}"
+                        break
+                    } catch (e: Exception) {
+                        _statusText.value = "Bootstrap listener ended (${e.javaClass.simpleName}); retrying…"
+                    }
+                    kotlinx.coroutines.delay(250)
                 }
             }
         }

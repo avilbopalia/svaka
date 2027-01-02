@@ -159,6 +159,7 @@ class UsbSyncBundle(
                 val rec = ByteArray(len)
                 readFully(recordIn, rec)
                 plainBytes += 4L + len
+                if (plainBytes > MAX_BUNDLE_BYTES) throw BackupException(ErrorCode.FRAME_TOO_LARGE, "bundle exceeds 2 GB cap")
                 digestOfDigests.update(sha256(rec))
                 onRecord(readCount.toInt(), rec)
                 readCount++
