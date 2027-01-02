@@ -2571,13 +2571,27 @@ Reviewed against verified ADB behavior — prevents false-pass CI and Mac script
 Retained operational essentials (full runbook prose removed in the 2027-01-01 cleanup):
 
 - Signed releases are produced only by `.github/workflows/android-release.yml` on `main`: a single
-  `release` job builds `assembleRelease`, verifies it with `apksigner`, commits the version bump,
-  tags, and publishes the GitHub Release. The full quality gate (ktlint, detekt, Android lint, JVM
-  unit tests, Rust fmt/clippy/tests, and the local API 35 emulator smoke/walkthrough) runs locally
-  before pushing; CI does not duplicate it.
-- Versioning: `MAJOR.MINOR.PATCH` `versionName`, monotonic `versionCode`; CI bumps patch per release.
+  `release` job (30-minute timeout) builds `assembleRelease`, runs fail-closed APK verification
+  (`scripts/verify_release_apk.py`: pinned release certificate SHA-256 `2c503c05…e6b67c`, v2
+  signature, package/versionName/versionCode, non-debuggable, arm64-v8a only, JNI lib + notices
+  present, no test fixtures, ≤60 MB) plus `ci_gates` symbol/16 KB ELF/license/MPL/SBOM gates,
+  commits the version bump, tags, and publishes all release assets. The full quality gate
+  (ktlint, detekt, Android lint, JVM unit tests, Rust fmt/clippy/tests, and the local API 35
+  emulator smoke/walkthrough) runs locally before pushing; CI does not duplicate it. Workflow
+  changes/docs/tracker-only pushes do not cut a release; `workflow_dispatch` with `dry_run=true`
+  validates the full build+verify path without committing, tagging, or publishing.
+- Release resilience: tag fetch, version-bump rebase/push, tag push, and GitHub Release publish
+  are retried with idempotent checks; non-app docs/tracker/workflow pushes are `paths-ignore`d;
+  signing material is kept in `$RUNNER_TEMP` and validated with `keytool` before build; NDK
+  install skips when present, retries 3×, and verifies the toolchain; license POM lookups retry
+  transient network failures.
+- Versioning: `MAJOR.MINOR.PATCH` `versionName`, monotonic `versionCode`; CI bumps patch per
+  release, skips stale tags in a loop, and validates the edited `app/build.gradle.kts`.
 - Install-over upgrades only — never uninstall before upgrade (would destroy Keystore keys + SQLCipher DB).
-- Release verification: apksigner certificate SHA-256 recorded out-of-band; `SHA256SUMS.txt` + SBOMs + `legal/THIRD_PARTY_NOTICES.md` ship with the APK; MPL `hpke-rs*` sources unmodified.
+- Release verification: release certificate SHA-256 pinned in the workflow and recorded
+  out-of-band; `Svaka-vX.Y.Z-release.apk` ships with `SHA256SUMS.txt`, CycloneDX SBOM
+  (`svaka-sbom-vX.Y.Z.cdx.json`), `THIRD_PARTY_NOTICES.md`, and
+  `svaka-mpl-sources-vX.Y.Z.tar.gz` (unmodified MPL `hpke-rs*` `.crate` archives) on the GitHub Release.
 - Signing secrets live only in GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, passwords, alias); local `signing.properties` is git-ignored and never committed.
 - Failed update: reinstall previous signed APK (same cert). Failed DB migration: forward-fix hotfix (Android blocks downgrades); pre-migration snapshot is the app-private encrypted DB copy taken before migration.
 - Lost phone: admin revokes the device (biometric) from any admin device; propagation is verified in Security Center audit log, never assumed for offline members; replacement phone re-enrolls via `ADD_DEVICE` invite and restores encrypted backup.
@@ -2869,16 +2883,28 @@ real-push, soak, or external-audit gates (§15.1) complete.
 
 - **§12 tracker:** 18/18 items complete, 0 open.
 - **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3, v1.0.4 — each
-  publishes the signed `Svaka-vX.Y.Z-release.apk` asset. Green runs: `53159272027`, `53159680855`,
+  publishes the signed `Svaka-vX.Y.Z-release.apk`. Green runs: `53159272027`, `53159680855`,
   `53178274134`, `53179922644` (v1.0.3 tag on `5413bfb`), and `53258739304` (v1.0.4, job 2m52s,
-  tag on `2de103d`). SBOM, notices, `SHA256SUMS` and MPL source archives are built and verified
-  by the local release pipeline (`dist/local-release`, `dist/mpl-sources`); the GitHub Release
-  currently attaches the APK only (optional follow-up: upload the companion artifacts).
-- **CI workflow (2027-01-02):** `.github/workflows/android-release.yml` is now a single `release`
-  job: `assembleRelease` → `apksigner verify` → version-bump commit → tag → GitHub Release. The
-  `device-smoke` job (emulator + duplicated ktlint/detekt/lint/unit tests) was removed because the
-  same checks run locally before every push, and the cold GitHub runner produced timeouts
-  (`LanSyncServiceTest` 5 s connect limit, hardened to 20 s in `b1c587a`). Bot commits use `[skip ci]`.
+  tag on `2de103d`). From the hardened workflow onward (see below) the release also carries
+  `SHA256SUMS.txt`, CycloneDX SBOM, `THIRD_PARTY_NOTICES.md`, and the MPL source tarball.
+- **CI workflow (2027-01-02):** `.github/workflows/android-release.yml` is a single `release` job:
+  `assembleRelease` → fail-closed APK verification + license/symbol/ELF/MPL/SBOM gates → version-bump
+  commit → tag → GitHub Release with all assets. The `device-smoke` job (emulator + duplicated
+  ktlint/detekt/lint/unit tests) was removed because the same checks run locally before every push,
+  and the cold GitHub runner produced timeouts (`LanSyncServiceTest` 5 s connect limit, hardened to
+  20 s in `b1c587a`). Bot commits use `[skip ci]`.
+- **Release process hardening (2027-01-02):** added 30-min job timeout; pinned release certificate
+  SHA-256 (`2c503c054c7a33858c1996de15d709e87a01d2352e83bbb8109e3e8ee7e6b67c`) and fail-closed
+  `scripts/verify_release_apk.py` (previously `apksigner verify` was skipped silently if the binary
+  was missing and package/version/ABI/notices were unchecked); retries with idempotent checks for
+  tag fetch, version bump rebase/push, tag push, and GitHub Release create/upload; keystore moved to
+  `$RUNNER_TEMP` and validated via `keytool`; NDK install skip-if-present + 3× retry + toolchain
+  check; semver/versionCode validation and stale-tag loop; expanded `paths-ignore` (docs/decisions,
+  attestation/W1 docs, `.github/**`, workflow helper) so non-app pushes no longer cut releases;
+  `workflow_dispatch` `dry_run` input to validate build+verify without publishing; license POM
+  fetches retry transient network failures; release now uploads `SHA256SUMS.txt`, SBOM,
+  `THIRD_PARTY_NOTICES.md`, and `svaka-mpl-sources-<tag>.tar.gz` alongside the APK (closes the
+  previous MPL source-availability/artifact gap).
 - **Release-push race fixed (`3ebbdf2`):** run `53258043725` on `61697ea` built and verified the
   APK but its version-bump push was rejected because `productmap.md` was pushed while it ran; the
   workflow now fetches/rebase-retries the bump up to 5 times before pushing, and tracker-only
@@ -2959,8 +2985,7 @@ real-push, soak, or external-audit gates (§15.1) complete.
 4. WebRTC real-call matrix across carrier NAT networks (mesh audio/video).
 5. `cargo-fuzz` ≥24 h parser campaigns and 14-day multi-device soak.
 6. Independent external security audit and UAT sign-off.
-7. Optional distribution follow-up: attach SBOM, `SHA256SUMS`, notices and MPL sources to GitHub
-   Releases (already produced/verified by the local release pipeline).
+
 
 ### Historical evidence (2027-01-01)
 

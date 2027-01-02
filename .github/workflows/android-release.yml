@@ -3,10 +3,23 @@ name: Android Release
 on:
   push:
     branches: [main]
-    # Tracker-only edits do not change the app; skip the signed release for them.
+    # Tracker/workflow/docs-only edits do not change the app; skip the signed release for them.
+    # App-generated docs (docs/offline, docs/licenses) are intentionally NOT ignored.
     paths-ignore:
       - productmap.md
+      - docs/attestation-roots.md
+      - docs/w1-proofs-a-b.md
+      - docs/decisions/**
+      - .github/**
+      # Release workflow helper; does not affect the built APK.
+      - scripts/verify_release_apk.py
+      - .editorconfig
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and verify the release APK only; skip version commit, tag, and GitHub Release"
+        type: boolean
+        default: false
 
 concurrency:
   group: android-release-main
@@ -15,16 +28,24 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Pinned SHA-256 of the SVAKA release signing certificate (CN=SVAKA Release). A build signed
+  # by any other key fails verification before it can be published.
+  RELEASE_CERT_SHA256: 2c503c054c7a33858c1996de15d709e87a01d2352e83bbb8109e3e8ee7e6b67c
+
 jobs:
   release:
-    # Single job: the full test/lint/emulator smoke pass runs locally on a real device
-    # emulator before pushing; CI only builds, signs, tags, and publishes the release.
+    # Single job: quality gates and the emulator walkthrough run locally before pushing; CI
+    # builds, verifies, signs, tags, and publishes the release from the exact pushed code.
     if: >-
       github.actor != 'github-actions[bot]' &&
       !contains(github.event.head_commit.message || '', '[skip ci]')
     permissions:
       contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,10 +77,36 @@ jobs:
       - name: Install Android NDK 28.2.13676358
         run: |
           set -euo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          NDK_DIR="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDKMANAGER" ]; then
+              SDKMANAGER="$(command -v sdkmanager || true)"
+            fi
+            if [ -z "$SDKMANAGER" ]; then
+              echo "::error::sdkmanager not found in ANDROID_HOME or PATH"
+              exit 1
+            fi
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            installed=false
+            for attempt in 1 2 3; do
+              if "$SDKMANAGER" "ndk;28.2.13676358"; then
+                installed=true
+                break
+              fi
+              echo "NDK install attempt ${attempt} failed; retrying"
+              sleep $((attempt * 5))
+            done
+            if [ "$installed" != "true" ]; then
+              echo "::error::Failed to install Android NDK 28.2.13676358"
+              exit 1
+            fi
+          fi
+          if [ ! -d "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64" ]; then
+            echo "::error::NDK 28.2.13676358 is incomplete (missing Linux LLVM toolchain)"
+            exit 1
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Configure release signing
         env:
@@ -75,10 +122,17 @@ jobs:
               exit 1
             fi
           done
-          mkdir -p keystore
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > keystore/svaka-release.jks
+          KEYSTORE_DIR="$RUNNER_TEMP/svaka-signing"
+          mkdir -p "$KEYSTORE_DIR"
+          KEYSTORE="$KEYSTORE_DIR/svaka-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+          if ! keytool -list -keystore "$KEYSTORE" -storepass "$ANDROID_STORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Release keystore does not open with the provided password and alias"
+            exit 1
+          fi
+          # Keep signing material outside the checked-out workspace.
           cat > signing.properties <<EOF
-          storeFile=../keystore/svaka-release.jks
+          storeFile=$KEYSTORE
           storePassword=$ANDROID_STORE_PASSWORD
           keyAlias=$ANDROID_KEY_ALIAS
           keyPassword=$ANDROID_KEY_PASSWORD
@@ -91,25 +145,54 @@ jobs:
           GIT_TERMINAL_PROMPT: '0'
         run: |
           set -euo pipefail
-          git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' fetch --tags --force
+          git_auth() {
+            git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' "$@"
+          }
+          fetched=false
+          for attempt in 1 2 3; do
+            if git_auth fetch --tags --force origin; then
+              fetched=true
+              break
+            fi
+            echo "Tag fetch attempt ${attempt} failed; retrying"
+            sleep $((attempt * 2))
+          done
+          if [ "$fetched" != "true" ]; then
+            echo "::error::Failed to fetch release tags from origin"
+            exit 1
+          fi
           VERSION_NAME=$(sed -n "s/.*versionName = \"\([^\"]*\)\".*/\1/p" app/build.gradle.kts | head -n1)
           VERSION_CODE=$(sed -n "s/.*versionCode = \([0-9][0-9]*\).*/\1/p" app/build.gradle.kts | head -n1)
+          if ! [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not parse versionName from app/build.gradle.kts (got '$VERSION_NAME')"
+            exit 1
+          fi
+          if ! [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not parse versionCode from app/build.gradle.kts (got '$VERSION_CODE')"
+            exit 1
+          fi
           BUMPED=false
-          if git rev-parse -q --verify "refs/tags/v$VERSION_NAME" >/dev/null; then
+          while git rev-parse -q --verify "refs/tags/v$VERSION_NAME" >/dev/null; do
             IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
-            NEW_NAME="${MAJOR}.${MINOR}.$((PATCH + 1))"
-            NEW_CODE=$((VERSION_CODE + 1))
-            sed -i -E "s/versionCode = [0-9]+/versionCode = $NEW_CODE/" app/build.gradle.kts
-            sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"$NEW_NAME\"/" app/build.gradle.kts
-            VERSION_NAME="$NEW_NAME"
-            VERSION_CODE="$NEW_CODE"
+            VERSION_NAME="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            VERSION_CODE=$((VERSION_CODE + 1))
             BUMPED=true
+          done
+          if [ "$BUMPED" = "true" ]; then
+            sed -i -E "s/versionCode = [0-9]+/versionCode = ${VERSION_CODE}/" app/build.gradle.kts
+            sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${VERSION_NAME}\"/" app/build.gradle.kts
+            APPLIED_NAME=$(sed -n "s/.*versionName = \"\([^\"]*\)\".*/\1/p" app/build.gradle.kts | head -n1)
+            APPLIED_CODE=$(sed -n "s/.*versionCode = \([0-9][0-9]*\).*/\1/p" app/build.gradle.kts | head -n1)
+            if [ "$APPLIED_NAME" != "$VERSION_NAME" ] || [ "$APPLIED_CODE" != "$VERSION_CODE" ]; then
+              echo "::error::Failed to apply version bump to app/build.gradle.kts"
+              exit 1
+            fi
           fi
           echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "bumped=$BUMPED" >> "$GITHUB_OUTPUT"
-          echo "Release version: v$VERSION_NAME ($VERSION_CODE)"
+          echo "Release version: v$VERSION_NAME ($VERSION_CODE), bumped=$BUMPED"
 
       - name: Build signed release
         run: |
@@ -117,22 +200,58 @@ jobs:
           chmod +x gradlew scripts/build-rust-android.sh
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Collect and verify APK
-        id: apk
+      - name: Verify release APK and stage release assets
+        id: assets
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
-          APK_NAME="Svaka-${RELEASE_TAG}-release.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
-          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose "$APK_NAME" >/dev/null
+          APK_IN="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_IN" ]; then
+            echo "::error::Signed release APK not found at $APK_IN"
+            exit 1
           fi
-          echo "apk=$APK_NAME" >> "$GITHUB_OUTPUT"
+          STAGE="$RUNNER_TEMP/release-assets"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          APK_OUT="$STAGE/Svaka-${RELEASE_TAG}-release.apk"
+          cp "$APK_IN" "$APK_OUT"
+          python3 scripts/verify_release_apk.py \
+            --apk "$APK_OUT" \
+            --tag "$RELEASE_TAG" \
+            --version-code "$RELEASE_VERSION_CODE" \
+            --cert-sha256 "$RELEASE_CERT_SHA256" \
+            --sdk "$ANDROID_HOME"
+          python3 scripts/ci_gates.py symbols app/build/generated/jniLibs/arm64-v8a/libsvaka_jni.so
+          python3 scripts/ci_gates.py elf16k "$APK_OUT"
+          python3 scripts/ci_gates.py licenses
+          python3 scripts/ci_gates.py mpl-bundle --out "$STAGE/mpl-sources"
+          python3 scripts/ci_gates.py sbom --out "$STAGE/svaka-sbom-${RELEASE_TAG}.cdx.json"
+          NOTICES="app/build/generated/thirdPartyNotices/THIRD_PARTY_NOTICES.md"
+          if [ ! -s "$NOTICES" ]; then
+            echo "::error::Generated THIRD_PARTY_NOTICES.md missing at $NOTICES"
+            exit 1
+          fi
+          cp "$NOTICES" "$STAGE/THIRD_PARTY_NOTICES.md"
+          tar -C "$STAGE" -czf "$STAGE/svaka-mpl-sources-${RELEASE_TAG}.tar.gz" mpl-sources
+          rm -rf "$STAGE/mpl-sources"
+          (
+            cd "$STAGE"
+            sha256sum \
+              "Svaka-${RELEASE_TAG}-release.apk" \
+              "svaka-sbom-${RELEASE_TAG}.cdx.json" \
+              "THIRD_PARTY_NOTICES.md" \
+              "svaka-mpl-sources-${RELEASE_TAG}.tar.gz" > SHA256SUMS.txt
+          )
+          cat "$STAGE/SHA256SUMS.txt"
+          echo "dir=$STAGE" >> "$GITHUB_OUTPUT"
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            echo "Dry run: verification passed; skipping version commit, tag, and GitHub Release."
+          fi
 
       - name: Commit version bump
-        if: steps.version.outputs.bumped == 'true'
+        if: env.DRY_RUN != 'true' && steps.version.outputs.bumped == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: '0'
@@ -147,7 +266,11 @@ jobs:
           # main can advance while the release is building (e.g. a docs push); rebase the
           # version bump onto the current tip and retry instead of failing the release.
           for attempt in 1 2 3 4 5; do
-            git fetch origin main
+            if ! git_auth fetch origin main; then
+              echo "Fetch attempt ${attempt} failed; retrying"
+              sleep $((attempt * 2))
+              continue
+            fi
             if ! git rebase origin/main; then
               git rebase --abort || true
               echo "::error::Version bump conflicts with origin/main; resolve app/build.gradle.kts and re-run."
@@ -157,35 +280,82 @@ jobs:
               echo "Pushed release version bump for v${VERSION_NAME} to main"
               exit 0
             fi
-            echo "Push attempt ${attempt} rejected (main moved again); retrying after rebase"
+            echo "Push attempt ${attempt} rejected (main moved); retrying after rebase"
             sleep $((attempt * 2))
           done
           echo "::error::Failed to push release version bump after retries."
           exit 1
 
       - name: Push release tag
+        if: env.DRY_RUN != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GIT_TERMINAL_PROMPT: '0'
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG"; then
-            echo "Tag $RELEASE_TAG already exists"
-          else
-            git tag -a "$RELEASE_TAG" -m "SVAKA $RELEASE_TAG"
-            git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' push origin "$RELEASE_TAG"
-          fi
+          git_auth() {
+            git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' "$@"
+          }
+          TARGET_COMMIT=$(git rev-parse HEAD)
+          for attempt in 1 2 3 4 5; do
+            if git_auth fetch --tags --force origin; then
+              REMOTE_TAG_SHA=$(git_auth ls-remote origin "refs/tags/${RELEASE_TAG}" 2>/dev/null | awk '{print $1}' | head -n1 || true)
+              if [ -n "$REMOTE_TAG_SHA" ]; then
+                REMOTE_COMMIT=$(git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" || true)
+                if [ "$REMOTE_COMMIT" = "$TARGET_COMMIT" ]; then
+                  echo "Tag ${RELEASE_TAG} already points at ${TARGET_COMMIT}"
+                  exit 0
+                fi
+                echo "::error::Tag ${RELEASE_TAG} already exists at ${REMOTE_COMMIT:-unknown}, expected ${TARGET_COMMIT}"
+                exit 1
+              fi
+              git tag -f -a "$RELEASE_TAG" -m "SVAKA $RELEASE_TAG" "$TARGET_COMMIT"
+              if git_auth push origin "refs/tags/${RELEASE_TAG}"; then
+                echo "Pushed tag ${RELEASE_TAG} at ${TARGET_COMMIT}"
+                exit 0
+              fi
+            fi
+            echo "Tag push attempt ${attempt} failed; retrying"
+            sleep $((attempt * 4))
+          done
+          echo "::error::Failed to push release tag ${RELEASE_TAG} after retries."
+          exit 1
 
       - name: Create GitHub Release
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
-          APK_PATH: ${{ steps.apk.outputs.apk }}
+          ASSET_DIR: ${{ steps.assets.outputs.dir }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
-          else
-            gh release create "$RELEASE_TAG" "$APK_PATH" --verify-tag --title "SVAKA $RELEASE_TAG" --generate-notes
-          fi
+          ASSETS=(
+            "$ASSET_DIR/Svaka-${RELEASE_TAG}-release.apk"
+            "$ASSET_DIR/SHA256SUMS.txt"
+            "$ASSET_DIR/svaka-sbom-${RELEASE_TAG}.cdx.json"
+            "$ASSET_DIR/THIRD_PARTY_NOTICES.md"
+            "$ASSET_DIR/svaka-mpl-sources-${RELEASE_TAG}.tar.gz"
+          )
+          for f in "${ASSETS[@]}"; do
+            if [ ! -s "$f" ]; then
+              echo "::error::Missing release asset: $f"
+              exit 1
+            fi
+          done
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              if gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber --repo "$GITHUB_REPOSITORY"; then
+                echo "Updated existing GitHub Release ${RELEASE_TAG}"
+                exit 0
+              fi
+            elif gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+              --verify-tag --latest --title "SVAKA ${RELEASE_TAG}" --generate-notes --repo "$GITHUB_REPOSITORY"; then
+              echo "Created GitHub Release ${RELEASE_TAG}"
+              exit 0
+            fi
+            echo "GitHub Release publish attempt ${attempt} failed; retrying"
+            sleep $((attempt * 3))
+          done
+          echo "::error::Failed to publish GitHub Release ${RELEASE_TAG} after retries."
+          exit 1
