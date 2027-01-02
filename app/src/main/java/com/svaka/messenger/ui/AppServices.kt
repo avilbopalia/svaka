@@ -144,6 +144,7 @@ class AppServices(
     },
     private val callControllerProvider: () -> com.svaka.messenger.calls.CallController? = { null },
     private val liveSessionProvider: () -> LiveMlsSessionManager? = { null },
+    private val lanSessionCloser: (ByteArray) -> Unit = {},
     private val recoveryKitExporter: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit export is not configured"))
     },
@@ -250,7 +251,10 @@ class AppServices(
         localDeviceSigner = localDeviceSigner,
         localAdminDeviceId = localDeviceId(),
         callControllerProvider = callControllerProvider,
-        deviceRemovalHandler = { target -> runCatching { liveSessionProvider()?.removeDeviceFromGroups(target) } },
+        deviceRemovalHandler = { target ->
+            runCatching { liveSessionProvider()?.removeDeviceFromGroups(target) }
+            lanSessionCloser(target)
+        },
     )
 
     private val sharedSettingsVm = SettingsViewModel(
@@ -1582,6 +1586,7 @@ class AppServices(
                 },
                 callControllerProvider = { runCatching { callController }.getOrNull() },
                 liveSessionProvider = { runCatching { liveSession }.getOrNull() },
+                lanSessionCloser = { target -> runCatching { lanSyncServiceRef.get()?.closeSessionsForDevice(target) } },
                 mediaDataSourceRegistry = liveMediaRegistry,
                 vaultPlaintextOpener = { blobId ->
                     if (lc.state.value == AppLockState.FULLY_UNLOCKED) {

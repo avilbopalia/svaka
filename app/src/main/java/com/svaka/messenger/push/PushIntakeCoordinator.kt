@@ -101,7 +101,7 @@ class PushIntakeCoordinator(
                 val secrets = store.load(instance)
                     ?: return PushWakeResult.Dropped(DropReason.NO_SUBSCRIPTION_KEYS)
                 try {
-                    PushCrypto.decrypt(messageContent, secrets.uaPrivateScalar, secrets.authSecret)
+                    PushCrypto.decrypt(messageContent, secrets.uaPrivateScalar, secrets.effectiveUaPublic(), secrets.authSecret)
                 } catch (_: Exception) {
                     return PushWakeResult.Dropped(DropReason.DECRYPT_FAILED)
                 } finally {

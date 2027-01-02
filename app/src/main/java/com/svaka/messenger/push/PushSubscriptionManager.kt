@@ -38,15 +38,22 @@ class PushSubscriptionSecrets(
     val uaPrivateScalar: ByteArray,
     val authSecret: ByteArray,
     val endpointUrl: String? = null,
+    val uaPublic: ByteArray? = null,
 ) {
     init {
         require(uaPrivateScalar.size == 32) { "P-256 private scalar must be 32B" }
         require(authSecret.size == 16) { "auth secret must be 16B" }
+        require(uaPublic == null || uaPublic.size == PushCrypto.PUBLIC_KEY_LENGTH) {
+            "uaPublic must be ${PushCrypto.PUBLIC_KEY_LENGTH}B"
+        }
     }
+
+    fun effectiveUaPublic(): ByteArray = uaPublic ?: PushCrypto.publicPointFromScalar(uaPrivateScalar)
 
     fun wipe() {
         uaPrivateScalar.fill(0)
         authSecret.fill(0)
+        uaPublic?.fill(0)
     }
 }
 
@@ -72,14 +79,14 @@ class InMemoryPushKeyStore : PushKeyStore {
 
     @Synchronized override fun updateEndpoint(instance: String, endpointUrl: String): PushSubscriptionSecrets? {
         val cur = map[instance] ?: return null
-        val next = PushSubscriptionSecrets(cur.uaPrivateScalar.copyOf(), cur.authSecret.copyOf(), endpointUrl)
+        val next = PushSubscriptionSecrets(cur.uaPrivateScalar.copyOf(), cur.authSecret.copyOf(), endpointUrl, cur.uaPublic?.copyOf())
         cur.wipe()
         map[instance] = next
         return next
     }
 
     @Synchronized override fun load(instance: String): PushSubscriptionSecrets? = map[instance]?.let {
-        PushSubscriptionSecrets(it.uaPrivateScalar.copyOf(), it.authSecret.copyOf(), it.endpointUrl)
+        PushSubscriptionSecrets(it.uaPrivateScalar.copyOf(), it.authSecret.copyOf(), it.endpointUrl, it.uaPublic?.copyOf())
     }
 
     @Synchronized override fun delete(instance: String) {
@@ -118,7 +125,7 @@ class KeystorePushKeyStore(
 
     override fun updateEndpoint(instance: String, endpointUrl: String): PushSubscriptionSecrets? {
         val cur = load(instance) ?: return null
-        val next = PushSubscriptionSecrets(cur.uaPrivateScalar.copyOf(), cur.authSecret.copyOf(), endpointUrl)
+        val next = PushSubscriptionSecrets(cur.uaPrivateScalar.copyOf(), cur.authSecret.copyOf(), endpointUrl, cur.uaPublic?.copyOf())
         cur.wipe()
         save(instance, next)
         return next
@@ -204,7 +211,7 @@ class SvakaPushKeyManager(
     override fun decrypt(instance: String, message: ByteArray): ByteArray {
         val secrets = store.load(instance) ?: return ByteArray(0)
         return try {
-            PushCrypto.decrypt(message, secrets.uaPrivateScalar, secrets.authSecret)
+            PushCrypto.decrypt(message, secrets.uaPrivateScalar, secrets.effectiveUaPublic(), secrets.authSecret)
         } catch (_: Exception) {
             ByteArray(0)
         } finally {
@@ -220,15 +227,17 @@ class SvakaPushKeyManager(
         }
         val scalar = generateScalar()
         val auth = ByteArray(16).also { random.nextBytes(it) }
-        store.save(instance, PushSubscriptionSecrets(scalar, auth, null))
+        val uaPublic = PushCrypto.publicPointFromScalar(scalar)
+        store.save(instance, PushSubscriptionSecrets(scalar, auth, null, uaPublic))
         scalar.fill(0)
         auth.fill(0)
+        uaPublic.fill(0)
     }
 
     override fun getPublicKeySet(instance: String): org.unifiedpush.android.connector.data.PublicKeySet? {
         val s = store.load(instance) ?: return null
         return try {
-            val pub = PushCrypto.publicPointFromScalar(s.uaPrivateScalar)
+            val pub = s.effectiveUaPublic()
             val enc = Base64.getUrlEncoder().withoutPadding()
             org.unifiedpush.android.connector.data.PublicKeySet(enc.encodeToString(pub), enc.encodeToString(s.authSecret))
         } finally {

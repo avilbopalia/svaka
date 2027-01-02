@@ -39,6 +39,9 @@ class LanSyncService(
     /** Stops the inbound sync server and releases its sockets. */
     fun stopServer() = runCatching { transport.stopServer() }
 
+    /** Closes authenticated sessions for a revoked device. */
+    fun closeSessionsForDevice(deviceId: ByteArray) = runCatching { transport.closeSessionsForDevice(deviceId) }
+
     private fun handleInboundFrame(frame: VerifiedPeerFrame) {
         val parsed = SyncFrames.parse(frame.payload) ?: return
         when (parsed.kind) {

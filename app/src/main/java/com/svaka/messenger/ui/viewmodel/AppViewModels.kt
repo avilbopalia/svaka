@@ -737,16 +737,9 @@ class SettingsViewModel(
                 notificationPrivacy = runCatching { NotificationPrivacyLevel.valueOf(value) }
                     .getOrDefault(current.notificationPrivacy),
             )
-            "lockMode" -> current.copy(
-                lockMode = runCatching { LockMode.valueOf(value) }.getOrDefault(current.lockMode),
-            )
-            "autoLockTimeoutMs" -> {
-                val ms = value.toLongOrNull()
-                if (ms == null || !LockTimeouts.isValid(ms)) return false
-                current.copy(autoLockTimeoutMs = ms)
-            }
-
-            "lockOnBackground" -> current.copy(lockOnBackground = value.toBoolean())
+            "lockMode" -> return false // security settings require local biometric confirmation; never apply remotely
+            "autoLockTimeoutMs" -> return false
+            "lockOnBackground" -> return false
             "oledBlack" -> current.copy(oledBlack = value.toBoolean())
             "amberAccent" -> current.copy(amberAccent = value.toBoolean())
             "stunUrlsText" -> current.copy(stunUrlsText = value.take(512))

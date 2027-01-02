@@ -252,12 +252,10 @@ object PushCrypto {
      * @throws IllegalArgumentException on structural errors (lengths, key id, record sizes).
      * @throws javax.crypto.AEADBadTagException if authentication fails.
      */
-    fun decrypt(body: ByteArray, uaPrivateScalar: ByteArray, authSecret: ByteArray): ByteArray {
-        require(body.size >= HEADER_LENGTH + MIN_RECORD_SIZE) {
-            "aes128gcm body is too short: ${body.size} octets"
-        }
-        require(body.size <= MAX_BODY_LENGTH) {
-            "aes128gcm body of ${body.size} octets exceeds the $MAX_BODY_LENGTH octet limit"
+    fun decrypt(body: ByteArray, uaPrivateScalar: ByteArray, uaPublic: ByteArray, authSecret: ByteArray): ByteArray {
+        require(uaPublic.size == PUBLIC_KEY_LENGTH) { "uaPublic must be $PUBLIC_KEY_LENGTH octets" }
+        require(body.size == BODY_LENGTH) {
+            "aes128gcm body must be exactly $BODY_LENGTH octets, was ${body.size}"
         }
         require(authSecret.size == AUTH_SECRET_LENGTH) {
             "authentication secret must be $AUTH_SECRET_LENGTH octets, was ${authSecret.size}"
@@ -271,8 +269,8 @@ object PushCrypto {
         }
         val asPublic = body.copyOfRange(SALT_LENGTH + 5, HEADER_LENGTH)
         decodePublicPoint(asPublic)
-        require(recordSize >= MIN_RECORD_SIZE) {
-            "record size $recordSize is below the $MIN_RECORD_SIZE octet minimum"
+        require(recordSize == RECORD_SIZE) {
+            "unsupported aes128gcm record size: $recordSize (expected $RECORD_SIZE)"
         }
 
         val records = body.copyOfRange(HEADER_LENGTH, body.size)
@@ -281,7 +279,6 @@ object PushCrypto {
             "final record of $trailing octets is too short to hold a delimiter and a tag"
         }
 
-        val uaPublic = publicPointFromScalar(uaPrivateScalar)
         val ecdhSecret = ecdhSharedSecret(uaPrivateScalar, asPublic)
         val keys = deriveContentKeys(authSecret, salt, ecdhSecret, uaPublic, asPublic)
         try {
@@ -656,10 +653,7 @@ object PushCrypto {
     private fun fixedWidth(value: BigInteger): ByteArray =
         ByteArray(SCALAR_LENGTH).also { writeFixedWidth(value, it, 0) }
 
-    /**
-     * Affine point addition on the curve (used only to derive a public key from a scalar, since
-     * `KeyAgreement` returns just the X coordinate).
-     */
+    /** Affine point addition on the curve. */
     private fun add(p1: ECPoint?, p2: ECPoint?): ECPoint? {
         if (p1 == null) return p2
         if (p2 == null) return p1
@@ -672,8 +666,8 @@ object PushCrypto {
         val p = field.p
         val slope = when {
             x1 == x2 -> {
-                if ((y1 + y2).mod(p).signum() == 0) return null // p2 == -p1
-                if (y1.mod(p).signum() == 0) return null // group has no order-2 point
+                if ((y1 + y2).mod(p).signum() == 0) return null
+                if (y1.mod(p).signum() == 0) return null
                 val numerator = x1.multiply(x1).multiply(BigInteger.valueOf(3)).add(p256.curve.a)
                 val denominator = y1.shiftLeft(1)
                 numerator.multiply(denominator.modInverse(p)).mod(p)

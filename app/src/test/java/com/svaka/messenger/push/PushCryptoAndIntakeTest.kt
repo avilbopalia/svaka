@@ -50,15 +50,15 @@ class PushCryptoAndIntakeTest {
 
         val body = PushCrypto.encryptWithFreshEphemeral(ua.publicPoint, auth, salt, pt)
         assertEquals(PushCrypto.BODY_LENGTH, body.size)
-        assertArrayEquals(pt, PushCrypto.decrypt(body, ua.privateScalar, auth))
+        assertArrayEquals(pt, PushCrypto.decrypt(body, ua.privateScalar, ua.publicPoint, auth))
 
         val tampered = body.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 0x01).toByte() }
         assertThrows(AEADBadTagException::class.java) {
-            PushCrypto.decrypt(tampered, ua.privateScalar, auth)
+            PushCrypto.decrypt(tampered, ua.privateScalar, ua.publicPoint, auth)
         }
         val wrongUa = PushCrypto.EphemeralKeyPair.generate()
         assertThrows(AEADBadTagException::class.java) {
-            PushCrypto.decrypt(body, wrongUa.privateScalar, auth)
+            PushCrypto.decrypt(body, wrongUa.privateScalar, wrongUa.publicPoint, auth)
         }
     }
 

@@ -194,6 +194,12 @@ class LanTlsTransport(
         serverSocket = null
     }
 
+    /** Closes authenticated sessions for a revoked device so inbound frames stop being processed. */
+    fun closeSessionsForDevice(deviceId: ByteArray) {
+        sessions.filter { it.remoteDeviceId.contentEquals(deviceId) }.forEach { runCatching { it.closeBlocking() } }
+        sessions.removeAll { it.remoteDeviceId.contentEquals(deviceId) }
+    }
+
     override suspend fun startListening(onFrame: suspend (VerifiedPeerFrame) -> Unit): Result<Unit> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -243,6 +249,7 @@ class LanTlsTransport(
 
             while (!serverClosed.get() && !socket.isClosed) {
                 try {
+                    if (rosterTransportPub(clientDev) == null) break
                     val frame = LanPeerSession.readFrameRaw(input, maxFrameBytes)
                     onFrame(VerifiedPeerFrame(clientDev.copyOf(), frame))
                 } catch (e: SocketTimeoutException) {
