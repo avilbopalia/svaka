@@ -2892,11 +2892,14 @@ real-push, soak, or external-audit gates (§15.1) complete.
 ### Checklist and releases
 
 - **§12 tracker:** 18/18 items complete, 0 open.
-- **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3, v1.0.4 — each
-  publishes the signed `Svaka-vX.Y.Z-release.apk`. Green runs: `53159272027`, `53159680855`,
-  `53178274134`, `53179922644` (v1.0.3 tag on `5413bfb`), and `53258739304` (v1.0.4, job 2m52s,
-  tag on `2de103d`). From the hardened workflow onward (see below) the release also carries
-  `SHA256SUMS.txt`, CycloneDX SBOM, `THIRD_PARTY_NOTICES.md`, and the MPL source tarball.
+- **Published releases (GitHub Actions):** v1.0.0, v1.0.1, v1.0.2, v1.0.3, v1.0.4, v1.0.5, v1.0.6
+  — each publishes the signed `Svaka-vX.Y.Z-release.apk`. Green runs: `53159272027`,
+  `53159680855`, `53178274134`, `53179922644` (v1.0.3 tag on `5413bfb`), `53258739304` (v1.0.4,
+  job 2m52s, tag on `2de103d`), `53262909342` (v1.0.5, tag on `022afbb`, bump `5c4e7c7`), and
+  `53266383507` (v1.0.6, 4m0s on `08197c7`, UX feedback round: Vault delete, chat delete,
+  Save to Vault, compact timestamped bubbles, Graphite polish; bump `9fa7ebf`). From the
+  hardened workflow onward (see below) the release also carries `SHA256SUMS.txt`, CycloneDX SBOM,
+  `THIRD_PARTY_NOTICES.md`, and the MPL source tarball.
 - **CI workflow (2027-01-02):** `.github/workflows/android-release.yml` is a single `release` job:
   `assembleRelease` → fail-closed APK verification + license/symbol/ELF/MPL/SBOM gates → version-bump
   commit → tag → GitHub Release with all assets. The `device-smoke` job (emulator + duplicated
@@ -2961,7 +2964,7 @@ real-push, soak, or external-audit gates (§15.1) complete.
   QA and release variants (previously release-only).
 - Deprecated `material-icons` replaced with auto-mirrored variants.
 
-### UX feedback round 2 (2027-01-02, Graphite polish + defect fixes)
+### UX feedback round 2 (2027-01-02, shipped v1.0.6 — Graphite polish + defect fixes)
 
 User-reported defects fixed (all covered by the local gates above and emulator walkthrough):
 
