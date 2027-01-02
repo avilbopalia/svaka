@@ -2274,6 +2274,7 @@ class AppServices(
                 return svc
             }
             // UnifiedPush intake + call ring path (wired with StrictStagingStore when Strict/Startup locked).
+            val sharedPushRateLimiter = com.svaka.messenger.push.PushWakeRateLimiter()
             com.svaka.messenger.push.PushRuntimeHooks.intakeProvider = {
                 runCatching {
                     val lockedStrict = lc.state.value == AppLockState.STRICT_LOCKED || lc.state.value == AppLockState.STARTUP_LOCKED
@@ -2283,6 +2284,7 @@ class AppServices(
                             database = null,
                             isActiveRosterDevice = { false },
                             originTransportPubKey = { null },
+                            rateLimiter = sharedPushRateLimiter,
                             stagingStore = strictStaging,
                             isStrictLocked = { true },
                         )
@@ -2296,6 +2298,7 @@ class AppServices(
                             originTransportPubKey = { id ->
                                 runCatching { db.rosterDao().device(id)?.transportPubkey }.getOrNull()
                             },
+                            rateLimiter = sharedPushRateLimiter,
                             stagingStore = strictStaging,
                             isStrictLocked = {
                                 lc.state.value == AppLockState.STRICT_LOCKED || lc.state.value == AppLockState.STARTUP_LOCKED

@@ -49,7 +49,7 @@ class StrictStagingStore(
     fun append(envelope: ByteArray): StagingAppendResult {
         if (envelope.isEmpty() || envelope.size > MAX_FRAME_BYTES) return StagingAppendResult.REJECTED_FRAME_TOO_LARGE
         val frameSize = HEADER_BYTES + envelope.size
-        val current = totalCompleteBytes()
+        val current = segments().sumOf { it.length() }
         if (freeSpace() - frameSize < minFreeBytes) return StagingAppendResult.REJECTED_LOW_DISK
         if (current + frameSize > maxBytes) return StagingAppendResult.REJECTED_CAP
 
