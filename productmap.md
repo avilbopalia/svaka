@@ -2904,7 +2904,14 @@ real-push, soak, or external-audit gates (§15.1) complete.
   `workflow_dispatch` `dry_run` input to validate build+verify without publishing; license POM
   fetches retry transient network failures; release now uploads `SHA256SUMS.txt`, SBOM,
   `THIRD_PARTY_NOTICES.md`, and `svaka-mpl-sources-<tag>.tar.gz` alongside the APK (closes the
-  previous MPL source-availability/artifact gap).
+  previous MPL source-availability/artifact gap). The hardened workflow was validated without
+  publishing via `workflow_dispatch` `dry_run=true` on `5e397e0` (run `53262559703`, green 3m8s):
+  `VERIFY PASS` on the signed `Svaka-v1.0.5-release.apk` (cert SHA-256 pinned match, package/
+  version/ABI/size checks), 7 JNI-only symbols, 16 KB ELF/APK alignment, 240 Cargo + 129 Gradle
+  licenses allowed, 4 verified MPL `.crate` archives, CycloneDX SBOM, `SHA256SUMS.txt` staged, and
+  commit/tag/release steps skipped. Two dry-run iterations fixed runner-only `apksigner` parsing
+  (newer build-tools label signers as `V2 Signer: certificate SHA-256 digest:`; script now strips
+  ANSI, accepts scheme-labelled signers, and requires a unique certificate digest).
 - **Release-push race fixed (`3ebbdf2`):** run `53258043725` on `61697ea` built and verified the
   APK but its version-bump push was rejected because `productmap.md` was pushed while it ran; the
   workflow now fetches/rebase-retries the bump up to 5 times before pushing, and tracker-only

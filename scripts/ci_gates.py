@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Iterable
@@ -191,17 +192,22 @@ def _fetch_pom_license_names(group: str, name: str, version: str) -> list[str]:
     verification must therefore not depend on cache state.
     """
     path = f"{group.replace('.', '/')}/{name}/{version}/{name}-{version}.pom"
-    for repo in _POM_REPOS:
-        try:
-            req = urllib.request.Request(f"{repo}/{path}", headers={"User-Agent": "svaka-ci-gate/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 - fixed public repos
-                data = resp.read(2_000_000)
-            root = ET.fromstring(data)
-        except Exception:
-            continue
-        names = _pom_license_names(root)
-        if names:
-            return names
+    # Fresh-cache license checks need these POMs; retry transient network failures so a
+    # flaky repo connection cannot fail a release job.
+    for attempt in range(3):
+        for repo in _POM_REPOS:
+            try:
+                req = urllib.request.Request(f"{repo}/{path}", headers={"User-Agent": "svaka-ci-gate/1.0"})
+                with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 - fixed public repos
+                    data = resp.read(2_000_000)
+                root = ET.fromstring(data)
+            except Exception:
+                continue
+            names = _pom_license_names(root)
+            if names:
+                return names
+        if attempt < 2:
+            time.sleep(1 + attempt)
     return []
 
 
