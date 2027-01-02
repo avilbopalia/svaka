@@ -60,6 +60,7 @@ class LockController(
     private var timeoutMs: Long = autoLockTimeoutMs.also { require(LockTimeouts.isValid(it)) { "invalid auto-lock timeout" } }
     private var lockAtMonotonicMs: Long? = null
     private var backgroundedAtMs: Long? = null
+    private var panicLockUntilMs: Long? = null
 
     private val _state = MutableStateFlow(AppLockState.STRICT_LOCKED)
     val state: StateFlow<AppLockState> = _state.asStateFlow()
@@ -138,8 +139,8 @@ class LockController(
         if (newMode == LockMode.STRICT && _state.value == AppLockState.VAULT_LOCKED) {
             mode = newMode
             _modeState.value = newMode
-            _state.value = AppLockState.STRICT_LOCKED
             effects.closeDatabaseAndRustCaches()
+            _state.value = AppLockState.STRICT_LOCKED
             effects.persistModeAndSchedule(mode, _state.value)
             return
         }
@@ -157,6 +158,7 @@ class LockController(
      * are executed synchronously before content can be observed.
      */
     fun unlockSucceeded(scope: UnlockScope) {
+        if (panicLockUntilMs != null && monotonicClockMs() < panicLockUntilMs!!) return
         when (mode) {
             LockMode.STRICT -> {
                 if (_state.value != AppLockState.STRICT_LOCKED) return
@@ -170,6 +172,7 @@ class LockController(
         }
         lockAtMonotonicMs = if (_state.value == AppLockState.FULLY_UNLOCKED) monotonicClockMs() + timeoutMs else null
         lastLockReason = null
+        panicLockUntilMs = null
         effects.persistModeAndSchedule(mode, _state.value)
     }
 
@@ -201,6 +204,7 @@ class LockController(
         lastLockReason = reason
         _state.value = target
         lockAtMonotonicMs = null
+        if (reason == LockReason.PANIC) panicLockUntilMs = monotonicClockMs() + 5_000L
         effects.persistModeAndSchedule(mode, target)
         if (reason == LockReason.PANIC) lastPanicAt = monotonicClockMs()
     }

@@ -33,23 +33,31 @@ class VaultManifestSync(
         // Only an ACTIVE roster device may write vault metadata.
         val senderActive = database.rosterDao().device(senderDeviceId)?.status == 1
         if (!senderActive) return Outcome()
+        val senderMember = database.rosterDao().device(senderDeviceId)?.memberId
         val conv = database.mlsDao().conversation(conversationId) ?: return Outcome()
         val convType = runCatching { ConversationType.fromWire(conv.kind) }.getOrNull() ?: return Outcome()
         return when (kind) {
-            AppEnvelopeKind.VAULT_MANIFEST -> storeManifest(bodyBytes, convType)
+            AppEnvelopeKind.VAULT_MANIFEST -> storeManifest(bodyBytes, convType, senderMember)
             AppEnvelopeKind.VAULT_FILE_KEY -> storeFileKey(bodyBytes, convType)
             else -> Outcome()
         }.also { if (it.manifestStored || it.dekStored) runCatching { onStored() } }
     }
 
-    private fun storeManifest(bodyBytes: ByteArray, convType: ConversationType): Outcome {
+    private fun storeManifest(bodyBytes: ByteArray, convType: ConversationType, senderMember: ByteArray?): Outcome {
         val manifest = runCatching { BackupService.manifestFromCbor(bodyBytes) }.getOrNull() ?: return Outcome()
         when (convType) {
-            ConversationType.FAMILY -> if (manifest.scopeType != VaultImportService.SCOPE_FAMILY) return Outcome()
+            ConversationType.FAMILY -> {
+                if (manifest.scopeType != VaultImportService.SCOPE_FAMILY) return Outcome()
+                val writerMember = database.rosterDao().device(manifest.writerDeviceId)?.memberId
+                if (writerMember == null || database.rosterDao().device(manifest.writerDeviceId)?.status != 1) return Outcome()
+            }
             ConversationType.SELF_SYNC -> {
                 if (manifest.scopeType != VaultImportService.SCOPE_PERSONAL) return Outcome()
                 val owner = manifest.scopeOwnerMemberId ?: return Outcome()
                 if (!owner.contentEquals(localMemberId())) return Outcome()
+                if (senderMember == null || !senderMember.contentEquals(localMemberId())) return Outcome()
+                val writerMember = database.rosterDao().device(manifest.writerDeviceId)?.memberId
+                if (writerMember == null || !writerMember.contentEquals(localMemberId())) return Outcome()
             }
             ConversationType.DIRECT -> return Outcome()
         }
@@ -69,16 +77,15 @@ class VaultManifestSync(
         // The manifest (if already synced) defines which scope owns the blob; DEK rows are
         // global by blob_id, so channel validation is enforced when a manifest exists.
         val manifest = database.vaultDao().allManifests().firstOrNull { it.blobId == body.blobId }
-        if (manifest != null) {
-            val ok = when (convType) {
-                ConversationType.FAMILY -> manifest.scopeType == VaultImportService.SCOPE_FAMILY
-                ConversationType.SELF_SYNC -> manifest.scopeType == VaultImportService.SCOPE_PERSONAL
-                ConversationType.DIRECT -> false
-            }
-            if (!ok) return Outcome()
+        if (manifest == null) return Outcome()
+        val ok = when (convType) {
+            ConversationType.FAMILY -> manifest.scopeType == VaultImportService.SCOPE_FAMILY
+            ConversationType.SELF_SYNC -> manifest.scopeType == VaultImportService.SCOPE_PERSONAL
+            ConversationType.DIRECT -> false
         }
+        if (!ok) return Outcome()
         val now = System.currentTimeMillis()
-        database.vaultDao().upsertSealedDek(
+        database.vaultDao().insertSealedDekIfAbsent(
             SealedDekEnvelopeEntity(body.blobId, body.sealedDek.copyOf(), body.aadBytes.copyOf(), now),
         )
         return Outcome(dekStored = true)

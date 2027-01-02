@@ -341,7 +341,8 @@ data class AttestationPolicy(
     val requireHardwareBacked: Boolean = true,
     val allowVerifiedBootStates: Set<VerifiedBootState> = setOf(VerifiedBootState.VERIFIED),
     val requireDeviceLocked: Boolean = true,
-    val blockOnStaleCrl: Boolean = false,
+    val blockOnStaleCrl: Boolean = true,
+    val requireGeneratedKey: Boolean = true,
     val maxCrlAgeHours: Long = 7L * 24L,
     val requiredKeySizeBits: Int = 256,
     val requireAttestationExtension: Boolean = true,
@@ -406,8 +407,8 @@ class AttestationVerifier(
             throw AttestationException(AttestationFailureCode.CHALLENGE_MISMATCH, "attestation challenge mismatch")
         }
         val level = description.effectiveSecurityLevel
-        if (policy.requireHardwareBacked && level == AttestationSecurityLevel.SOFTWARE) {
-            throw AttestationException(AttestationFailureCode.SOFTWARE_KEY_BLOCKED, "attestation reports software security level")
+        if (policy.requireGeneratedKey && description.teeEnforced.origin != 0) {
+            throw AttestationException(AttestationFailureCode.SOFTWARE_KEY_BLOCKED, "attestation origin is not generated (origin=${description.teeEnforced.origin})")
         }
         if (policy.requireStrongBox && level != AttestationSecurityLevel.STRONGBOX) {
             throw AttestationException(AttestationFailureCode.STRONGBOX_REQUIRED, "StrongBox attestation required")

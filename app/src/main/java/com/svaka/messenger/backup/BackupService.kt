@@ -382,13 +382,12 @@ class BackupService(
                 val written = ArrayList<File>()
                 try {
                     for ((blobId, entity) in blobMetas) {
+                        require(!blobId.contains('/') && !blobId.contains('\\') && !blobId.contains("..") && blobId.isNotBlank()) { "invalid blobId" }
                         val chunks = blobChunks[blobId] ?: throw BackupException(ErrorCode.WIRE_MALFORMED, "blob $blobId has no chunks")
                         val ordered = chunks.entries.sortedBy { it.key }
                         require(ordered.map { it.key } == (0 until ordered.size).map { it.toLong() }) { "blob $blobId chunk gap" }
                         val target = File(blobStore.committedDir, "$blobId.svblob")
-                        if (!target.isFile) {
-                            target.createNewFile()
-                        }
+                        require(!target.exists()) { "committed blob already exists: $blobId" }
                         written += target
                         val digest = MessageDigest.getInstance("SHA-256")
                         var total = 0L
@@ -406,47 +405,52 @@ class BackupService(
                     written.forEach { runCatching { it.delete() } }
                     throw e
                 }
-                // 1b) Re-seal DEKs to the restoring device's envelope public key, using the
-                // backed-up envelope private keyset (present only inside the authenticated
-                // container). On fresh install without a local keypair yet, hand keysetBytes
-                // to the caller callback before zeroizing.
-                val keysetBytes = envelopeKeysetBytes
-                val newEnvelopePublic = restoreEnvelopePublic?.invoke()
-                if (keysetBytes != null && newEnvelopePublic != null && sealedDeks.isNotEmpty()) {
-                    val oldPrivate = CleartextKeysetHandle.parseFrom(keysetBytes)
-                    val oldDecrypt = VaultCrypto.hybridDecrypt(oldPrivate)
-                    val resealed = sealedDeks.map { sealed ->
-                        val dek = VaultCrypto.openDek(oldDecrypt, sealed.blobId, sealed.sealedDek)
-                        try {
-                            val newSealed = VaultCrypto.sealDek(newEnvelopePublic, sealed.blobId, dek)
-                            sealed.copy(sealedDek = newSealed)
-                        } finally {
-                            dek.fill(0)
+                try {
+                    // 1b) Re-seal DEKs to the restoring device's envelope public key, using the
+                    // backed-up envelope private keyset (present only inside the authenticated
+                    // container). On fresh install without a local keypair yet, hand keysetBytes
+                    // to the caller callback before zeroizing.
+                    val keysetBytes = envelopeKeysetBytes
+                    val newEnvelopePublic = restoreEnvelopePublic?.invoke()
+                    if (keysetBytes != null && newEnvelopePublic != null && sealedDeks.isNotEmpty()) {
+                        val oldPrivate = CleartextKeysetHandle.parseFrom(keysetBytes)
+                        val oldDecrypt = VaultCrypto.hybridDecrypt(oldPrivate)
+                        val resealed = sealedDeks.map { sealed ->
+                            val dek = VaultCrypto.openDek(oldDecrypt, sealed.blobId, sealed.sealedDek)
+                            try {
+                                val newSealed = VaultCrypto.sealDek(newEnvelopePublic, sealed.blobId, dek)
+                                sealed.copy(sealedDek = newSealed)
+                            } finally {
+                                dek.fill(0)
+                            }
+                        }
+                        sealedDeks.clear()
+                        sealedDeks.addAll(resealed)
+                    } else if (keysetBytes != null && newEnvelopePublic == null) {
+                        onEnvelopeKeysetRestored?.invoke(keysetBytes.copyOf())
+                    }
+                    // 2) One SQL transaction for all rows.
+                    database.runInTransaction {
+                        val dao = database.vaultDao()
+                        for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
+                        for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
+                        for (manifest in manifests) {
+                            dao.insertManifestIfAbsent(manifest)
+                            dao.insertBlobReferenceIfAbsent(
+                                BlobReferenceEntity(
+                                    SealedDekIntake.OWNER_VAULT_MANIFEST,
+                                    manifest.fileId,
+                                    manifest.blobId,
+                                    manifest.createdAtMs,
+                                ),
+                            )
                         }
                     }
-                    sealedDeks.clear()
-                    sealedDeks.addAll(resealed)
-                } else if (keysetBytes != null && newEnvelopePublic == null) {
-                    onEnvelopeKeysetRestored?.invoke(keysetBytes.copyOf())
+                    if (settings.isNotEmpty()) applySettings(settings)
+                } catch (e: Exception) {
+                    written.forEach { runCatching { it.delete() } }
+                    throw e
                 }
-                // 2) One SQL transaction for all rows.
-                database.runInTransaction {
-                    val dao = database.vaultDao()
-                    for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
-                    for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
-                    for (manifest in manifests) {
-                        dao.insertManifestIfAbsent(manifest)
-                        dao.insertBlobReferenceIfAbsent(
-                            BlobReferenceEntity(
-                                SealedDekIntake.OWNER_VAULT_MANIFEST,
-                                manifest.fileId,
-                                manifest.blobId,
-                                manifest.createdAtMs,
-                            ),
-                        )
-                    }
-                }
-                if (settings.isNotEmpty()) applySettings(settings)
             } finally {
                 envelopeKeysetBytes?.fill(0)
                 envelopeKeysetBytes = null
