@@ -362,18 +362,30 @@ class BackupService(
         private fun itemIdMatchesMeta(itemId: ByteArray, blobId: String): Boolean =
             sha256("blob-meta:$blobId".toByteArray(Charsets.UTF_8)).contentEquals(itemId)
 
-        private fun findChunkIndex(itemId: ByteArray, blobId: String): Long? {
-            val expectedIndex = blobChunks[blobId]?.size?.toLong() ?: 0L
-            if (sha256(chunkIdBytes(blobId, expectedIndex)).contentEquals(itemId)) {
-                return expectedIndex
-            }
-            for (delta in 1L..MAX_CHUNK_LOOKAHEAD) {
-                val candidate = expectedIndex + delta
-                if (sha256(chunkIdBytes(blobId, candidate)).contentEquals(itemId)) {
-                    return candidate
+        private var chunkOwnerCache: HashMap<String, Pair<String, Long>>? = null
+        private var chunkOwnerCacheBlobCount: Int = 0
+
+        private fun rebuildChunkOwnerCache() {
+            val cache = HashMap<String, Pair<String, Long>>()
+            for (blobId in blobMetas.keys) {
+                val base = blobChunks[blobId]?.size?.toLong() ?: 0L
+                for (delta in 0L..MAX_CHUNK_LOOKAHEAD) {
+                    val idx = base + delta
+                    val id = sha256(chunkIdBytes(blobId, idx))
+                    cache[id.joinToString("") { "%02x".format(it.toInt() and 0xff) }] = blobId to idx
                 }
             }
-            return null
+            chunkOwnerCache = cache
+            chunkOwnerCacheBlobCount = blobMetas.size
+        }
+
+        private fun findChunkIndex(itemId: ByteArray, blobId: String): Long? {
+            val cache = chunkOwnerCache
+            if (cache == null || chunkOwnerCacheBlobCount != blobMetas.size) rebuildChunkOwnerCache()
+            val key = itemId.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val cached = chunkOwnerCache!![key] ?: return null
+            if (cached.first != blobId) return null
+            return cached.second
         }
 
         override fun commitRestore() {
