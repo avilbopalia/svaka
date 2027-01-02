@@ -1510,6 +1510,9 @@ class AppServices(
                                 require(kit.kitBytes.size <= com.svaka.messenger.roster.RecoveryKitManager.MAX_KIT_BYTES) {
                                     "Recovery Kit exceeds ${com.svaka.messenger.roster.RecoveryKitManager.MAX_KIT_BYTES} bytes"
                                 }
+                                require(kit.kitBytes.size <= com.svaka.messenger.roster.RecoveryKitManager.MAX_KIT_BYTES) {
+                                    "Recovery Kit exceeds ${com.svaka.messenger.roster.RecoveryKitManager.MAX_KIT_BYTES} bytes"
+                                }
                                 sink.write(kit.kitBytes)
                                 kit.kitBytes.fill(0)
                                 recoveryAuthorityStore.delete()

@@ -195,6 +195,8 @@ class LiveMlsSessionManager(
         val local = localDeviceIdProvider()
         val conv = db.mlsDao().conversation(conversationId) ?: return
         val descriptor = runCatching { ConversationDescriptor.decode(conv.groupDescriptor) }.getOrNull() ?: return
+        val descriptorVerdict = descriptor.verifyAgainstRoster(rosterViewProvider())
+        if (descriptorVerdict is AuthorityVerdict.Denied) return
         val isSequencer = descriptor.sequencerPriorityDeviceIds.any { it.contentEquals(local) } ||
             descriptor.creatorDeviceId.contentEquals(local)
         if (!isSequencer) return
