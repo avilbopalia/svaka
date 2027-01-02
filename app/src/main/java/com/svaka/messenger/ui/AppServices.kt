@@ -768,6 +768,7 @@ class AppServices(
                         originTransportPubKey = { id ->
                             runCatching { db.rosterDao().device(id)?.transportPubkey }.getOrNull()
                         },
+                        rateLimiter = com.svaka.messenger.push.PushWakeRateLimiter(maxWakesPerWindow = Int.MAX_VALUE),
                     )
                     var needsSync = false
                     strictStaging.importAndDelete { frame ->
