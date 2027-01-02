@@ -555,7 +555,13 @@ class AppServices(
             val dbLock = Any()
             val dbWrapper = KeystoreDbKeyWrapper(app.filesDir)
 
+            val lcHolder = java.util.concurrent.atomic.AtomicReference<com.svaka.messenger.security.lock.LockController?>(null)
+
             fun ensureDbOpen(): SvakaDatabase = synchronized(dbLock) {
+                val lockState = lcHolder.get()?.state?.value
+                if (lockState == AppLockState.STRICT_LOCKED || lockState == AppLockState.STARTUP_LOCKED) {
+                    throw IllegalStateException("database locked")
+                }
                 openDb?.let { return it }
                 val rawKey = dbWrapper.getOrCreateRawKey()
                 try {
@@ -605,7 +611,6 @@ class AppServices(
                 return ByteArray(32)
             }
 
-            val lcHolder = java.util.concurrent.atomic.AtomicReference<com.svaka.messenger.security.lock.LockController?>(null)
             val liveMediaRegistry = VaultDataSourceRegistry { lcHolder.get()?.state?.value == com.svaka.messenger.security.lock.AppLockState.FULLY_UNLOCKED }
             lateinit var services: AppServices
             lateinit var liveSession: LiveMlsSessionManager
@@ -738,6 +743,7 @@ class AppServices(
                     liveMediaRegistry.closeAllOnLock()
                     thumbnailCacheClear?.invoke()
                     runCatching { liveSession.closeSession() }
+                    runCatching { callController.hangup() }
                     runCatching { lanSyncServiceRef.getAndSet(null)?.stopServer() }
                     cachedTransportSeedRef.getAndSet(null)?.fill(0)
                     mlsHandle = null
@@ -1061,6 +1067,10 @@ class AppServices(
                         val tlsCert = com.svaka.messenger.transport.SelfSignedTlsCertificate.create(tlsKp, "svaka-bootstrap", validityDays = 1)
                         val nowSec = System.currentTimeMillis() / 1000L
                         val meta = db.rosterDao().familyMeta() ?: throw IllegalStateException("Family genesis not initialized")
+                        val localRole = db.rosterDao().member(services.localMemberId())?.role ?: MemberRole.MEMBER.wire
+                        require(localRole in listOf(MemberRole.FOUNDING_ADMIN.wire, MemberRole.CO_ADMIN.wire)) {
+                            "admin role required to issue invites"
+                        }
                         val freePort = java.net.ServerSocket(0).use { it.localPort }.let { p -> if (p in 1024..65535) p else 38555 }
                         val adminCompressed = P256.parseUncompressed(kmPub).compressed
                         val hostHint = firstSiteLocalIpv4()
@@ -1445,6 +1455,7 @@ class AppServices(
                                 )
                                 sink.write(kit.kitBytes)
                                 kit.kitBytes.fill(0)
+                                recoveryAuthorityStore.delete()
                                 kit.kitBytes.size.toLong()
                             } finally {
                                 material.wipe()
