@@ -317,6 +317,13 @@ androidComponents {
     }
 }
 
+// Robolectric + Compose test rules leak static idling state across classes in the same JVM
+// (mixing createEmptyComposeRule and createComposeRule poisons the second class), so give
+// every test class a fresh JVM.
+tasks.withType<Test>().configureEach {
+    forkEvery = 1
+}
+
 detekt {
     buildUponDefaultConfig = true
     config.setFrom(rootProject.file("config/detekt/detekt.yml"))
