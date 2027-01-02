@@ -1,5 +1,7 @@
 package com.svaka.messenger.ui.viewmodel
 
+import android.os.Handler
+import android.os.Looper
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingConfig
@@ -7,6 +9,7 @@ import androidx.paging.PagingData
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import androidx.paging.cachedIn
+import androidx.room.InvalidationTracker
 import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.MessagingDao
 import com.svaka.messenger.messaging.DeliveryState
@@ -114,7 +117,23 @@ class RoomConversationPagingSource(
     private val dao: MessagingDao,
     private val conversationId: ByteArray,
     private val senderLabel: (ByteArray) -> String,
+    invalidationTracker: InvalidationTracker? = null,
 ) : PagingSource<Int, UiMessageRow>() {
+    init {
+        if (invalidationTracker != null) {
+            // A plain DAO list query does not invalidate a hand-written PagingSource, so
+            // observe the messages table and refresh when sends/receipts/deletes land.
+            val mainHandler = Handler(Looper.getMainLooper())
+            val observer = object : InvalidationTracker.Observer("messages") {
+                override fun onInvalidated(tables: Set<String>) {
+                    mainHandler.post { invalidate() }
+                }
+            }
+            invalidationTracker.addObserver(observer)
+            registerInvalidatedCallback { invalidationTracker.removeObserver(observer) }
+        }
+    }
+
     override fun getRefreshKey(state: PagingState<Int, UiMessageRow>): Int? = null
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, UiMessageRow> = try {
@@ -168,9 +187,11 @@ class ConversationViewModel(
     private val senderLabel: (ByteArray) -> String = { it.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }.take(8) },
     private val readReceiptsInitially: Boolean = false,
     private val disappearingInitiallySec: Long = 0L,
+    private val invalidationTracker: InvalidationTracker? = null,
     private val pagingSourceFactory: () -> PagingSource<Int, UiMessageRow> = {
-        RoomConversationPagingSource(messagingDao, conversationId, senderLabel)
+        RoomConversationPagingSource(messagingDao, conversationId, senderLabel, invalidationTracker)
     },
+    private val titleLoader: (suspend () -> String?)? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
@@ -183,6 +204,15 @@ class ConversationViewModel(
         ),
     )
     val uiState: StateFlow<ConversationUiState> = _uiState.asStateFlow()
+
+    init {
+        if (titleLoader != null) {
+            viewModelScope.launch(ioDispatcher) {
+                val loaded = runCatching { titleLoader.invoke() }.getOrNull()
+                if (!loaded.isNullOrBlank()) _uiState.update { it.copy(title = loaded) }
+            }
+        }
+    }
 
     /** Single Pager instance cached in viewModelScope — typing never re-queries DB pages. */
     val pagingItems: Flow<PagingData<UiMessageRow>> = androidx.paging.Pager(

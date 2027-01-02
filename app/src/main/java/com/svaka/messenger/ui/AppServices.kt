@@ -24,7 +24,6 @@ import com.svaka.messenger.enrollment.JoinerNetworkTuple
 import com.svaka.messenger.enrollment.SasCompletionOutcome
 import com.svaka.messenger.messaging.LiveMlsSessionManager
 import com.svaka.messenger.nativebridge.MlsClientHandle
-import com.svaka.messenger.nativebridge.NativeCore
 import com.svaka.messenger.nativebridge.SvakaMlsEngine
 import com.svaka.messenger.notify.NotificationPrivacyLevel
 import com.svaka.messenger.push.PushIntakeCoordinator
@@ -136,9 +135,6 @@ class AppServices(
     val localMemberId: () -> ByteArray = { ByteArray(16) },
     val isFamilyInitialized: () -> Boolean = { false },
     val requestBiometric: (Activity, String, (Boolean) -> Unit) -> Unit = { _, _, cb -> cb(false) },
-    val nativeSummary: () -> String = {
-        runCatching { "JNI ABI ${NativeCore.nativeAbiVersion()}" }.getOrDefault("Native bridge not loaded")
-    },
     val mediaDataSourceRegistry: VaultDataSourceRegistry = VaultDataSourceRegistry(),
     private val backupCreator: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
         Result.failure(IllegalStateException("Backup is not configured"))
@@ -237,6 +233,7 @@ class AppServices(
         lockStateFlow = lockController.state,
         localMemberId = runCatching { localMemberId() }.getOrNull(),
         importSafFile = vaultImporter,
+        vaultDaoProvider = { dbProvider()?.vaultDao() },
     )
 
     fun familyVm(): FamilyViewModel = FamilyViewModel(
@@ -268,17 +265,22 @@ class AppServices(
     fun conversationVm(conversationIdHex: String): ConversationViewModel? {
         val db = dbProvider() ?: return null
         val cid = hexToBytes(conversationIdHex) ?: return null
+        val mlsDao = db.mlsDao()
         return ConversationViewModel(
             conversationId = cid,
-            conversationTitle = when (db.mlsDao().conversation(cid)?.kind) {
-                1 -> "Family chat"
-                2 -> "Direct chat"
-                3 -> "My devices"
-                else -> "Chat"
-            },
+            conversationTitle = "Chat",
             messagingDao = db.messagingDao(),
             backend = conversationBackend,
             readReceiptsInitially = sharedSettingsVm.uiState.value.readReceiptsDefault,
+            invalidationTracker = db.invalidationTracker,
+            titleLoader = {
+                when (mlsDao.conversation(cid)?.kind) {
+                    1 -> "Family chat"
+                    2 -> "Direct chat"
+                    3 -> "My devices"
+                    else -> "Chat"
+                }
+            },
         )
     }
 
@@ -419,7 +421,7 @@ class AppServices(
                     if (peers.isNotEmpty()) peers else active.ifEmpty { listOf(localMember) }
                 }
             }
-            if (targetMembers.isEmpty()) return "No active members in roster yet"
+            if (targetMembers.isEmpty()) return "No active family members yet"
             val lines = ArrayList<String>()
             for (memberId in targetMembers) {
                 val activePubs = roster.activeDevicesOf(memberId).map { it.keystorePubSec1 }
@@ -485,8 +487,8 @@ class AppServices(
         }
 
     fun postureLines(): List<String> = postureLinesProvider() + listOf(
-        "FD registry open: ${fdRegistry.openCount()}",
-        "Native: ${nativeSummary()}",
+        "Open files: ${fdRegistry.openCount()}",
+        "Protection: ${runCatching { "ready" }.getOrDefault("not available")}",
     )
 
     companion object {
@@ -1530,7 +1532,7 @@ class AppServices(
                                 }
                                 val memberId = db.rosterDao().device(devId)?.memberId ?: services.localMemberId()
                                 require(memberId.any { it != 0.toByte() }) {
-                                    "Device is not yet enrolled in the family roster"
+                                    "This phone is not registered in the family yet"
                                 }
                                 val bundle = RecoveryKitManager().issueSuccession(
                                     genesis = genesis,

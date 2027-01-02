@@ -357,7 +357,7 @@ class InviteViewModel(
             r.fold(
                 onSuccess = {
                     val step = InviteNonceMachine.consumeAt(InviteState.ACTIVE, wallNowSec(), inv.expiryUnixSec)
-                    _uiState.update { it.copy(nonceState = InviteState.CONSUMED, sasConfirmed = true, notice = "Enrollment committed") }
+                    _uiState.update { it.copy(nonceState = InviteState.CONSUMED, sasConfirmed = true, notice = "Member joined the family") }
                 },
                 onFailure = { e ->
                     // Enrollment failure after SAS confirm burns nonce, no partial roster.
@@ -391,7 +391,7 @@ class InviteViewModel(
     fun onBridgeCompletion(outcome: SasCompletionOutcome) {
         when (outcome) {
             is SasCompletionOutcome.Committed -> _uiState.update {
-                it.copy(nonceState = InviteState.CONSUMED, sasConfirmed = true, inviteReady = false, notice = "Enrollment committed to roster")
+                it.copy(nonceState = InviteState.CONSUMED, sasConfirmed = true, inviteReady = false, notice = "Member joined the family")
             }
             is SasCompletionOutcome.Burned -> _uiState.update {
                 it.copy(nonceState = InviteState.BURNED, inviteReady = false, qrContent = null, sasConfirmed = false, remainingSec = 0, notice = "Invite burned — request a fresh QR")
@@ -426,7 +426,9 @@ class VaultViewModel(
     private val localMemberId: ByteArray?,
     private val importSafFile: suspend (uriString: String, scopeType: Int, folderPath: String) -> Result<String>,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val vaultDaoProvider: (() -> VaultDao?)? = null,
 ) : ViewModel() {
+    private val dao: VaultDao? get() = vaultDaoProvider?.invoke() ?: vaultDao
     private val scopeFlow = MutableStateFlow(VaultUiState.SCOPE_FAMILY)
     private val folderFlow = MutableStateFlow("")
     private val statusFlow = MutableStateFlow<String?>(null)
@@ -447,7 +449,7 @@ class VaultViewModel(
 
     private fun queryItems(scope: Int, folder: String): List<VaultManifestEntity> = runCatching {
         val owner = if (scope == VaultUiState.SCOPE_PERSONAL) localMemberId else null
-        (vaultDao?.activeManifests(scope, owner) ?: emptyList()).filter { it.folderPath == folder || it.folderPath == (if (folder.isEmpty()) "/" else folder) || folder.isEmpty() }
+        (dao?.activeManifests(scope, owner) ?: emptyList()).filter { it.folderPath == folder || it.folderPath == (if (folder.isEmpty()) "/" else folder) || folder.isEmpty() }
     }.getOrDefault(emptyList())
 
     fun switchScope(scopeType: Int) {
@@ -471,7 +473,7 @@ class VaultViewModel(
     fun moveToTrash(versionIdHex: String, purgeAfterDays: Int = 30, nowMs: Long) {
         viewModelScope.launch(ioDispatcher) {
             val vid = parseHex(versionIdHex) ?: return@launch
-            vaultDao?.tombstoneManifest(vid, nowMs + purgeAfterDays * 86_400_000L)
+            dao?.tombstoneManifest(vid, nowMs + purgeAfterDays * 86_400_000L)
             statusFlow.value = "Moved to Trash (purges after $purgeAfterDays days; vault copies exempt chat timers)"
         }
     }
@@ -479,7 +481,7 @@ class VaultViewModel(
     fun selectVersionHistory(fileIdHex: String) {
         val fid = parseHex(fileIdHex) ?: return
         viewModelScope.launch(ioDispatcher) {
-            val v = runCatching { vaultDao?.manifestVersions(fid) ?: emptyList() }.getOrDefault(emptyList())
+            val v = runCatching { dao?.manifestVersions(fid) ?: emptyList() }.getOrDefault(emptyList())
             statusFlow.value = "${v.size} version(s) in history"
         }
     }
@@ -532,7 +534,7 @@ class FamilyViewModel(
     /** Runs pure GovernanceVerifier quorum gate + signed TX_RevokeDevice (called after user biometric OK). */
     fun revokeDeviceAfterBiometric(biometricOk: Boolean, targetDeviceId: ByteArray, repository: RosterRepository, db: SvakaDatabase?) {
         if (!biometricOk) {
-            _uiState.update { it.copy(message = "Biometric confirmation required for revocation") }
+            _uiState.update { it.copy(message = "Confirm with biometrics to remove this phone") }
             return
         }
         viewModelScope.launch(ioDispatcher) {
@@ -551,7 +553,7 @@ class FamilyViewModel(
             val env = GovernanceEnvelope(record, listOf(localAdminDeviceId to sig))
             val verdict = GovernanceVerifier.verifyAction(env, state)
             if (verdict !is AuthorityVerdict.Allowed) {
-                _uiState.update { it.copy(message = "Policy denied: ${(verdict as AuthorityVerdict.Denied).detail}") }
+                _uiState.update { it.copy(message = "Not allowed: ${(verdict as AuthorityVerdict.Denied).detail}") }
                 return@launch
             }
             val audit = SecurityAuditRecord.create(
@@ -567,7 +569,7 @@ class FamilyViewModel(
                     _uiState.update { it.copy(message = "Device revoked and push subscription removed") }
                     refresh()
                 },
-                onFailure = { e -> _uiState.update { it.copy(message = "Revocation failed: ${e.message?.take(80)}") } },
+                onFailure = { e -> _uiState.update { it.copy(message = "Could not remove phone: ${e.message?.take(80)}") } },
             )
         }
     }
@@ -661,7 +663,7 @@ class SettingsViewModel(
     /** Changing security settings requires biometric confirmation + validation. */
     fun setSecuritySettingAfterBiometric(biometricOk: Boolean, block: (SettingsUiState) -> SettingsUiState): Boolean {
         if (!biometricOk) {
-            _uiState.update { it.copy(message = "Biometric confirmation required to change security settings") }
+            _uiState.update { it.copy(message = "Confirm with biometrics to change security settings") }
             return false
         }
         val next = block(_uiState.value)
@@ -689,7 +691,7 @@ class SettingsViewModel(
 
     fun setNtfyUrl(url: String, biometricOk: Boolean): Boolean {
         if (url.isNotBlank() && !url.startsWith("https://")) {
-            _uiState.update { it.copy(message = "ntfy / push URL must use https://") }
+            _uiState.update { it.copy(message = "Notification service address must start with https://") }
             return false
         }
         return setSecuritySettingAfterBiometric(biometricOk) { it.copy(ntfyDistributorUrl = url.trim()) }

@@ -49,7 +49,9 @@ import com.svaka.messenger.ui.screens.VaultScreen
 import com.svaka.messenger.ui.screens.ViewerScreen
 import com.svaka.messenger.wire.bytes
 import com.svaka.messenger.wire.decodeCanonicalMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ROUTE_OFFLINE_SYNC = "offline_sync"
 private const val ROUTE_ADMIN_RECOVERY = "admin_recovery"
@@ -124,6 +126,23 @@ fun AppNavHost(
         if (act != null) services.requestBiometric(act, title, cb) else cb(false)
     }
 
+    // Vault-requiring actions run behind a picker or after the app was backgrounded: ask for
+    // biometrics again when the vault is no longer fully unlocked, then continue the action.
+    val unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { title, onReady, onCancelled ->
+        if (services.lockController.state.value == AppLockState.FULLY_UNLOCKED) {
+            onReady()
+        } else {
+            activityBiometric(title) { ok ->
+                if (ok) {
+                    services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.FULL)
+                    onReady()
+                } else {
+                    onCancelled()
+                }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = startRoute,
@@ -146,6 +165,7 @@ fun AppNavHost(
                 onOpenScan = { navController.navigate(NavRoutes.INVITE_SCAN) },
                 onImportKitCode = { code, pass -> services.importRecoveryKitCode(code, pass) },
                 onImportKitUri = { uri, pass -> services.importRecoveryKitFromUri(uri, pass) },
+                unlockThen = unlockThen,
             )
         }
 
@@ -202,19 +222,31 @@ fun AppNavHost(
                     onGroupInfo = { navController.navigate(NavRoutes.groupInfo(hex)) },
                     onAttachUri = { uri ->
                         importError = null
-                        convScope.launch {
-                            services.importAttachmentFromUri(hex, uri).onFailure { e ->
-                                importError = "Attachment failed: ${e.message?.take(100) ?: "unknown error"}"
-                            }
-                        }
+                        unlockThen(
+                            "Unlock to attach files",
+                            {
+                                convScope.launch {
+                                    services.importAttachmentFromUri(hex, uri).onFailure { e ->
+                                        importError = "Attachment failed: ${e.message?.take(100) ?: "unknown error"}"
+                                    }
+                                }
+                            },
+                            { importError = "Unlock cancelled — file was not attached." },
+                        )
                     },
                     onVoiceRecorded = { file, durationMs ->
                         importError = null
-                        convScope.launch {
-                            services.importVoiceNoteFile(hex, file, durationMs).onFailure { e ->
-                                importError = "Voice note failed: ${e.message?.take(100) ?: "unknown error"}"
-                            }
-                        }
+                        unlockThen(
+                            "Unlock to send voice notes",
+                            {
+                                convScope.launch {
+                                    services.importVoiceNoteFile(hex, file, durationMs).onFailure { e ->
+                                        importError = "Voice note failed: ${e.message?.take(100) ?: "unknown error"}"
+                                    }
+                                }
+                            },
+                            { importError = "Unlock cancelled — voice note was not sent." },
+                        )
                     },
                     onCall = { navController.navigate(NavRoutes.call(hex)) },
                     onBackfill = {
@@ -235,7 +267,10 @@ fun AppNavHost(
             arguments = listOf(navArgument("conversationIdHex") { type = NavType.StringType }),
         ) { entry ->
             val hex = entry.arguments?.getString("conversationIdHex") ?: ""
-            val safetyDisplay = remember(hex, lockState) { services.groupSafetyDisplay(hex) }
+            var safetyDisplay by remember(hex, lockState) { mutableStateOf("Loading safety number…") }
+            LaunchedEffect(hex, lockState) {
+                safetyDisplay = withContext(Dispatchers.IO) { services.groupSafetyDisplay(hex) }
+            }
             GroupInfoScreen(
                 conversationIdHex = hex,
                 safetyNumberDisplay = safetyDisplay,
@@ -285,21 +320,16 @@ fun AppNavHost(
         }
 
         composable(NavRoutes.VAULT) {
-            val vm = remember(lockState) { services.vaultVm() }
+            val vm = remember { services.vaultVm() }
             VaultScreen(
                 vm = vm,
                 onOpenFolder = { scope, folder -> navController.navigate(NavRoutes.vaultFolder(scope, folder)) },
                 onOpenItem = { vHex -> navController.navigate(NavRoutes.vaultItem(vHex)) },
                 onOpenViewer = { blob -> navController.navigate(NavRoutes.viewer(blob)) },
                 onNavigateTab = { route -> navController.navigate(route) { launchSingleTop = true } },
-                onUnlockVault = {
-                    activityBiometric("Unlock vault") { ok ->
-                        // Unlocking the vault is the full Standard-mode unlock (VAULT_ONLY maps
-                        // back to VAULT_LOCKED, which VaultScreen correctly renders as locked).
-                        if (ok) services.lockController.unlockSucceeded(com.svaka.messenger.security.lock.UnlockScope.FULL)
-                    }
-                },
+                onUnlockVault = { unlockThen("Unlock vault", {}, {}) },
                 loadThumbnail = { blobId -> services.thumbnailCache.get("vault", blobId) },
+                unlockThen = unlockThen,
             )
         }
 
@@ -322,14 +352,18 @@ fun AppNavHost(
             arguments = listOf(navArgument("fileVersionIdHex") { type = NavType.StringType }),
         ) { entry ->
             val versionHex = entry.arguments?.getString("fileVersionIdHex") ?: ""
+            val itemScope = rememberCoroutineScope()
             VaultItemScreen(
                 versionIdHex = versionHex,
                 onBack = { navController.popBackStack() },
                 onOpenViewer = { versionId ->
-                    val blobId = services.blobIdForVersionHex(versionId) ?: versionId
-                    navController.navigate(NavRoutes.viewer(blobId))
+                    itemScope.launch {
+                        val blobId = withContext(Dispatchers.IO) { services.blobIdForVersionHex(versionId) } ?: versionId
+                        navController.navigate(NavRoutes.viewer(blobId))
+                    }
                 },
                 onExportFile = { uri -> services.exportVaultVersionToUri(uri, versionHex) },
+                unlockThen = unlockThen,
             )
         }
 
@@ -413,6 +447,7 @@ fun AppNavHost(
                 onBack = { navController.popBackStack() },
                 onExportBundle = { uri -> services.exportUsbSyncToUri(uri) },
                 onImportBundle = { uri -> services.importUsbSyncFromUri(uri) },
+                unlockThen = unlockThen,
             )
         }
 
@@ -431,6 +466,7 @@ fun AppNavHost(
                 onCreateBackup = { uri, pass -> services.createBackupToUri(uri, pass) },
                 onRestoreBackup = { uri, pass -> services.restoreBackupFromUri(uri, pass) },
                 onExportRecoveryKit = { uri, pass -> services.exportRecoveryKitToUri(uri, pass) },
+                unlockThen = unlockThen,
             )
         }
 

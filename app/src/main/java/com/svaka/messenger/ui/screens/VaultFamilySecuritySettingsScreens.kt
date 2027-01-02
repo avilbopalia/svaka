@@ -37,19 +37,40 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SettingsBackupRestore
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -65,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -113,7 +135,7 @@ fun GroupInfoScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("Group info & safety number", onBack = onBack) },
+        topBar = { GraphiteTopBar("Chat info & safety number", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -123,23 +145,30 @@ fun GroupInfoScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Text("Conversation ID", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Conversation reference", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             MonospaceText(conversationIdHex)
             Spacer(Modifier.height(16.dp))
             FlatPanel(borderColor = MaterialTheme.colorScheme.outline) {
                 Text(
-                    "Member Safety Number (SHA-256 over sorted active device keys + memberId)",
+                    "Safety number",
                     color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+                Text(
+                    "Unique to your family's active phones. Compare it in person with the other member.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(8.dp))
                 MonospaceText(safetyNumberDisplay, color = MaterialTheme.colorScheme.onSurface)
             }
             Spacer(Modifier.height(16.dp))
             SquareButton(
-                "Verify safety code by QR",
+                "Verify by QR code",
                 onClick = onScanSafetyQr,
                 style = SquareButtonStyle.Accent,
+                icon = Icons.Filled.VerifiedUser,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -155,10 +184,14 @@ fun VaultScreen(
     onNavigateTab: (String) -> Unit,
     onUnlockVault: () -> Unit,
     loadThumbnail: (String) -> ByteArray? = { null },
+    unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { _, onReady, _ -> onReady() },
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val safLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importFromSaf(uri.toString())
+        if (uri != null) {
+            val uriString = uri.toString()
+            unlockThen("Unlock to import files", { vm.importFromSaf(uriString) }, {})
+        }
     }
 
     Scaffold(
@@ -392,6 +425,7 @@ fun VaultItemScreen(
     onBack: () -> Unit,
     onOpenViewer: (String) -> Unit,
     onExportFile: suspend (Uri) -> Result<Long> = { Result.failure(IllegalStateException("Export unavailable")) },
+    unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { _, onReady, _ -> onReady() },
 ) {
     var exportStatus by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -399,20 +433,26 @@ fun VaultItemScreen(
         ActivityResultContracts.CreateDocument("*/*"),
     ) { uri ->
         if (uri != null) {
-            exportStatus = "Exporting…"
-            scope.launch {
-                val r = onExportFile(uri)
-                exportStatus = r.fold(
-                    onSuccess = { "Exported $it bytes — plaintext now lives only at your chosen destination" },
-                    onFailure = { "Export failed: ${it.message?.take(100)}" },
-                )
-            }
+            unlockThen(
+                "Unlock to export file",
+                {
+                    exportStatus = "Exporting…"
+                    scope.launch {
+                        val r = onExportFile(uri)
+                        exportStatus = r.fold(
+                            onSuccess = { "Exported. A copy is saved where you chose." },
+                            onFailure = { "Export failed: ${it.message?.take(100)}" },
+                        )
+                    }
+                },
+                { exportStatus = "Unlock cancelled — file was not exported." },
+            )
         }
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("File version details", onBack = onBack) },
+        topBar = { GraphiteTopBar("File details", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -422,11 +462,11 @@ fun VaultItemScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Text("Version ID", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("File ID", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             MonospaceText(versionIdHex)
             Spacer(Modifier.height(16.dp))
             Text(
-                "Versions & conflicts are tracked via immutable parent version hashes. Restoring an older version writes a new head version — never rewrites history.",
+                "Older versions of this file are kept. Saving changes makes a new version without erasing earlier ones.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(16.dp))
@@ -434,17 +474,23 @@ fun VaultItemScreen(
                 "Open",
                 onClick = { onOpenViewer(versionIdHex) },
                 style = SquareButtonStyle.Accent,
+                icon = Icons.AutoMirrored.Filled.OpenInNew,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
-            SquareButton("Export a copy…", onClick = { exportLauncher.launch("vault-export") }, modifier = Modifier.fillMaxWidth())
+            SquareButton(
+                "Export a copy…",
+                onClick = { exportLauncher.launch("vault-export") },
+                icon = Icons.Filled.FileDownload,
+                modifier = Modifier.fillMaxWidth(),
+            )
             exportStatus?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Exported copies are no longer protected by SVAKA or affected by disappearing-message timers.",
+                "Exported copies are not protected by SVAKA and will not disappear on a timer.",
                 color = GraphiteColors.Warning,
                 fontSize = 12.sp,
             )
@@ -593,7 +639,7 @@ fun ViewerScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("Secure viewer — zero plaintext on disk", onBack = onClose) },
+        topBar = { GraphiteTopBar(if (pdfSession != null) "Document" else "Photo", onBack = onClose) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -602,12 +648,6 @@ fun ViewerScreen(
                 .consumeWindowInsets(innerPadding)
                 .padding(vertical = 8.dp),
         ) {
-            Text(
-                "File: ${blobId.take(12)}…",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
             if (pdfSession != null && totalPages > 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -615,9 +655,10 @@ fun ViewerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SquareButton(
-                        "Prev",
+                        "Previous",
                         onClick = { if (currentPage > 0) currentPage-- },
                         enabled = currentPage > 0,
+                        icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     )
                     Text(
                         "Page ${currentPage + 1} / $totalPages",
@@ -629,6 +670,7 @@ fun ViewerScreen(
                         "Next",
                         onClick = { if (currentPage + 1 < totalPages) currentPage++ },
                         enabled = currentPage + 1 < totalPages,
+                        icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     )
                 }
             }
@@ -636,7 +678,7 @@ fun ViewerScreen(
             if (current != null) {
                 Image(
                     bitmap = current.asImageBitmap(),
-                    contentDescription = if (pdfSession != null) "Vault PDF page" else "Vault image",
+                    contentDescription = if (pdfSession != null) "Document page" else "Photo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.padding(16.dp).fillMaxWidth().weight(1f, fill = false),
                 )
@@ -646,7 +688,7 @@ fun ViewerScreen(
                         if (loadFailed) {
                             "Can't open this file. It may be unsupported, or the vault is locked."
                         } else {
-                            "Decrypting…"
+                            "Opening…"
                         },
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 13.sp,
@@ -654,7 +696,7 @@ fun ViewerScreen(
                 }
             }
             Text(
-                "Closes automatically on lock; no plaintext touches disk.",
+                "Closes automatically when SVAKA locks. Nothing is saved to your phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -678,6 +720,7 @@ fun BackupScreen(
     onExportRecoveryKit: suspend (Uri, ByteArray) -> Result<Long> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit export unavailable"))
     },
+    unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { _, onReady, _ -> onReady() },
 ) {
     var passphrase by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
@@ -691,20 +734,29 @@ fun BackupScreen(
             pass.fill(0)
             return
         }
-        busy = true
-        scope.launch {
-            val r = try {
-                action(uri, pass)
-            } finally {
+        unlockThen(
+            if (label == "Backup") "Unlock to create backup" else "Unlock to restore backup",
+            {
+                busy = true
+                scope.launch {
+                    val r = try {
+                        action(uri, pass)
+                    } finally {
+                        pass.fill(0)
+                    }
+                    busy = false
+                    passphrase = ""
+                    status = r.fold(
+                        onSuccess = { if (label == "Backup") "Backup created." else "Restore complete." },
+                        onFailure = { "$label failed: ${it.message?.take(100)}" },
+                    )
+                }
+            },
+            {
                 pass.fill(0)
-            }
-            busy = false
-            passphrase = ""
-            status = r.fold(
-                onSuccess = { "$label complete ($it unit(s))" },
-                onFailure = { "$label failed: ${it.message?.take(100)}" },
-            )
-        }
+                status = "Unlock cancelled — $label was not run."
+            },
+        )
     }
 
     val createLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -721,20 +773,29 @@ fun BackupScreen(
                 status = "Recovery Kit passphrase must be at least 12 characters"
                 pass.fill(0)
             } else {
-                busy = true
-                scope.launch {
-                    val r = try {
-                        onExportRecoveryKit(uri, pass)
-                    } finally {
+                unlockThen(
+                    "Unlock to export Recovery Kit",
+                    {
+                        busy = true
+                        scope.launch {
+                            val r = try {
+                                onExportRecoveryKit(uri, pass)
+                            } finally {
+                                pass.fill(0)
+                            }
+                            busy = false
+                            kitPassphrase = ""
+                            status = r.fold(
+                                onSuccess = { "Recovery Kit exported. Store it offline and never share the passphrase." },
+                                onFailure = { "Recovery Kit export failed: ${it.message?.take(100)}" },
+                            )
+                        }
+                    },
+                    {
                         pass.fill(0)
-                    }
-                    busy = false
-                    kitPassphrase = ""
-                    status = r.fold(
-                        onSuccess = { "Recovery Kit exported ($it bytes) — store it offline and never share the passphrase" },
-                        onFailure = { "Recovery Kit export failed: ${it.message?.take(100)}" },
-                    )
-                }
+                        status = "Unlock cancelled — Recovery Kit was not exported."
+                    },
+                )
             }
         }
     }
@@ -753,7 +814,7 @@ fun BackupScreen(
                 .padding(16.dp),
         ) {
             Text(
-                "Encrypted with Argon2id + AES-GCM-Tink. Store the file offline; losing the passphrase means losing the backup. Restore never overwrites live roster revocations.",
+                "Protected with your passphrase. Keep the file offline — if you lose the passphrase, the backup cannot be recovered. Restoring never undoes a removed phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
@@ -761,7 +822,7 @@ fun BackupScreen(
             OutlinedTextField(
                 value = passphrase,
                 onValueChange = { passphrase = it.take(256) },
-                label = { Text("Backup passphrase (min 12 chars)") },
+                label = { Text("Backup passphrase (at least 12 characters)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -770,6 +831,7 @@ fun BackupScreen(
                 if (busy) "Working…" else "Create encrypted backup",
                 onClick = { createLauncher.launch("svaka-backup.svbackup") },
                 enabled = !busy,
+                icon = Icons.Filled.Backup,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
@@ -777,6 +839,7 @@ fun BackupScreen(
                 "Restore from backup file",
                 onClick = { restoreLauncher.launch(arrayOf("*/*")) },
                 enabled = !busy,
+                icon = Icons.Filled.SettingsBackupRestore,
                 modifier = Modifier.fillMaxWidth(),
             )
             status?.let {
@@ -787,7 +850,7 @@ fun BackupScreen(
             Text("Family Recovery Kit", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
             Text(
-                "Sealed admin-succession kit for recovering the family if every admin device is lost. Export once at setup, enter a strong passphrase, and store the file offline.",
+                "A backup file that lets you recover the family if every admin phone is lost. Export it once during setup, protect it with a strong passphrase, and keep it somewhere safe offline.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
             )
@@ -795,7 +858,7 @@ fun BackupScreen(
             OutlinedTextField(
                 value = kitPassphrase,
                 onValueChange = { kitPassphrase = it.take(256) },
-                label = { Text("Recovery Kit passphrase (min 12 chars)") },
+                label = { Text("Recovery Kit passphrase (at least 12 characters)") },
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -804,6 +867,7 @@ fun BackupScreen(
                 "Export Family Recovery Kit",
                 onClick = { kitLauncher.launch("svaka-recovery-kit.svkrec") },
                 enabled = !busy,
+                icon = Icons.Filled.Save,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -815,6 +879,7 @@ fun UsbSyncScreen(
     onBack: () -> Unit,
     onExportBundle: suspend (Uri) -> Result<Long>,
     onImportBundle: suspend (Uri) -> Result<Int>,
+    unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { _, onReady, _ -> onReady() },
 ) {
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -824,16 +889,22 @@ fun UsbSyncScreen(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { uri ->
         if (uri != null) {
-            busy = true
-            status = "Exporting offline bundle…"
-            scope.launch {
-                val r = onExportBundle(uri)
-                busy = false
-                status = r.fold(
-                    onSuccess = { "Exported .svsync bundle ($it bytes). Transfer via USB / SD card to a family device." },
-                    onFailure = { "USB export failed: ${it.message?.take(120)}" },
-                )
-            }
+            unlockThen(
+                "Unlock to export offline bundle",
+                {
+                    busy = true
+                    status = "Exporting…"
+                    scope.launch {
+                        val r = onExportBundle(uri)
+                        busy = false
+                        status = r.fold(
+                            onSuccess = { "Exported. Copy the file to a USB drive or SD card, then import it on another family phone." },
+                            onFailure = { "Export failed: ${it.message?.take(120)}" },
+                        )
+                    }
+                },
+                { status = "Unlock cancelled — nothing was exported." },
+            )
         }
     }
 
@@ -841,23 +912,29 @@ fun UsbSyncScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            busy = true
-            status = "Verifying and importing .svsync bundle…"
-            scope.launch {
-                val r = onImportBundle(uri)
-                busy = false
-                status = r.fold(
-                    onSuccess = { "Imported $it item(s)." },
-                    onFailure = { "USB import failed: ${it.message?.take(120)}" },
-                )
-            }
+            unlockThen(
+                "Unlock to import offline bundle",
+                {
+                    busy = true
+                    status = "Checking and importing…"
+                    scope.launch {
+                        val r = onImportBundle(uri)
+                        busy = false
+                        status = r.fold(
+                            onSuccess = { if (it == 0) "Everything is already up to date." else "Imported $it new item(s)." },
+                            onFailure = { "Import failed: ${it.message?.take(120)}" },
+                        )
+                    }
+                },
+                { status = "Unlock cancelled — nothing was imported." },
+            )
         }
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        topBar = { GraphiteTopBar("Offline USB Sync (.svsync)", onBack = onBack) },
+        topBar = { GraphiteTopBar("Offline sync (USB)", onBack = onBack) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -878,13 +955,15 @@ fun UsbSyncScreen(
                 onClick = { exportLauncher.launch("svaka-sync.svsync") },
                 enabled = !busy,
                 style = SquareButtonStyle.Accent,
+                icon = Icons.Filled.FileUpload,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
             SquareButton(
-                text = if (busy) "Working…" else "Import .svsync bundle",
+                text = if (busy) "Working…" else "Import from USB",
                 onClick = { importLauncher.launch(arrayOf("*/*")) },
                 enabled = !busy,
+                icon = Icons.Filled.FileDownload,
                 modifier = Modifier.fillMaxWidth(),
             )
             status?.let {
@@ -904,6 +983,7 @@ fun AdminRecoveryScreen(
     onOpenScan: () -> Unit,
     onImportKitCode: suspend (String, ByteArray) -> Result<String>,
     onImportKitUri: suspend (Uri, ByteArray) -> Result<String>,
+    unlockThen: (String, () -> Unit, () -> Unit) -> Unit = { _, onReady, _ -> onReady() },
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -926,20 +1006,29 @@ fun AdminRecoveryScreen(
             pass.fill(0)
             return@rememberLauncherForActivityResult
         }
-        busy = true
-        scope.launch {
-            val res = try {
-                onImportKitUri(uri, pass)
-            } finally {
+        unlockThen(
+            "Unlock to import Recovery Kit",
+            {
+                busy = true
+                scope.launch {
+                    val res = try {
+                        onImportKitUri(uri, pass)
+                    } finally {
+                        pass.fill(0)
+                    }
+                    busy = false
+                    kitPassphrase = ""
+                    status = res.fold(
+                        onSuccess = { it },
+                        onFailure = { "Recovery Kit import failed: ${it.message?.take(120)}" },
+                    )
+                }
+            },
+            {
                 pass.fill(0)
-            }
-            busy = false
-            kitPassphrase = ""
-            status = res.fold(
-                onSuccess = { it },
-                onFailure = { "Recovery Kit import failed: ${it.message?.take(120)}" },
-            )
-        }
+                status = "Unlock cancelled — Recovery Kit was not imported."
+            },
+        )
     }
 
     Scaffold(
@@ -962,18 +1051,20 @@ fun AdminRecoveryScreen(
             )
             Spacer(Modifier.height(12.dp))
             FlatPanel(borderColor = MaterialTheme.colorScheme.outline, modifier = Modifier.fillMaxWidth()) {
-                Text("Step 1 — Anchor Family Genesis on this phone (if fresh install)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
+                Text("Step 1 — Set up this phone (only if it is new)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
                     "Restore from a backup",
                     onClick = onOpenBackup,
                     style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.Backup,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
                     "Scan invite QR from an existing device",
                     onClick = onOpenScan,
+                    icon = Icons.Filled.QrCodeScanner,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -984,7 +1075,7 @@ fun AdminRecoveryScreen(
                 OutlinedTextField(
                     value = kitPassphrase,
                     onValueChange = { kitPassphrase = it.take(256) },
-                    label = { Text("Recovery Kit passphrase (min 12 chars)") },
+                    label = { Text("Recovery Kit passphrase (at least 12 characters)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     colors = settingsFieldColors(),
@@ -994,14 +1085,14 @@ fun AdminRecoveryScreen(
                 OutlinedTextField(
                     value = kitCode,
                     onValueChange = { kitCode = it },
-                    label = { Text("Optional printed code (SVAKA-KIT1:…)") },
+                    label = { Text("Printed Recovery Kit code (optional)") },
                     maxLines = 3,
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
                 SquareButton(
-                    text = if (busy) "Verifying…" else "Verify pasted SVAKA-KIT1 code",
+                    text = if (busy) "Verifying…" else "Verify entered code",
                     onClick = {
                         val pass = kitPassphrase.toByteArray(Charsets.UTF_8)
                         if (pass.size < 12) {
@@ -1026,6 +1117,7 @@ fun AdminRecoveryScreen(
                     },
                     enabled = !busy && kitCode.isNotBlank(),
                     style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.VerifiedUser,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1033,6 +1125,7 @@ fun AdminRecoveryScreen(
                     text = if (busy) "Verifying…" else "Choose Recovery Kit file…",
                     onClick = { openKitLauncher.launch(arrayOf("*/*")) },
                     enabled = !busy,
+                    icon = Icons.Filled.FolderOpen,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1084,8 +1177,19 @@ fun FamilyScreen(
                 ),
         ) {
             Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SquareButton("Invite member", onClick = onInvite, style = SquareButtonStyle.Accent, modifier = Modifier.weight(1f))
-                SquareButton("Security Center", onClick = onSecurityCenter, modifier = Modifier.weight(1f))
+                SquareButton(
+                    "Invite member",
+                    onClick = onInvite,
+                    style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.PersonAdd,
+                    modifier = Modifier.weight(1f),
+                )
+                SquareButton(
+                    "Security Center",
+                    onClick = onSecurityCenter,
+                    icon = Icons.Filled.VerifiedUser,
+                    modifier = Modifier.weight(1f),
+                )
             }
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -1097,31 +1201,51 @@ fun FamilyScreen(
                         MemberRole.CO_ADMIN.wire -> "Co-admin"
                         else -> "Member"
                     }
-                    Text(
-                        "${entry.member.displayName} · $roleLabel",
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(12.dp, 10.dp, 12.dp, 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "${entry.member.displayName} · $roleLabel",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                        )
+                    }
                     for (dev in entry.devices) {
                         val hex = dev.deviceId.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
                         HairlineRow(onClick = { onOpenDevice(hex) }) {
+                            Icon(
+                                Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                MonospaceText("Phone ${hex.take(8)}…")
+                                MonospaceText("Phone ${hex.take(8)}…", color = MaterialTheme.colorScheme.onSurface)
                                 val levelLabel = when (dev.securityLevel) {
-                                    2 -> "StrongBox"
-                                    1 -> "TEE"
-                                    else -> "other"
+                                    2 -> "Extra-secure chip protection"
+                                    1 -> "Protected by phone hardware"
+                                    else -> "Basic protection"
                                 }
-                                Text("Security: $levelLabel", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                Text(levelLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
-                            StatusChip(if (dev.status == 1) "ACTIVE" else "REVOKED", if (dev.status == 1) StatusLevel.VERIFIED else StatusLevel.DANGER)
+                            StatusChip(if (dev.status == 1) "Active" else "Revoked", if (dev.status == 1) StatusLevel.VERIFIED else StatusLevel.DANGER)
                         }
                     }
                 }
                 if (state.entries.isEmpty()) {
                     item {
                         Text(
-                            "No members loaded (locked or fresh family).",
+                            "No family members yet. Invite someone to get started.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp),
                         )
@@ -1159,6 +1283,7 @@ fun DeviceDetailScreen(
                         onRevokeConfirmed(deviceIdHex)
                     },
                     style = SquareButtonStyle.Destructive,
+                    icon = Icons.Filled.Delete,
                 )
             },
             dismissButton = { SquareButton("Keep device", onClick = { showDialog = false }) },
@@ -1177,13 +1302,14 @@ fun DeviceDetailScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Text("Device ID (= SHA-256 hardware public key)", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Device ID", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             MonospaceText(deviceIdHex)
             Spacer(Modifier.height(16.dp))
             SquareButton(
-                "Revoke single device (biometric confirm)",
+                "Revoke this device",
                 onClick = { showDialog = true },
                 style = SquareButtonStyle.Destructive,
+                icon = Icons.Filled.Delete,
                 modifier = Modifier.fillMaxWidth(),
             )
             statusMessage?.let { msg ->
@@ -1232,14 +1358,30 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
             contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
         ) {
             item {
-                Text("Security overview", color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
-                for (line in state.postureLines) {
-                    Text(
-                        "• $line",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                    )
+                FlatPanel(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.VerifiedUser,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Security overview",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    for (line in state.postureLines) {
+                        Text(
+                            "• $line",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
                 }
             }
             item {
@@ -1249,7 +1391,9 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
                         color = if (state.unacknowledged.isNotEmpty()) GraphiteColors.Warning else GraphiteColors.Verified,
                         modifier = Modifier.weight(1f),
                     )
-                    if (state.unacknowledged.isNotEmpty()) SquareButton("Review all", onClick = vm::acknowledgeAllUnacknowledged)
+                    if (state.unacknowledged.isNotEmpty()) {
+                        SquareButton("Review all", onClick = vm::acknowledgeAllUnacknowledged, icon = Icons.Filled.DoneAll)
+                    }
                 }
             }
             items(state.unacknowledged, key = { "unack_" + it.eventId.joinToString("") { b -> "%02x".format(b) } }) { ev ->
@@ -1258,7 +1402,7 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
                         Text(eventLabel(ev.eventType), color = GraphiteColors.Warning)
                         MonospaceText(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(ev.occurredAtMs)))
                     }
-                    SquareButton("Acknowledge", onClick = { vm.acknowledge(ev.eventId) })
+                    SquareButton("Acknowledge", onClick = { vm.acknowledge(ev.eventId) }, icon = Icons.Filled.Check)
                 }
             }
             item {
@@ -1279,10 +1423,23 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
     }
 }
 
-private fun eventLabel(type: Int): String =
-    SecurityEventType.entries.firstOrNull { it.wire == type }?.name
-        ?.lowercase()?.replace('_', ' ')?.replaceFirstChar { it.uppercase() }
-        ?: "Security event"
+private fun eventLabel(type: Int): String = when (SecurityEventType.entries.firstOrNull { it.wire == type }) {
+    SecurityEventType.DEVICE_ADDED -> "New phone added"
+    SecurityEventType.DEVICE_REVOKED -> "Phone removed"
+    SecurityEventType.MEMBER_REMOVED -> "Member removed"
+    SecurityEventType.ADMIN_PROMOTED -> "New co-admin"
+    SecurityEventType.ADMIN_DEMOTED -> "Co-admin removed"
+    SecurityEventType.INVITE_FAILED -> "Invite failed"
+    SecurityEventType.INVITE_CONSUMED -> "Invite used"
+    SecurityEventType.ADMIN_RECOVERY_SUCCESSION -> "Admin recovery completed"
+    SecurityEventType.LOCAL_WIPE -> "This phone was wiped"
+    SecurityEventType.KEY_CHANGED -> "Security key changed"
+    SecurityEventType.CRL_STALE_WARNING -> "Security check list is out of date"
+    SecurityEventType.QUORUM_POLICY_CHANGED -> "Family approval rule changed"
+    SecurityEventType.SELF_LEAVE -> "Member left family"
+    SecurityEventType.PANIC_LOCK_TRIGGERED -> "Emergency lock used"
+    null -> "Security event"
+}
 
 @Composable
 fun SettingsScreen(
@@ -1308,94 +1465,146 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .verticalScroll(rememberScrollState()),
         ) {
-            Text("Appearance", color = MaterialTheme.colorScheme.primary)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                SquareButton("OLED black: ${if (state.oledBlack) "ON" else "OFF"}", onClick = { vm.setOledBlack(!state.oledBlack) })
-                Spacer(Modifier.padding(4.dp))
-                SquareButton("Amber accent: ${if (state.amberAccent) "ON" else "OFF"}", onClick = { vm.setAmberAccent(!state.amberAccent) })
-            }
+            SettingsSectionHeader("Appearance")
+            SettingsToggleRow(
+                label = "OLED black: ${if (state.oledBlack) "ON" else "OFF"}",
+                checked = state.oledBlack,
+                icon = Icons.Filled.DarkMode,
+                onChange = { vm.setOledBlack(!state.oledBlack) },
+            )
+            SettingsToggleRow(
+                label = "Amber accent: ${if (state.amberAccent) "ON" else "OFF"}",
+                checked = state.amberAccent,
+                icon = Icons.Filled.Palette,
+                onChange = { vm.setAmberAccent(!state.amberAccent) },
+            )
 
-            Spacer(Modifier.height(16.dp))
-            Text("Privacy defaults", color = MaterialTheme.colorScheme.primary)
-            SquareButton(
-                "Read receipts: ${if (state.readReceiptsDefault) "ON" else "OFF (default)"}",
-                onClick = { vm.setReadReceiptsDefault(!state.readReceiptsDefault) },
-                modifier = Modifier.fillMaxWidth(),
+            SettingsSectionHeader("Privacy defaults")
+            SettingsToggleRow(
+                label = "Read receipts",
+                checked = state.readReceiptsDefault,
+                icon = Icons.Filled.DoneAll,
+                onChange = { vm.setReadReceiptsDefault(!state.readReceiptsDefault) },
             )
-            Spacer(Modifier.height(6.dp))
-            SquareButton(
-                "Typing indicators: ${if (state.typingIndicatorsDefault) "ON" else "OFF (default)"}",
-                onClick = { vm.setTypingDefault(!state.typingIndicatorsDefault) },
-                modifier = Modifier.fillMaxWidth(),
+            SettingsToggleRow(
+                label = "Typing indicators",
+                checked = state.typingIndicatorsDefault,
+                icon = Icons.Filled.Edit,
+                onChange = { vm.setTypingDefault(!state.typingIndicatorsDefault) },
             )
-            Spacer(Modifier.height(6.dp))
             Text(
                 "Typing status updates at most every ${vm.typingThrottleMs / 1000} s",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
 
-            Spacer(Modifier.height(16.dp))
-            Text("App lock", color = MaterialTheme.colorScheme.primary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionHeader("App lock")
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SquareButton(
                     "Standard",
                     onClick = { onRequestBiometric("Change to Standard mode") { ok -> vm.setLockMode(LockMode.STANDARD, ok) } },
                     style = if (state.lockMode == LockMode.STANDARD) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                    icon = Icons.Filled.LockOpen,
+                    modifier = Modifier.weight(1f),
                 )
                 SquareButton(
                     "Strict",
                     onClick = { onRequestBiometric("Switch to Strict lock") { ok -> vm.setLockMode(LockMode.STRICT, ok) } },
                     style = if (state.lockMode == LockMode.STRICT) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                    icon = Icons.Filled.Lock,
+                    modifier = Modifier.weight(1f),
                 )
             }
             Text(
                 "When locked, SVAKA closes the encrypted database and keeps new messages encrypted until you unlock.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
 
-            Spacer(Modifier.height(16.dp))
-            Text("Backup, offline sync & storage", color = MaterialTheme.colorScheme.primary)
-            SquareButton("Backup & restore", onClick = onBackup, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            SquareButton("Offline sync (USB)", onClick = onOfflineSync, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            Text(storageInfo, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            SettingsSectionHeader("Backup & storage")
+            SettingsLinkRow("Backup & restore", Icons.Filled.Backup, onBackup)
+            SettingsLinkRow("Offline sync (USB)", Icons.Filled.Usb, onOfflineSync)
+            Text(
+                storageInfo,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
 
-            Spacer(Modifier.height(16.dp))
-            Text("Notifications & connection", color = MaterialTheme.colorScheme.primary)
+            SettingsSectionHeader("Notifications & connection")
             OutlinedTextField(
                 value = ntfyInput,
                 onValueChange = { ntfyInput = it },
                 label = { Text("Notification service address (https://…)") },
                 singleLine = true,
                 colors = settingsFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(6.dp))
             SquareButton(
                 "Save address",
                 onClick = { onRequestBiometric("Change network settings") { ok -> vm.setNtfyUrl(ntfyInput, ok) } },
-                modifier = Modifier.fillMaxWidth(),
+                icon = Icons.Filled.Save,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
 
-            Spacer(Modifier.height(16.dp))
-            Text("About & help", color = MaterialTheme.colorScheme.primary)
-            Text(nativeInfo, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
-            SquareButton("Offline plain-language help guide", onClick = onOfflineHelp, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(6.dp))
-            SquareButton("About & licenses", onClick = onLicenses, modifier = Modifier.fillMaxWidth())
+            SettingsSectionHeader("About & help")
+            SettingsLinkRow("Help guide", Icons.AutoMirrored.Filled.HelpOutline, onOfflineHelp)
+            SettingsLinkRow("About & licenses", Icons.Filled.Info, onLicenses)
+            Text(
+                nativeInfo,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
             state.message?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = GraphiteColors.Warning, fontSize = 12.sp)
+                Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        title,
+        color = MaterialTheme.colorScheme.primary,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsToggleRow(
+    label: String,
+    checked: Boolean,
+    icon: ImageVector,
+    onChange: () -> Unit,
+) {
+    HairlineRow(onClick = onChange) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = { onChange() })
+    }
+}
+
+@Composable
+private fun SettingsLinkRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+    HairlineRow(onClick = onClick) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, modifier = Modifier.weight(1f))
     }
 }
 
@@ -1423,7 +1632,109 @@ fun AssetDocumentScreen(title: String, assetPath: String, onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Text(content, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontFamily = FontFamily.SansSerif)
+            val doc = remember(content) { parsePlainDoc(content) }
+            if (doc == null) {
+                // Long legal notices (licenses) stay as one plain text block.
+                Text(content, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, fontFamily = FontFamily.SansSerif)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    doc.forEach { block ->
+                        when (block) {
+                            is DocBlock.Heading -> Text(
+                                block.text,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            is DocBlock.Subheading -> Text(
+                                block.text,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            is DocBlock.Body -> Text(
+                                block.text,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 14.sp,
+                                lineHeight = 21.sp,
+                            )
+                            is DocBlock.Bullet -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    if (block.marker.isBlank()) "•" else block.marker,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 14.sp,
+                                    lineHeight = 21.sp,
+                                )
+                                Text(
+                                    block.text,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    lineHeight = 21.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
+private sealed interface DocBlock {
+    data class Heading(val text: String) : DocBlock
+
+    data class Subheading(val text: String) : DocBlock
+
+    data class Body(val text: String) : DocBlock
+
+    data class Bullet(val marker: String, val text: String) : DocBlock
+}
+
+private fun parsePlainDoc(content: String): List<DocBlock>? {
+    if (content.length > 20_000) return null
+    val out = mutableListOf<DocBlock>()
+    val paragraph = StringBuilder()
+
+    fun flushParagraph() {
+        if (paragraph.isNotBlank()) {
+            out += DocBlock.Body(cleanInline(paragraph.toString().trim()))
+            paragraph.clear()
+        }
+    }
+    for (raw in content.lines()) {
+        val line = raw.trim()
+        when {
+            line.startsWith("## ") -> {
+                flushParagraph()
+                out += DocBlock.Subheading(cleanInline(line.removePrefix("## ")))
+            }
+            line.startsWith("# ") -> {
+                flushParagraph()
+                out += DocBlock.Heading(cleanInline(line.removePrefix("# ")))
+            }
+            line.isEmpty() -> flushParagraph()
+            line.startsWith("- ") -> {
+                flushParagraph()
+                out += DocBlock.Bullet("•", cleanInline(line.removePrefix("- ")))
+            }
+            Regex("^\\d+\\.\\s+.*").matches(line) -> {
+                flushParagraph()
+                val marker = line.substringBefore(' ')
+                out += DocBlock.Bullet(marker, cleanInline(line.substringAfter(' ').trim()))
+            }
+            else -> {
+                if (paragraph.isNotEmpty()) paragraph.append(' ')
+                paragraph.append(line)
+            }
+        }
+    }
+    flushParagraph()
+    return out
+}
+
+private fun cleanInline(text: String): String = text
+    .replace("**", "")
+    .replace("`", "")
+    .replace("\u2028", " ")

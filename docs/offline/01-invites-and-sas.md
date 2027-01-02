@@ -1,14 +1,17 @@
-# Invites and six-word verification codes
+# Invites and six-word safety codes
 
-SVAKA has no account server. A person can join your family only with a short-lived QR code from an active family admin.
+SVAKA has no account server. Someone can join your family only with a short-lived QR code from a family admin.
 
-1. **Two kinds of invite — do not mix them up**
-   - *Invite member*: adds a new human to the family (`NEW_MEMBER`). Choose role Member or Co-admin. A Co-admin can invite and help manage the family.
-   - *Add device for member*: adds another phone or tablet to an existing person (`ADD_DEVICE_FOR_MEMBER`). Their chats and Self-Sync follow that person.
-2. **Biometric confirmation and five-minute timer**: showing an invite QR asks for your fingerprint or face first. The QR stops working five minutes after issue (a 60-second clock difference is tolerated). Only regenerate by letting the old code burn.
-3. **Keep the screen private**: the invite screen sets `FLAG_SECURE` to block screenshots and screen sharing. Never photograph or forward the QR.
-4. **Local Wi-Fi or hotspot works without internet**: the phone joining connects to the admin's one-time local TLS server. Internet uplink is not needed for this step.
-5. **Six words prove it is really you**: both screens show six numbered words (48 bits of randomness) derived from the session transcript, the joiner's hardware key, and its MLS key. Read them aloud in person or on a trusted call.
-   - Tap **Codes match** only if every word and its number matches.
-   - Tap **Mismatch** — or press Back or Cancel — and the invite is **burned immediately**. Ask the admin for a fresh QR next time. A mismatch never adds a member or device to the roster.
-6. **Hardware checks on the admin phone**: before confirming, the admin phone checks that the joining phone's key lives in hardware (StrongBox preferred, TEE allowed by policy — never software-only), the certificate chain reaches a trusted Google hardware root and is not revoked, the challenge matches this invite, and the bootloader state meets your policy. A stale offline revocation list (CRL) shows a warning with its age.
+## Two kinds of invite
+
+- **Invite member** adds a new person to the family. Pick Member or Co-admin. A Co-admin can invite people and help manage the family.
+- **Add device for member** adds another phone or tablet to a person who is already in the family. Their chats and self-sync follow that person.
+
+## What happens when you show an invite
+
+1. You confirm with your fingerprint or face first.
+2. The QR code stops working five minutes after it is created. Never photograph or forward it. To get a new one, let the old code expire first.
+3. The joining phone connects directly over local Wi-Fi or a hotspot. No internet connection is needed for this step.
+4. Both phones show **six numbered words**. These words prove that the two phones are talking to each other and not to an intruder. Read them aloud in person or on a trusted call.
+5. Tap **Codes match** only if every word and its number matches. Tap **Mismatch**, or press Back or Cancel, and the invite is cancelled straight away. Nothing is added to the family. Ask the admin for a fresh QR code next time.
+6. Before confirming, the admin phone checks that the joining phone is a genuine, unmodified device with secure hardware keys. If something does not check out, the invite is refused.

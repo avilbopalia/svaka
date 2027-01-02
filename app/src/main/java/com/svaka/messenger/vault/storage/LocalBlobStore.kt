@@ -121,7 +121,12 @@ class LocalBlobStore(
                         return n
                     }
                 }
-                primitive.newEncryptingStream(counting, aad).use { enc ->
+                // Tink closes the stream it wraps on close(); keep the FileOutputStream open so
+                // the descriptor can still be fsynced below before the atomic rename.
+                val nonClosing = object : java.io.FilterOutputStream(counting) {
+                    override fun close() = flush()
+                }
+                primitive.newEncryptingStream(nonClosing, aad).use { enc ->
                     bounded.copyTo(enc, 64 * 1024)
                 }
                 if (source.read() >= 0) throw BlobStoreException("plaintext longer than declared plainSize")

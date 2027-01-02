@@ -21,6 +21,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -42,6 +52,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.svaka.messenger.calls.AudioRoute
 import com.svaka.messenger.calls.CallState
 import com.svaka.messenger.ui.components.FlatPanel
 import com.svaka.messenger.ui.components.GraphiteTopBar
@@ -218,15 +229,21 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { vm.refreshPeers() }
 
     val statusText = when (state.callState) {
-        CallState.IDLE -> "No call in progress"
+        CallState.IDLE -> "Ready to call"
         CallState.INCOMING_OFFER_RECEIVED -> "Incoming call…"
         CallState.RINGING_OUT -> "Calling…"
         CallState.CONNECTING -> "Connecting…"
-        CallState.ACTIVE -> "Call active (end-to-end encrypted)" + if (state.quality.isNotBlank()) " — quality: ${state.quality}" else ""
+        CallState.ACTIVE -> "In call — encrypted" + if (state.quality.isNotBlank()) " · ${state.quality}" else ""
         CallState.ON_HOLD -> "On hold"
         CallState.RECONNECTING -> "Reconnecting…"
         CallState.ENDED -> "Call ended"
         CallState.MISSED -> "Missed call"
+    }
+    val routeLabel = when (state.audioRoute) {
+        AudioRoute.EARPIECE -> "Earpiece"
+        AudioRoute.SPEAKER -> "Speaker"
+        AudioRoute.BLUETOOTH -> "Bluetooth"
+        AudioRoute.WIRED -> "Headset"
     }
 
     Scaffold(
@@ -269,13 +286,13 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             when {
                 state.notConfigured -> FlatPanel(modifier = Modifier.fillMaxWidth()) {
-                    Text("Calls are not configured on this profile yet.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                    Text("Calling is not set up on this phone yet.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                 }
 
                 state.callState == CallState.INCOMING_OFFER_RECEIVED -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SquareButton("Answer", onClick = { vm.accept() }, style = SquareButtonStyle.Accent, modifier = Modifier.weight(1f))
-                        SquareButton("Decline", onClick = { vm.decline() }, style = SquareButtonStyle.Destructive, modifier = Modifier.weight(1f))
+                        SquareButton("Answer", onClick = { vm.accept() }, style = SquareButtonStyle.Accent, icon = Icons.Filled.Call, modifier = Modifier.weight(1f))
+                        SquareButton("Decline", onClick = { vm.decline() }, style = SquareButtonStyle.Destructive, icon = Icons.Filled.CallEnd, modifier = Modifier.weight(1f))
                     }
                 }
 
@@ -284,35 +301,39 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                         SquareButton(
                             if (state.muted) "Unmute" else "Mute",
                             onClick = { vm.toggleMute() },
+                            icon = if (state.muted) Icons.Filled.MicOff else Icons.Filled.Mic,
                             modifier = Modifier.weight(1f),
                         )
                         SquareButton(
                             if (state.held) "Resume" else "Hold",
                             onClick = { vm.toggleHold() },
+                            icon = if (state.held) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                             modifier = Modifier.weight(1f),
                         )
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SquareButton(
-                            "Route: ${state.audioRoute.name.lowercase()}",
+                            "Sound: $routeLabel",
                             onClick = { vm.cycleAudioRoute() },
+                            icon = Icons.Filled.VolumeUp,
                             modifier = Modifier.weight(1f),
                         )
                         SquareButton(
                             if (state.cameraOn) "Camera off" else "Camera on",
                             onClick = { vm.toggleCamera() },
+                            icon = Icons.Filled.Cameraswitch,
                             modifier = Modifier.weight(1f),
                         )
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SquareButton("Audio only", onClick = { vm.switchToAudioOnly() }, modifier = Modifier.weight(1f))
-                        SquareButton("Switch cam", onClick = { vm.switchCamera() }, modifier = Modifier.weight(1f))
-                        SquareButton("Reconnect", onClick = { vm.restartIce() }, modifier = Modifier.weight(1f))
+                        SquareButton("Audio only", onClick = { vm.switchToAudioOnly() }, icon = Icons.Filled.Call, modifier = Modifier.weight(1f))
+                        SquareButton("Flip camera", onClick = { vm.switchCamera() }, icon = Icons.Filled.Cameraswitch, modifier = Modifier.weight(1f))
+                        SquareButton("Reconnect", onClick = { vm.restartIce() }, icon = Icons.Filled.Refresh, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(12.dp))
-                    SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
+                    SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, icon = Icons.Filled.CallEnd, modifier = Modifier.fillMaxWidth())
                 }
 
                 else -> {
@@ -330,11 +351,13 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                                         "Voice call",
                                         onClick = { requestPermissionsAndStart(PendingCallRequest.Single(peer.deviceIdHex, false)) },
                                         style = SquareButtonStyle.Accent,
+                                        icon = Icons.Filled.Call,
                                         modifier = Modifier.weight(1f),
                                     )
                                     SquareButton(
                                         "Video call",
                                         onClick = { requestPermissionsAndStart(PendingCallRequest.Single(peer.deviceIdHex, true)) },
+                                        icon = Icons.Filled.Cameraswitch,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }

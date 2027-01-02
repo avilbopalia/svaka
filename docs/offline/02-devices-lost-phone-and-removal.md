@@ -1,21 +1,23 @@
-# Devices, lost phones, and removing a person
+# Phones, lost devices, and removing someone
 
-Every person can have several phones or tablets. Every phone is a separate device with its own hardware key (`deviceId`).
+Every person can have several phones or tablets. Each phone is a separate device.
 
-- **Revoke one device** removes only that phone from the family. The person's other phones keep working. Use this when one phone is lost or replaced.
-- **Remove person** removes the human and *all* of their devices across the Family group, every 1:1 group, and their Self-Sync group. Use this when someone leaves the family or loses all their devices.
-- **Remove my own phone / Leave family** is signed by your own device key. Leaving this phone removes only that leaf; leaving the family removes all your devices. Your own chat history on the phone is not touched unless you separately choose local wipe.
-- **Demote co-admin** removes admin powers without removing their chats or devices. Admin removal/demotion and quorum-policy changes need the family critical quorum (normally 2 admin members once at least 2 exist — counted by *person*, not by number of devices).
+## What each action does
 
-## Runbook IR-01 — Phone lost or stolen
+- **Revoke this device** removes only that one phone. The person's other phones keep working. Use this when a phone is lost or replaced.
+- **Remove person** removes the person and all of their phones from the family, private chats, and their self-sync. Use this when someone leaves the family or loses all their devices.
+- **Leave family / Remove my phone** is done from your own phone. Leaving with this phone removes only this phone. Leaving the family removes all your phones. Your chat history on the phone stays unless you choose to erase it.
+- **Demote co-admin** takes away admin powers but keeps their chats and phones. Removing an admin or changing family rules needs approval from the family admins (normally two people once there are at least two admins).
 
-1. From another admin phone: open Family → tap the person → **Revoke this device** and confirm with biometrics.
-2. An admin sequencer removes that leaf from all groups so it can no longer decrypt new messages or receive new file keys. Its push subscription is deleted from push target tables.
-3. Honest limit: messages and files already decrypted on the lost phone before revocation cannot be wiped remotely.
-4. If the lost phone had Strict Mode enabled, the encrypted database was closed on lock; in Standard Mode its SQLCipher database key is Keystore-wrapped.
+## Phone lost or stolen
 
-## Other incident notes
+1. From another admin phone, open Family, tap the person, then tap **Revoke this device** and confirm with your fingerprint or face.
+2. The phone is removed from every chat so it cannot read new messages or files.
+3. Honest limit: messages and files that were already opened on the lost phone before you removed it cannot be erased from far away.
+4. If the lost phone was in Strict mode, the encrypted database was already closed when it locked. In Standard mode, the database key is protected by the phone's secure hardware.
 
-- **IR-02 Admin phone suspected compromised**: gather the other admins to revoke it. If there are not enough clean admins to reach quorum, use the offline Family Recovery Kit (see guide 04).
-- **IR-03 Push endpoint leak / wake spam**: rotate the UnifiedPush subscription in Settings and re-share only inside your secure Self-Sync group. Push messages are encrypted wake-ups with no message text inside.
-- **IR-05 Stuck MLS epoch after crash**: do not clear app data first. Restart SVAKA to reload the last committed group snapshot from SQLCipher and fetch missing `commit_log` entries from a family peer. Emergency local wipe is last resort.
+## Other situations
+
+- **An admin phone may be hacked**: ask the other admins to revoke that phone. If there are not enough trusted admins left, use the Family Recovery Kit (see the backup guide).
+- **Too many notifications or wake-ups**: change the notification connection in Settings. Notifications never contain message text.
+- **App is stuck after a crash**: do not clear app data first. Restart SVAKA so it can reload the last saved state. Erasing app data is a last resort.

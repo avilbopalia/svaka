@@ -174,7 +174,7 @@ class StateRestorationAndScreensTest {
                 )
             }
         }
-        composeRule.onNodeWithText("Confirm with biometrics & show QR").performClick()
+        composeRule.onNodeWithText("Confirm and show QR").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Expires in 300 s", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -199,10 +199,10 @@ class StateRestorationAndScreensTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Import QR payload").assertIsDisplayed()
-        composeRule.onNodeWithText("Import QR payload").performClick()
+        composeRule.onNodeWithText("Import invite code").assertIsDisplayed()
+        composeRule.onNodeWithText("Import invite code").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Invalid SVAKAQ1: payload string").assertIsDisplayed()
+        composeRule.onNodeWithText("Invalid invite code").assertIsDisplayed()
         assertEquals(null, scannedBytes)
     }
 

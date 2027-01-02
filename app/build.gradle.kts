@@ -136,6 +136,10 @@ configurations.configureEach {
             "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kv",
             "org.jetbrains.kotlin:kotlin-stdlib-jdk8:$kv",
             "org.jetbrains.kotlin:kotlin-reflect:$kv",
+            // Fragment 1.2.5 (pulled by biometric 1.1.0) intercepts any onActivityResult whose
+            // upper 16 bits are non-zero, which swallows ActivityResult API callbacks such as
+            // the document picker. 1.5.4 removed that routing.
+            "androidx.fragment:fragment:1.5.4",
         )
     }
 }
@@ -298,9 +302,9 @@ abstract class BundleOfflineAssets
         }
     }
 
-// Notices/offline docs are required in RELEASE assets only. AGP's
-// addGeneratedSourceDirectory declares the task dependency for every consumer (merge assets,
-// lint vital model, …) automatically — a plain sourceSets.srcDir triggers Gradle's
+// Offline help and notices ship in every variant (debug and QA builds show the same in-app help
+// as release). AGP's addGeneratedSourceDirectory declares the task dependency for every consumer
+// (merge assets, lint vital model, …) automatically — a plain sourceSets.srcDir triggers Gradle's
 // implicit-dependency validation.
 val bundleOfflineAssets = tasks.register<BundleOfflineAssets>("bundleOfflineAssets") {
     dependsOn("generateThirdPartyNotices")
@@ -311,9 +315,7 @@ val bundleOfflineAssets = tasks.register<BundleOfflineAssets>("bundleOfflineAsse
 
 androidComponents {
     onVariants { variant ->
-        if (variant.buildType == "release") {
-            variant.sources.assets?.addGeneratedSourceDirectory(bundleOfflineAssets, BundleOfflineAssets::outputDir)
-        }
+        variant.sources.assets?.addGeneratedSourceDirectory(bundleOfflineAssets, BundleOfflineAssets::outputDir)
     }
 }
 

@@ -959,7 +959,7 @@ fun ConversationScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
-                reverseLayout = false,
+                reverseLayout = true,
             ) {
                 items(paging.itemCount) { index ->
                     val item = paging[index]
@@ -975,7 +975,7 @@ fun ConversationScreen(
                                 modifier = Modifier.widthIn(max = 300.dp),
                             ) {
                                 Text(
-                                    item.senderName,
+                                    if (item.isOutgoing) "You" else item.senderName,
                                     color = if (item.isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp,
                                 )

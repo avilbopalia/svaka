@@ -32,6 +32,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -115,17 +126,18 @@ fun InviteCreateScreen(
                 .padding(16.dp),
         ) {
             if (!state.inviteReady) {
-                Text("1. Choose invite type", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
+                Text("Who is this invite for?", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp)
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
-                    "New member (a person joining family)",
+                    "New person joining the family",
                     onClick = { vm.chooseMode(InviteMode.NEW_MEMBER, null) },
                     style = if (state.mode == InviteMode.NEW_MEMBER) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                    icon = Icons.Filled.PersonAdd,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Adding another phone for someone already in your family? Enter their member code:",
+                    "Adding a phone for someone already in the family? Enter their member code:",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                 )
@@ -133,7 +145,7 @@ fun InviteCreateScreen(
                 OutlinedTextField(
                     value = memberHex,
                     onValueChange = { memberHex = it.take(32) },
-                    label = { Text("Member code (32 characters)") },
+                    label = { Text("Member code from their profile") },
                     singleLine = true,
                     colors = inviteFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -146,12 +158,13 @@ fun InviteCreateScreen(
                         vm.chooseMode(InviteMode.ADD_DEVICE_FOR_MEMBER, bytes)
                     },
                     style = if (state.mode == InviteMode.ADD_DEVICE_FOR_MEMBER) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                    icon = Icons.Filled.PhoneAndroid,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (state.mode == InviteMode.NEW_MEMBER) {
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Role (joiner cannot self-select; signed into QR):",
+                        "Their role in the family:",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                     )
@@ -160,24 +173,27 @@ fun InviteCreateScreen(
                             "Member",
                             onClick = { vm.selectRole(MemberRole.MEMBER) },
                             style = if (state.role == MemberRole.MEMBER) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                            icon = Icons.Filled.Person,
                         )
                         SquareButton(
                             "Co-admin",
                             onClick = { vm.selectRole(MemberRole.CO_ADMIN) },
                             style = if (state.role == MemberRole.CO_ADMIN) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
+                            icon = Icons.Filled.AdminPanelSettings,
                         )
                     }
                 }
                 Spacer(Modifier.height(20.dp))
                 SquareButton(
-                    text = if (state.busy) "Generating…" else "Confirm with biometrics & show QR",
+                    text = if (state.busy) "Creating…" else "Confirm and show QR",
                     onClick = { onRequestBiometric("Confirm to show invite QR") { ok -> vm.issueInviteAfterBiometric(ok) } },
                     enabled = !state.busy,
                     style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.QrCode2,
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                StatusChip("SINGLE USE · ACTIVE", StatusLevel.VERIFIED)
+                StatusChip("Ready to scan", StatusLevel.VERIFIED)
                 Spacer(Modifier.height(12.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth().background(Color.White).padding(20.dp),
@@ -204,14 +220,26 @@ fun InviteCreateScreen(
                 InviteCountdownLabel(vm, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "Joiner scans this QR on their phone. Then compare the six numbered SAS words together — never approve over chat screenshot alone.",
+                    "The other person scans this QR on their phone, then compare the six numbered words together — never approve from a chat screenshot alone.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                 )
                 Spacer(Modifier.height(12.dp))
-                SquareButton("Open SAS comparison screen", onClick = onShowSas, style = SquareButtonStyle.Accent, modifier = Modifier.fillMaxWidth())
+                SquareButton(
+                    "Compare 6 words",
+                    onClick = onShowSas,
+                    style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.VerifiedUser,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(8.dp))
-                SquareButton("Burn invite & close QR", onClick = { vm.cancelAndBurn() }, style = SquareButtonStyle.Destructive, modifier = Modifier.fillMaxWidth())
+                SquareButton(
+                    "Cancel invite and close",
+                    onClick = { vm.cancelAndBurn() },
+                    style = SquareButtonStyle.Destructive,
+                    icon = Icons.Filled.Close,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             state.notice?.let {
                 Spacer(Modifier.height(12.dp))
@@ -232,7 +260,7 @@ private fun InviteCountdownLabel(vm: InviteViewModel, modifier: Modifier = Modif
         }
     }
     Text(
-        "Expires in ${state.remainingSec} s (monotonic timer — 5 min max)",
+        "Expires in ${state.remainingSec} s (5 min max)",
         color = GraphiteColors.Warning,
         fontFamily = FontFamily.Monospace,
         modifier = modifier,
@@ -259,7 +287,7 @@ fun InviteSasScreen(
     if (showBurnConfirm) {
         AlertDialog(
             onDismissRequest = { showBurnConfirm = false },
-            title = { Text("Cancel SAS verification?") },
+            title = { Text("Cancel code verification?") },
             text = { Text("Leaving or choosing Mismatch cancels this invite. Ask the admin for a new QR code.") },
             confirmButton = {
                 SquareButton(
@@ -269,6 +297,7 @@ fun InviteSasScreen(
                         (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke()
                     },
                     style = SquareButtonStyle.Destructive,
+                    icon = Icons.Filled.Close,
                 )
             },
             dismissButton = {
@@ -282,7 +311,7 @@ fun InviteSasScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             GraphiteTopBar(
-                title = "Verify 6 SAS words",
+                title = "Verify 6 words",
                 onBack = { if (isActive) showBurnConfirm = true else onFinished() },
             )
         },
@@ -296,7 +325,7 @@ fun InviteSasScreen(
                 .padding(16.dp),
         ) {
             StatusChip(
-                "Invite code — single use",
+                "Invite code",
                 when (state.nonceState) {
                     InviteState.CONSUMED -> StatusLevel.VERIFIED
                     InviteState.BURNED, InviteState.EXPIRED -> StatusLevel.DANGER
@@ -308,12 +337,12 @@ fun InviteSasScreen(
                 Text(bridgeStatusText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
             }
-            Text("Both phones must show these exact words and numbers in the same order:", color = MaterialTheme.colorScheme.onSurface)
+            Text("Check that both phones show the same words and numbers in the same order:", color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(12.dp))
             FlatPanel(borderColor = MaterialTheme.colorScheme.outline) {
                 if (state.sasWords.isEmpty()) {
                     Text(
-                        "Words appear once both peers exchange the authenticated handshake transcript.",
+                        "Words appear once both phones finish connecting.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
@@ -328,17 +357,19 @@ fun InviteSasScreen(
             Spacer(Modifier.height(16.dp))
             if (isActive) {
                 SquareButton(
-                    "Codes match — commit enrollment",
+                    "Codes match — finish joining",
                     onClick = { (onConfirmMatch ?: vm::confirmSasMatch).invoke() },
                     enabled = state.sasWords.size == 6,
                     style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.Check,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
                 SquareButton(
-                    "Codes don't match",
+                    "Codes do not match",
                     onClick = { (onCancelOrMismatch ?: vm::confirmSasMismatchOrBack).invoke() },
                     style = SquareButtonStyle.Destructive,
+                    icon = Icons.Filled.Close,
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
@@ -386,9 +417,9 @@ fun InviteScanScreen(
                 ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
             permanentlyDenied = !shouldShowRationale
             statusText = if (permanentlyDenied) {
-                "Camera permission permanently denied — open App Settings to enable, or paste SVAKAQ1 payload below."
+                "Camera permission permanently denied — open App Settings to enable, or paste the invite code below."
             } else {
-                "Camera permission denied — tap Enable camera or paste SVAKAQ1 payload below."
+                "Camera permission denied — tap Enable camera or paste the invite code below."
             }
         }
     }
@@ -530,7 +561,8 @@ fun InviteScanScreen(
                 }
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     SquareButton(
-                        text = if (torchOn) "Torch OFF" else "Torch ON",
+                        text = if (torchOn) "Light off" else "Light on",
+                        icon = Icons.Filled.FlashOn,
                         onClick = {
                             val cam = cameraRef
                             if (cam != null && cam.cameraInfo.hasFlashUnit()) {
@@ -581,7 +613,7 @@ fun InviteScanScreen(
             }
             Text(statusText, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Manual / offline payload fallback (SVAKAQ1:… string):", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                Text("Or paste the invite code text:", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                 OutlinedTextField(
                     value = manualText,
                     onValueChange = { manualText = it },
@@ -591,12 +623,13 @@ fun InviteScanScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
-                    "Import QR payload",
+                    "Import invite code",
                     onClick = {
                         val b = QrPayloadCodec.decodeInvitePayload(manualText)
-                        if (b != null) onQrScanned(b) else statusText = "Invalid SVAKAQ1: payload string"
+                        if (b != null) onQrScanned(b) else statusText = "Invalid invite code"
                     },
                     style = SquareButtonStyle.Accent,
+                    icon = Icons.Filled.Description,
                 )
             }
         }
