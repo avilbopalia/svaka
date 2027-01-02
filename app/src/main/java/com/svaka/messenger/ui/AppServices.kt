@@ -1098,7 +1098,7 @@ class AppServices(
                             nowUnixSec = { System.currentTimeMillis() / 1000L },
                             isInviteActive = { id -> db.inviteDao().invite(id)?.state == InviteState.ACTIVE.wire },
                             bindJoinerKey = { id, pub -> db.inviteDao().bindInviteJoiner(id, pub) == 1 },
-                            verifyAttestation = { chain, _, challenge ->
+                            verifyAttestation = { chain, expectedPubSec1, challenge ->
                                 runCatching {
                                     val roots = com.svaka.messenger.security.attestation.TrustAnchorStore.loadFromAssets(app)
                                     val policy = com.svaka.messenger.security.attestation.AttestationPolicy(trustedRootsDer = roots)
@@ -1106,6 +1106,10 @@ class AppServices(
                                         crlProvider = crlCache,
                                     )
                                     val res = verifier.verify(chain, challenge, System.currentTimeMillis(), policy)
+                                    val expectedFingerprint = MessageDigest.getInstance("SHA-256").digest(expectedPubSec1)
+                                    if (!MessageDigest.isEqual(res.leafPublicKeySha256, expectedFingerprint)) {
+                                        throw IllegalStateException("attestation leaf public key does not match joiner key")
+                                    }
                                     when (res.securityLevel) {
                                         com.svaka.messenger.security.attestation.AttestationSecurityLevel.STRONGBOX -> 2
                                         com.svaka.messenger.security.attestation.AttestationSecurityLevel.TEE -> 1
