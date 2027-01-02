@@ -435,6 +435,9 @@ class BackupService(
                         for (entity in blobMetas.values) dao.insertBlobIfAbsent(entity)
                         for (sealed in sealedDeks) dao.upsertSealedDek(sealed)
                         for (manifest in manifests) {
+                            if (manifest.scopeType != 1 && manifest.scopeType != 2) continue
+                            if (manifest.scopeType == 2 && (manifest.scopeOwnerMemberId == null || manifest.scopeOwnerMemberId.size != 16)) continue
+                            if (database.rosterDao().device(manifest.writerDeviceId)?.status != 1) continue
                             dao.insertManifestIfAbsent(manifest)
                             dao.insertBlobReferenceIfAbsent(
                                 BlobReferenceEntity(

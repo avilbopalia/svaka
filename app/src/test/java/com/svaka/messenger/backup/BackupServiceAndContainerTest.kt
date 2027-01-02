@@ -93,6 +93,24 @@ class BackupServiceAndContainerTest {
         val fileId = TestHelpers.deterministicBytes(16, 0x44)
         val versionId = TestHelpers.deterministicBytes(32, 0x55)
         val devId = TestHelpers.deterministicBytes(32, 0x66)
+        val writerMemberId = TestHelpers.deterministicBytes(16, 0x77)
+        sourceDb.rosterDao().upsertMember(
+            MemberEntity(memberId = writerMemberId, role = 3, status = 1, displayName = "Tester", profileDelegation = ByteArray(0)),
+        )
+        sourceDb.rosterDao().upsertDevice(
+            DeviceEntity(
+                deviceId = devId,
+                memberId = writerMemberId,
+                keystorePubkeySec1 = ByteArray(65) { if (it == 0) 4 else 1 },
+                transportPubkey = ByteArray(32),
+                transportKeyCert = ByteArray(1),
+                securityLevel = 1,
+                bootState = 0,
+                attestedAtMs = 100L,
+                crlCheckedAtMs = 100L,
+                status = 1,
+            ),
+        )
         val manifestCbor = CanonicalCbor.encode(
             CborMapBuilder()
                 .put(1, 1)
@@ -161,6 +179,25 @@ class BackupServiceAndContainerTest {
                 attestedAtMs = 10L,
                 crlCheckedAtMs = 10L,
                 status = revokedStatus,
+            ),
+        )
+
+        val restoreWriterMemberId = TestHelpers.deterministicBytes(16, 0x99)
+        restoreDb.rosterDao().upsertMember(
+            MemberEntity(memberId = restoreWriterMemberId, role = 3, status = 1, displayName = "Writer", profileDelegation = ByteArray(0)),
+        )
+        restoreDb.rosterDao().upsertDevice(
+            DeviceEntity(
+                deviceId = devId,
+                memberId = restoreWriterMemberId,
+                keystorePubkeySec1 = ByteArray(65) { if (it == 0) 4 else 1 },
+                transportPubkey = ByteArray(32),
+                transportKeyCert = ByteArray(1),
+                securityLevel = 1,
+                bootState = 0,
+                attestedAtMs = 100L,
+                crlCheckedAtMs = 100L,
+                status = 1,
             ),
         )
 
