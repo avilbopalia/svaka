@@ -141,7 +141,27 @@ jobs:
           set -euo pipefail
           git add app/build.gradle.kts
           git commit -m "chore(release): v${VERSION_NAME} [skip ci]"
-          git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' push origin HEAD:main
+          git_auth() {
+            git -c credential.helper='!f() { printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; }; f' "$@"
+          }
+          # main can advance while the release is building (e.g. a docs push); rebase the
+          # version bump onto the current tip and retry instead of failing the release.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error::Version bump conflicts with origin/main; resolve app/build.gradle.kts and re-run."
+              exit 1
+            fi
+            if git_auth push origin HEAD:main; then
+              echo "Pushed release version bump for v${VERSION_NAME} to main"
+              exit 0
+            fi
+            echo "Push attempt ${attempt} rejected (main moved again); retrying after rebase"
+            sleep $((attempt * 2))
+          done
+          echo "::error::Failed to push release version bump after retries."
+          exit 1
 
       - name: Push release tag
         env:
