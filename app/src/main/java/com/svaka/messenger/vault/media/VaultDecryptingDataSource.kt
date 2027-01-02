@@ -127,11 +127,16 @@ class VaultDecryptingDataSource(
 
 /** Tracks open Media3 decrypting streams so vault/app lock closes all of them synchronously. */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-class VaultDataSourceRegistry {
+class VaultDataSourceRegistry(
+    private val isUnlocked: () -> Boolean = { true },
+) {
     private val sources = LinkedHashSet<VaultDecryptingDataSource>()
+    private var closedByLock = false
 
     @Synchronized
     fun register(source: VaultDecryptingDataSource) {
+        if (!isUnlocked()) throw IOException("vault is locked; cannot open decrypted stream")
+        closedByLock = false
         sources.add(source)
     }
 
@@ -145,6 +150,7 @@ class VaultDataSourceRegistry {
 
     @Synchronized
     fun closeAllOnLock() {
+        closedByLock = true
         val list = sources.toList()
         sources.clear()
         for (s in list) {

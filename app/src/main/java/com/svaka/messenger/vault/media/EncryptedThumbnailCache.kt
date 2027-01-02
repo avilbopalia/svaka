@@ -46,7 +46,7 @@ class EncryptedThumbnailCache(
         if (scope.isBlank() || blobId.isBlank() || jpegBytes.isEmpty() || jpegBytes.size > MAX_THUMB_BYTES) return false
         synchronized(lock) {
             return runCatching {
-                val k = ensureKeyLocked()
+                val k = key ?: return false
                 val iv = ByteArray(IV_BYTES).also { random.nextBytes(it) }
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv))

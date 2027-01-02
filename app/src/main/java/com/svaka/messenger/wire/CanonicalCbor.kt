@@ -192,13 +192,13 @@ object CanonicalCbor {
                 }
                 4 -> {
                     val count = checkedCount(readArgument(ai))
-                    val items = ArrayList<CborValue>(count)
+                    val items = ArrayList<CborValue>()
                     repeat(count) { items += read(depth + 1) }
                     CborValue.Arr(items)
                 }
                 5 -> {
                     val count = checkedCount(readArgument(ai))
-                    val entries = ArrayList<Pair<CborValue, CborValue>>(count)
+                    val entries = ArrayList<Pair<CborValue, CborValue>>()
                     var prevKeyBytes: ByteArray? = null
                     repeat(count) {
                         val start = pos

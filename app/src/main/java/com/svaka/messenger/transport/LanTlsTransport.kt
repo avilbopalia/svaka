@@ -171,7 +171,7 @@ class LanTlsTransport(
                 try {
                     val client = ss.accept() as SSLSocket
                     rawSockets.add(client)
-                    thread(name = "svaka-lan-handshake", isDaemon = true) {
+                    handshakeExecutor.execute {
                         handleInboundSocket(client, onFrame)
                     }
                 } catch (_: Exception) {
@@ -184,6 +184,8 @@ class LanTlsTransport(
     }
 
     /** Stops the inbound accept loop and closes all active sockets/sessions. */
+    private val handshakeExecutor = java.util.concurrent.Executors.newFixedThreadPool(8)
+
     fun stopServer() {
         serverClosed.set(true)
         runCatching { serverSocket?.close() }
@@ -192,6 +194,7 @@ class LanTlsTransport(
         rawSockets.clear()
         sessions.clear()
         serverSocket = null
+        handshakeExecutor.shutdownNow()
     }
 
     /** Closes authenticated sessions for a revoked device so inbound frames stop being processed. */

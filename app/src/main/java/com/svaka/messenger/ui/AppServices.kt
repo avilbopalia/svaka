@@ -605,7 +605,8 @@ class AppServices(
                 return ByteArray(32)
             }
 
-            val liveMediaRegistry = VaultDataSourceRegistry()
+            val lcHolder = java.util.concurrent.atomic.AtomicReference<com.svaka.messenger.security.lock.LockController?>(null)
+            val liveMediaRegistry = VaultDataSourceRegistry { lcHolder.get()?.state?.value == com.svaka.messenger.security.lock.AppLockState.FULLY_UNLOCKED }
             lateinit var services: AppServices
             lateinit var liveSession: LiveMlsSessionManager
             lateinit var callController: com.svaka.messenger.calls.CallController
@@ -808,6 +809,7 @@ class AppServices(
             } else if (initialSettings.lockMode == LockMode.STANDARD && initialState == AppLockState.FULLY_UNLOCKED) {
                 lc.unlockSucceeded(UnlockScope.VAULT_ONLY)
             }
+            lcHolder.set(lc)
 
             val crlCache = com.svaka.messenger.security.attestation.CrlCache()
             val crlSnapshotFile = java.io.File(app.filesDir, "crl_snapshot.cbor")
@@ -1310,7 +1312,27 @@ class AppServices(
                         Result.failure(IllegalStateException("Biometric CryptoObject unlock required"))
                     }
                 },
-                passphraseUnlocker = { pass -> withContext(Dispatchers.IO) { verifyRecoveryPassphrase(pass) } },
+                passphraseUnlocker = { pass ->
+                    withContext(Dispatchers.IO) {
+                        val prefs = app.getSharedPreferences("svaka_unlock_attempts", Context.MODE_PRIVATE)
+                        val attempts = prefs.getInt("recovery_attempts", 0)
+                        val lastFail = prefs.getLong("recovery_last_fail", 0L)
+                        val now = System.currentTimeMillis()
+                        if (attempts >= 5) {
+                            val backoff = (1_000L * (1L shl (attempts - 5).coerceAtMost(5))).coerceAtMost(30_000L)
+                            val wait = backoff - (now - lastFail)
+                            if (wait > 0) kotlinx.coroutines.delay(wait)
+                        }
+                        val r = verifyRecoveryPassphrase(pass)
+                        if (r.isSuccess) {
+                            prefs.edit().putInt("recovery_attempts", 0).putLong("recovery_last_fail", 0L).apply()
+                        } else {
+                            prefs.edit().putInt("recovery_attempts", attempts + 1)
+                                .putLong("recovery_last_fail", System.currentTimeMillis()).apply()
+                        }
+                        r
+                    }
+                },
                 backupCreator = { sink, pass ->
                     withContext(Dispatchers.IO) {
                         runCatching {

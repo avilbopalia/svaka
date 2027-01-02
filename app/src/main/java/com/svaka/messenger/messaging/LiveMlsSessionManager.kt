@@ -304,13 +304,24 @@ class LiveMlsSessionManager(
             if (msgDao.message(rec.msgId) != null) continue
             // Control-only attachment key envelopes are never user-visible history.
             if (rec.kind == AppEnvelopeKind.FILE_KEY.wire) continue
+            // Validate kind and numeric fields carried by untrusted backfill records.
+            if (rec.kind !in setOf(AppEnvelopeKind.TEXT.wire, AppEnvelopeKind.FILE_META.wire, AppEnvelopeKind.VOICE_NOTE_META.wire)) continue
+            if (rec.lamport < 0 || rec.localReceivedAtMs < 0) continue
+            if (rec.kind == AppEnvelopeKind.FILE_META.wire && rec.payloadCbor != null) {
+                runCatching { com.svaka.messenger.messaging.FileMetaPayload.decode(rec.payloadCbor) } ?: continue
+            }
+            if (rec.kind == AppEnvelopeKind.VOICE_NOTE_META.wire && rec.payloadCbor != null) {
+                runCatching { com.svaka.messenger.messaging.VoiceNoteMetaPayload.decode(rec.payloadCbor) } ?: continue
+            }
+            val senderMember = rosterViewProvider().device(senderDeviceId)?.memberId ?: ByteArray(16)
+            if (rosterViewProvider().device(senderDeviceId)?.status != com.svaka.messenger.roster.DeviceStatus.ACTIVE) continue
             db.runInTransaction {
                 msgDao.insertMessageIfAbsent(
                     com.svaka.messenger.data.db.MessageEntity(
                         msgId = rec.msgId.copyOf(),
                         conversationId = conversationId.copyOf(),
                         senderDeviceId = senderDeviceId.copyOf(),
-                        senderMemberId = ByteArray(16),
+                        senderMemberId = senderMember.copyOf(),
                         lamport = rec.lamport,
                         localReceivedAtMs = rec.localReceivedAtMs,
                         kind = rec.kind,
@@ -367,24 +378,45 @@ class LiveMlsSessionManager(
         val db = databaseProvider()
         val frames = ArrayList<Pair<Byte, ByteArray>>()
         // Only an ACTIVE roster device gets catch-up data.
-        if (db.rosterDao().device(senderDeviceId)?.status != 1) return emptyList()
+        val senderDevice = db.rosterDao().device(senderDeviceId) ?: return emptyList()
+        if (senderDevice.status != 1) return emptyList()
         frames += SyncFrames.KIND_HELLO to buildSyncHello().encode()
+        val maxSyncFrames = 512
+        val sentRelay = HashSet<String>()
         for (conv in db.mlsDao().allConversations()) {
+            if (frames.size >= maxSyncFrames) break
+            val inScope = when (runCatching { ConversationType.fromWire(conv.kind) }.getOrNull()) {
+                ConversationType.FAMILY -> true
+                ConversationType.DIRECT -> conv.memberA != null && senderDevice.memberId.contentEquals(conv.memberA) ||
+                    conv.memberB != null && senderDevice.memberId.contentEquals(conv.memberB)
+                ConversationType.SELF_SYNC -> conv.selfSyncOwner != null && senderDevice.memberId.contentEquals(conv.selfSyncOwner)
+                else -> false
+            }
+            if (!inScope) continue
             val gs = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
             val peer = hello.commitFor(gs.groupId)
             val peerSeq = peer?.lastCommitSeq ?: 0L
             for (entry in db.mlsDao().commitLog(gs.groupId)) {
+                if (frames.size >= maxSyncFrames) break
                 if (entry.commitSeq > peerSeq) {
                     frames += SyncFrames.KIND_COMMIT_CATCHUP to entry.envelopeBytes.copyOf()
                 }
             }
         }
         for (o in hello.origins) {
+            if (frames.size >= maxSyncFrames) break
             val ourSeqs = db.messagingDao().originSeqsFor(o.groupTag, o.originDeviceId).toSet()
             for (seq in ourSeqs) {
+                if (frames.size >= maxSyncFrames) break
                 if (o.vector.peerHas(seq)) continue
+                val key = o.groupTag.joinToString("") { "%02x".format(it.toInt() and 0xff) } + ":" +
+                    o.originDeviceId.joinToString("") { "%02x".format(it.toInt() and 0xff) } + ":$seq"
+                if (!sentRelay.add(key)) continue
                 val rows = db.messagingDao().relayEnvelopesBySeq(o.groupTag, o.originDeviceId, seq, seq)
-                for (row in rows) frames += SyncFrames.KIND_RELAY to row.outerWireBytes.copyOf()
+                for (row in rows) {
+                    if (frames.size >= maxSyncFrames) break
+                    frames += SyncFrames.KIND_RELAY to row.outerWireBytes.copyOf()
+                }
             }
         }
         return frames

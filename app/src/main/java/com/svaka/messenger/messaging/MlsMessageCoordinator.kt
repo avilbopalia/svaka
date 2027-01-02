@@ -417,14 +417,15 @@ class MlsMessageCoordinator(
         nowMs: Long = clock(),
     ): MlsReceiveResult {
         val cipherHash = sha256(mlsMessageBytes)
+        val quarantineKey = hexOf(groupId) + ":" + hexOf(cipherHash)
         synchronized(rejectedQuarantine) {
-            if (rejectedQuarantine.containsKey(hexOf(cipherHash))) return MlsReceiveResult.DuplicateSkipped
+            if (rejectedQuarantine.containsKey(quarantineKey)) return MlsReceiveResult.DuplicateSkipped
         }
         if (database.mlsDao().processedCount(cipherHash) > 0) return MlsReceiveResult.DuplicateSkipped
 
         val stagedResult = engine.stageProcessIncoming(handle, groupId, mlsMessageBytes, conversationId)
         if (stagedResult.isFailure) {
-            synchronized(rejectedQuarantine) { rejectedQuarantine[hexOf(cipherHash)] = nowMs }
+            synchronized(rejectedQuarantine) { rejectedQuarantine[quarantineKey] = nowMs }
             return MlsReceiveResult.DecryptFailed(ErrorCode.MLS_DECRYPT_AUTH_FAILED)
         }
         val outcome = stagedResult.getOrThrow()

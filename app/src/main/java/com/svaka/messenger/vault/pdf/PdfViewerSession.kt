@@ -98,7 +98,7 @@ class PdfViewerSession private constructor(
             registry: VaultFdRegistry? = null,
             source: MemfdPdfSource = MemfdPdfSource(),
         ): PdfViewerSession {
-            val pfd = source.writeFrom(openPlaintext())
+            val pfd = openPlaintext().use { source.writeFrom(it) }
             return open(pfd, registry)
         }
     }

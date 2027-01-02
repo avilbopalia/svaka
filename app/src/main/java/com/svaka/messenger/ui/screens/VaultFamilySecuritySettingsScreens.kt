@@ -646,10 +646,11 @@ fun ViewerScreen(
                 }
             }.getOrNull()
         }
+        if (lockState != AppLockState.FULLY_UNLOCKED) return@LaunchedEffect
         bitmap = decoded
         loadFailed = decoded == null
         // Cache a small encrypted thumbnail (RAM-keyed, cleared on lock) for list previews.
-        if (decoded != null && thumbnailCache != null) {
+        if (decoded != null && thumbnailCache != null && lockState == AppLockState.FULLY_UNLOCKED) {
             runCatching {
                 val thumb = android.graphics.Bitmap.createScaledBitmap(
                     decoded,
@@ -1049,7 +1050,7 @@ fun AdminRecoveryScreen(
     val activity = remember(context) { context.findActivity() }
     DisposableEffect(activity) {
         if (secureFlagsEnabled) activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        onDispose { /* FLAG_SECURE is managed by SecureFlagEffect on route changes */ }
     }
 
     var kitCode by remember { mutableStateOf("") }
@@ -1162,20 +1163,29 @@ fun AdminRecoveryScreen(
                             pass.fill(0)
                             return@SquareButton
                         }
-                        busy = true
-                        scope.launch {
-                            val res = try {
-                                onImportKitCode(kitCode, pass)
-                            } finally {
+                        unlockThen(
+                            "Unlock to import Recovery Kit",
+                            {
+                                busy = true
+                                scope.launch {
+                                    val res = try {
+                                        onImportKitCode(kitCode, pass)
+                                    } finally {
+                                        pass.fill(0)
+                                    }
+                                    busy = false
+                                    kitPassphrase = ""
+                                    status = res.fold(
+                                        onSuccess = { it },
+                                        onFailure = { "Recovery Kit verification failed: ${it.message?.take(120)}" },
+                                    )
+                                }
+                            },
+                            {
                                 pass.fill(0)
-                            }
-                            busy = false
-                            kitPassphrase = ""
-                            status = res.fold(
-                                onSuccess = { it },
-                                onFailure = { "Recovery Kit verification failed: ${it.message?.take(120)}" },
-                            )
-                        }
+                                status = "Unlock cancelled — Recovery Kit was not imported."
+                            },
+                        )
                     },
                     enabled = !busy && kitCode.isNotBlank(),
                     style = SquareButtonStyle.Accent,

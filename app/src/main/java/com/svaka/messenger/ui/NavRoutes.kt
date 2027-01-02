@@ -45,8 +45,8 @@ object NavRoutes {
 
     fun deviceDetail(deviceIdHex: String) = "device_detail/$deviceIdHex"
 
-    private val EXACT_SECURE = setOf(UNLOCK, INVITE_CREATE, INVITE_SAS, ONBOARDING, BACKUP)
-    private val SECURE_PREFIXES = listOf("group_info/", "viewer/", "device_detail/", "call/")
+    private val EXACT_SECURE = setOf(UNLOCK, INVITE_CREATE, INVITE_SAS, ONBOARDING, BACKUP, INVITE_SCAN, VAULT, CHATS, "admin_recovery")
+    private val SECURE_PREFIXES = listOf("group_info/", "viewer/", "device_detail/", "call/", "conversation/", "vault_", "admin_recovery")
 
     /** Routes carrying QR secrets, SAS words, safety fingerprints, keys or decrypted media. */
     fun isSecureRoute(route: String?): Boolean {

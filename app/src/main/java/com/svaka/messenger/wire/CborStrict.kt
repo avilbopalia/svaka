@@ -1,7 +1,11 @@
 package com.svaka.messenger.wire
 
 /** Strict field accessors shared by canonical signed protocol records. */
-fun CborValue.Map.fieldNumbers(): Set<Int> = entries.map { (k, _) -> ((k as CborValue.UInt).value).toInt() }.toSet()
+fun CborValue.Map.fieldNumbers(): Set<Int> = entries.map { (k, _) ->
+    val v = (k as CborValue.UInt).value
+    require(v <= Int.MAX_VALUE.toULong()) { "field number out of range" }
+    v.toInt()
+}.toSet()
 
 fun CborValue.Map.requireFields(expected: Set<Int>) {
     val actual = fieldNumbers()
