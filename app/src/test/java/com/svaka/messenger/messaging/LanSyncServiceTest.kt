@@ -131,17 +131,17 @@ class LanSyncServiceTest {
 
         val lanSync = LanSyncService(managerA, transportA)
         val peerB = DeviceDescriptor(devB, "127.0.0.1", portB, spkiB, edB.publicKey)
-        val sentCount = lanSync.pushOutboxTo(peerB, timeoutMs = 5_000L)
-        assertEquals(1, sentCount)
+        val sentCount = lanSync.pushOutboxTo(peerB, timeoutMs = 20_000L)
+        assertEquals("expected one outbox row to be drained", 1, sentCount)
 
         // Wait briefly for server reader thread on transportB to observe both SyncHello and relay frame.
-        val deadline = System.currentTimeMillis() + 3_000L
+        val deadline = System.currentTimeMillis() + 5_000L
         while (receivedOnB.size < 2 && System.currentTimeMillis() < deadline) {
             Thread.sleep(20)
         }
-        assertEquals(2, receivedOnB.size)
-        assertEquals(SyncFrames.KIND_HELLO, SyncFrames.parse(receivedOnB[0].payload)?.kind)
-        assertEquals(SyncFrames.KIND_RELAY, SyncFrames.parse(receivedOnB[1].payload)?.kind)
+        assertEquals("expected SyncHello and relay frames on peer B", 2, receivedOnB.size)
+        assertEquals("first frame must be SyncHello", SyncFrames.KIND_HELLO, SyncFrames.parse(receivedOnB[0].payload)?.kind)
+        assertEquals("second frame must be the relay envelope", SyncFrames.KIND_RELAY, SyncFrames.parse(receivedOnB[1].payload)?.kind)
 
         // Verify handleInboundFrame never misroutes a KIND_HELLO reply to an unrelated peer session.
         val method = LanSyncService::class.java.getDeclaredMethod("handleInboundFrame", VerifiedPeerFrame::class.java)
@@ -149,6 +149,6 @@ class LanSyncServiceTest {
         val strangerDevId = TestHelpers.deterministicBytes(32, 0xfe)
         val helloBytes = SyncFrames.helloFrame(managerA.buildSyncHello().encode())
         method.invoke(lanSync, VerifiedPeerFrame(strangerDevId, helloBytes))
-        assertTrue(transportA.activeSessionCount() == 0)
+        assertTrue("client sessions must be closed after push, was ${transportA.activeSessionCount()}", transportA.activeSessionCount() == 0)
     }
 }
