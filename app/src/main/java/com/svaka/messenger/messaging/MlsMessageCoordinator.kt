@@ -246,7 +246,7 @@ class MlsMessageCoordinator(
             require(wrapper.verifySignature()) { "KeyPackage wrapper signature invalid" }
         }
         val outcome = engine.stageAddMembers(
-            handle, groupId, wrappers.map { it.mlsKeyPackageTls.copyOf() }, conversationId,
+            handle, groupId, wrappers.map { it.mlsKeyPackageTls.copyOf() }, wrappers.map { it.deviceId.copyOf() }, conversationId,
         ).getOrElse {
             throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageAddMembers failed", it)
         }
@@ -267,7 +267,20 @@ class MlsMessageCoordinator(
         return newCommitTx().commitStagedMls(outcome)
     }
 
-    /** Sends one settings self-sync envelope into [groupId] (SELF_SYNC group). */
+    /** Removes devices from a group and commits the removal (sequencer path). */
+    fun removeDevices(
+        groupId: ByteArray,
+        conversationId: ByteArray,
+        deviceIds: List<ByteArray>,
+        nowMs: Long = clock(),
+    ): CommittedMlsState {
+        require(deviceIds.isNotEmpty())
+        val outcome = engine.stageRemoveDevices(handle, groupId, deviceIds, conversationId).getOrElse {
+            throw ProtocolException(ErrorCode.STORAGE_TX_ABORTED, "stageRemoveDevices failed", it)
+        }
+        return newCommitTx(clockMs = nowMs).commitStagedMls(outcome)
+    }
+
     fun sendChatSetting(
         groupId: ByteArray,
         conversationId: ByteArray,

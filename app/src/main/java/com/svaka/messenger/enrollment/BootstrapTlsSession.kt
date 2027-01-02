@@ -464,8 +464,9 @@ class BootstrapClient(
     fun connectUntilSas(host: String, port: Int, timeoutMs: Int = 10_000): PendingBootstrapSession {
         val qr = QrInvite.decodeAndVerify(
             exactQrBytes,
-            expectedGenesisHash = qrGenesisHash(exactQrBytes),
+            expectedGenesisHash = null,
             nowUnixSec = nowUnixSec(),
+            expectedAdminDeviceId = null,
         )
         val tlsCtx = SSLContext.getInstance("TLS")
         tlsCtx.init(null, arrayOf(BootstrapTlsPinTrustManager(qr.bootstrapTlsPubKeySec1)), null)
@@ -561,9 +562,6 @@ class BootstrapClient(
             throw e
         }
     }
-
-    private fun qrGenesisHash(qrBytes: ByteArray): ByteArray =
-        decodeCanonicalMap(qrBytes).bytes(3)
 
     private class BootstrapTlsPinTrustManager(private val expectedCompressedSec1: ByteArray) : X509TrustManager {
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {

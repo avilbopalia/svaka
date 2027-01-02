@@ -4,6 +4,7 @@ import com.svaka.messenger.data.db.ConversationEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.mls.api.MlsEngine
 import com.svaka.messenger.nativebridge.MlsClientHandle
+import com.svaka.messenger.roster.AuthorityVerdict
 import com.svaka.messenger.roster.ConversationType
 import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.roster.ProtocolException
@@ -197,7 +198,15 @@ class LiveMlsSessionManager(
         if (!isSequencer) return
         val leaves = currentLeafDeviceIds.map { it.toList() }.toMutableSet()
         val nowSec = clock() / 1000L
-        for (device in rosterViewProvider().activeDevices()) {
+        val activeDevices = if (conv.kind == ConversationType.SELF_SYNC.wire) {
+            val owner = conv.selfSyncOwner
+            rosterViewProvider().activeDevices().filter { dev ->
+                owner != null && dev.memberId.contentEquals(owner)
+            }
+        } else {
+            rosterViewProvider().activeDevices()
+        }
+        for (device in activeDevices) {
             if (device.deviceId.contentEquals(local)) continue
             if (leaves.contains(device.deviceId.toList())) continue
             val row = db.keyPackageDao().findOldestAvailableSync(device.deviceId, nowSec) ?: continue
@@ -224,6 +233,10 @@ class LiveMlsSessionManager(
     fun joinGroupFromWelcome(descriptorBytes: ByteArray, welcomeBytes: ByteArray): ByteArray {
         val db = databaseProvider()
         val descriptor = ConversationDescriptor.decode(descriptorBytes)
+        val verdict = descriptor.verifyAgainstRoster(rosterViewProvider())
+        if (verdict is AuthorityVerdict.Denied) {
+            throw ProtocolException(ErrorCode.MLS_POLICY_REJECTED, verdict.detail)
+        }
         if (db.mlsDao().conversation(descriptor.conversationId) == null) {
             db.mlsDao().insertConversation(
                 ConversationEntity(
@@ -238,6 +251,16 @@ class LiveMlsSessionManager(
                     groupDescriptor = descriptorBytes.copyOf(),
                 ),
             )
+        } else {
+            // Re-verify a stored descriptor on every join attempt.
+            val stored = db.mlsDao().conversation(descriptor.conversationId)?.groupDescriptor
+            if (stored != null) {
+                val storedDescriptor = runCatching { ConversationDescriptor.decode(stored) }.getOrNull()
+                if (storedDescriptor != null) {
+                    val v = storedDescriptor.verifyAgainstRoster(rosterViewProvider())
+                    if (v is AuthorityVerdict.Denied) throw ProtocolException(ErrorCode.MLS_POLICY_REJECTED, v.detail)
+                }
+            }
         }
         coordinator().joinFromWelcome(welcomeBytes, descriptor.conversationId)
         notifyStateMutated()
@@ -430,7 +453,26 @@ class LiveMlsSessionManager(
         return false
     }
 
-    /** Returns (creating if absent) this member's SELF_SYNC conversation and its group id. */
+    @Synchronized
+    fun removeDeviceFromGroups(deviceId: ByteArray) {
+        val db = databaseProvider()
+        for (conv in db.mlsDao().allConversations()) {
+            val gs = db.messagingDao().groupStateByConversation(conv.conversationId) ?: continue
+            val h = ensureHandle()
+            val meta = runCatching {
+                engineProvider().reloadGroupFromStorage(h, gs.groupId, gs.storageVersion, gs.statePayload)
+            }.getOrNull()?.getOrNull() ?: continue
+            if (!meta.leafDeviceIds.any { it.contentEquals(deviceId) }) continue
+            val descriptor = runCatching { ConversationDescriptor.decode(conv.groupDescriptor) }.getOrNull() ?: continue
+            val local = localDeviceIdProvider()
+            val isSequencer = descriptor.sequencerPriorityDeviceIds.any { it.contentEquals(local) } ||
+                descriptor.creatorDeviceId.contentEquals(local)
+            if (!isSequencer) continue
+            runCatching { coordinator().removeDevices(gs.groupId, conv.conversationId, listOf(deviceId)) }
+            notifyStateMutated()
+        }
+    }
+
     @Synchronized
     fun ensureSelfSyncGroup(): Pair<ByteArray, ByteArray> {
         val db = databaseProvider()

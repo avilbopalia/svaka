@@ -143,6 +143,7 @@ class AppServices(
         Result.failure(IllegalStateException("Restore is not configured"))
     },
     private val callControllerProvider: () -> com.svaka.messenger.calls.CallController? = { null },
+    private val liveSessionProvider: () -> LiveMlsSessionManager? = { null },
     private val recoveryKitExporter: suspend (java.io.OutputStream, ByteArray) -> Result<Long> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit export is not configured"))
     },
@@ -248,6 +249,8 @@ class AppServices(
         rosterStateProvider = memberRosterProvider,
         localDeviceSigner = localDeviceSigner,
         localAdminDeviceId = localDeviceId(),
+        callControllerProvider = callControllerProvider,
+        deviceRemovalHandler = { target -> runCatching { liveSessionProvider()?.removeDeviceFromGroups(target) } },
     )
 
     private val sharedSettingsVm = SettingsViewModel(
@@ -349,6 +352,9 @@ class AppServices(
         val vid = hexToBytes(versionIdHex) ?: return null
         return runCatching { db.vaultDao().manifest(vid)?.blobId }.getOrNull()
     }
+
+    fun localGenesisHash(): ByteArray? =
+        if (isFamilyInitialized()) databaseOrNull()?.rosterDao()?.familyMeta()?.genesisHash else null
 
     /** MLS conversation kind (1 Family, 2 Direct, 3 Self-sync) for audience-expansion checks. */
     fun conversationKindHex(conversationIdHex: String): Int? {
@@ -717,6 +723,8 @@ class AppServices(
                 }
             }
 
+            val lanSyncServiceRef = java.util.concurrent.atomic.AtomicReference<com.svaka.messenger.messaging.LanSyncService?>(null)
+            val cachedTransportSeedRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
             val effects = object : LockSideEffects {
                 override fun wipeRamKeysAndCloseViewers() {
                     VoiceNoteRecorder.cancelAllAndSweep(app.cacheDir)
@@ -725,6 +733,8 @@ class AppServices(
                     liveMediaRegistry.closeAllOnLock()
                     thumbnailCacheClear?.invoke()
                     runCatching { liveSession.closeSession() }
+                    runCatching { lanSyncServiceRef.getAndSet(null)?.stopServer() }
+                    cachedTransportSeedRef.getAndSet(null)?.fill(0)
                     mlsHandle = null
                 }
 
@@ -864,7 +874,6 @@ class AppServices(
             thumbnailCacheClear = { runCatching { services.thumbnailCache.clear() } }
             val transportStore = KeystoreWrappedBytesStore(app.filesDir, "transport_seed.wrapped", "svaka.transport.wrap")
             val transportSeedLock = Any()
-            val cachedTransportSeedRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
 
             fun getOrInitTransportSeed(): ByteArray {
                 cachedTransportSeedRef.get()?.let { return it }
@@ -1572,6 +1581,7 @@ class AppServices(
                     }
                 },
                 callControllerProvider = { runCatching { callController }.getOrNull() },
+                liveSessionProvider = { runCatching { liveSession }.getOrNull() },
                 mediaDataSourceRegistry = liveMediaRegistry,
                 vaultPlaintextOpener = { blobId ->
                     if (lc.state.value == AppLockState.FULLY_UNLOCKED) {
@@ -2201,10 +2211,9 @@ class AppServices(
             // LAN sync: lazily-started authenticated sync server (advertised via NSD with
             // opaque dev+SPKI TXT) + outbound push to a discovered peer. Both stay inert
             // until the vault is unlocked and sync is actually requested.
-            var lanSyncService: com.svaka.messenger.messaging.LanSyncService? = null
 
             fun ensureLanSync(): com.svaka.messenger.messaging.LanSyncService? {
-                lanSyncService?.let { return it }
+                lanSyncServiceRef.get()?.let { return it }
                 if (lc.state.value != AppLockState.FULLY_UNLOCKED) return null
                 val localDev = resolveLocalDeviceIdOnIo()
                 if (localDev.all { it == 0.toByte() }) return null
@@ -2233,7 +2242,8 @@ class AppServices(
                     com.svaka.messenger.messaging.LanSyncService.SYNC_SERVICE_TYPE,
                     mapOf("dev" to hexOf(localDev), "spki" to hexOf(spkiSha)),
                 )
-                lanSyncService = svc
+                lanSyncServiceRef.set(svc)
+
                 return svc
             }
             // UnifiedPush intake + call ring path (wired with StrictStagingStore when Strict/Startup locked).
@@ -2282,9 +2292,21 @@ class AppServices(
                             ?: return@runCatching false
                         val devId = peer.txt["dev"]?.let { hexToBytes(it) } ?: return@runCatching false
                         if (devId.contentEquals(resolveLocalDeviceIdOnIo())) return@runCatching false
-                        val spki = peer.txt["spki"]?.let { hexToBytes(it) } ?: return@runCatching false
-                        val pub = ensureDbOpen().rosterDao().device(devId)
-                            ?.takeIf { it.status == 1 }?.transportPubkey ?: return@runCatching false
+                        val device = ensureDbOpen().rosterDao().device(devId)?.takeIf { it.status == 1 }
+                            ?: return@runCatching false
+                        // Never trust the NSD TXT spki pin: verify the roster-stored cross-cert
+                        // (signed by the device's hardware keystore) and take the TLS SPKI from it.
+                        val crossCert = runCatching {
+                            com.svaka.messenger.transport.TransportCrossCert.decodeAndVerify(
+                                device.transportKeyCert,
+                                device.keystorePubkeySec1,
+                                System.currentTimeMillis(),
+                            )
+                        }.getOrNull() ?: return@runCatching false
+                        if (!crossCert.deviceId.contentEquals(devId)) return@runCatching false
+                        if (!crossCert.transportPubkeyEd25519.contentEquals(device.transportPubkey)) return@runCatching false
+                        val spki = crossCert.tlsSpkiSha256
+                        val pub = device.transportPubkey
                         val descriptor = com.svaka.messenger.transport.DeviceDescriptor(
                             deviceId = devId,
                             host = peer.hostAddress,

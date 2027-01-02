@@ -48,7 +48,6 @@ import com.svaka.messenger.ui.screens.VaultItemScreen
 import com.svaka.messenger.ui.screens.VaultScreen
 import com.svaka.messenger.ui.screens.ViewerScreen
 import com.svaka.messenger.wire.bytes
-import com.svaka.messenger.wire.decodeCanonicalMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,12 +69,21 @@ fun AppNavHost(
 
     SecureFlagEffect(currentRoute = currentRoute)
 
-    // Route guard: STARTUP_LOCKED / STRICT_LOCKED always land on unlock; never render DB screens.
+    // Route guard: STARTUP/STRICT always land on unlock; Standard-mode Panic/User/Key-invalidated
+    // (and a fresh process that starts VAULT_LOCKED) also require unlock before any DB screen.
+    val reasonRequiresUnlock = services.lockController.lastLockReason == null ||
+        services.lockController.lastLockReason == com.svaka.messenger.security.lock.LockReason.PANIC ||
+        services.lockController.lastLockReason == com.svaka.messenger.security.lock.LockReason.USER ||
+        services.lockController.lastLockReason == com.svaka.messenger.security.lock.LockReason.KEY_INVALIDATED ||
+        services.lockController.lastLockReason == com.svaka.messenger.security.lock.LockReason.STRICT_SWITCH
+    val requiresUnlock = lockState == AppLockState.STARTUP_LOCKED ||
+        lockState == AppLockState.STRICT_LOCKED ||
+        (lockState == AppLockState.VAULT_LOCKED && reasonRequiresUnlock)
     LaunchedEffect(lockState) {
-        if (lockState == AppLockState.STARTUP_LOCKED || lockState == AppLockState.STRICT_LOCKED) {
+        if (requiresUnlock) {
             if (currentRoute != null && currentRoute != NavRoutes.UNLOCK && currentRoute != NavRoutes.ONBOARDING) {
                 navController.navigate(NavRoutes.UNLOCK) {
-                    popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                    popUpTo(navController.graph.id) { inclusive = true }
                     launchSingleTop = true
                 }
             }
@@ -339,12 +347,18 @@ fun AppNavHost(
         composable(NavRoutes.INVITE_SCAN) {
             InviteScanScreen(
                 onQrScanned = { bytes ->
-                    // Verify admin signature over canonical QR + expiry using pinned hash inside QR (TOFU for bootstrap),
-                    // never fabricate SAS words before an authenticated handshake produces them.
+                    // Never derive the expected genesis hash from the scanned QR itself (that makes
+                    // the comparison self-referential). On an already-initialized device, pin it to
+                    // the locally stored family genesis hash; on a first device there is no prior
+                    // anchor and verification relies on the later SAS comparison.
                     runCatching {
-                        val map = decodeCanonicalMap(bytes)
-                        val genesisHash = map.bytes(3)
-                        QrInvite.decodeAndVerify(bytes, genesisHash, System.currentTimeMillis() / 1000L)
+                        val expectedGenesis = if (services.isFamilyInitialized()) services.localGenesisHash() else null
+                        QrInvite.decodeAndVerify(
+                            bytes,
+                            expectedGenesis,
+                            System.currentTimeMillis() / 1000L,
+                            expectedAdminDeviceId = null,
+                        )
                     }.onSuccess { invite ->
                         services.startJoinerBootstrapFromQr(bytes, invite)
                         navController.navigate(NavRoutes.INVITE_SAS)

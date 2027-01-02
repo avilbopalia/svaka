@@ -381,16 +381,20 @@ fn dispatch(handle: u64, opcode: u32, args: &[u8]) -> Zeroizing<Vec<u8>> {
             let group_id = req!(r.bytes());
             let conversation_id = req!(r.bytes());
             let mut key_packages = req!(r.string_list());
+            let mut expected_device_ids = req!(r.string_list());
+            if key_packages.len() != expected_device_ids.len() {
+                for kp in &mut key_packages { kp.zeroize(); }
+                for id in &mut expected_device_ids { id.zeroize(); }
+                return status_err(4001, "expectedDeviceIds count mismatch");
+            }
             if !r.done() {
-                for kp in &mut key_packages {
-                    kp.zeroize();
-                }
+                for kp in &mut key_packages { kp.zeroize(); }
+                for id in &mut expected_device_ids { id.zeroize(); }
                 return status_err(4001, "trailing request bytes");
             }
-            let res = client.stage_add_members(&group_id, &key_packages, &conversation_id);
-            for kp in &mut key_packages {
-                kp.zeroize();
-            }
+            let res = client.stage_add_members(&group_id, &key_packages, &expected_device_ids, &conversation_id);
+            for kp in &mut key_packages { kp.zeroize(); }
+            for id in &mut expected_device_ids { id.zeroize(); }
             encode_and_wipe_outcome!(res)
         }
         9 => {

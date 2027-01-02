@@ -516,6 +516,8 @@ class FamilyViewModel(
     private val rosterStateProvider: () -> RosterStateView,
     private val localDeviceSigner: (ByteArray) -> ByteArray,
     private val localAdminDeviceId: ByteArray,
+    private val callControllerProvider: () -> com.svaka.messenger.calls.CallController? = { null },
+    private val deviceRemovalHandler: (ByteArray) -> Unit = {},
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
@@ -571,6 +573,8 @@ class FamilyViewModel(
             }.fold(
                 onSuccess = {
                     _uiState.update { it.copy(message = "Device revoked and push subscription removed") }
+                    callControllerProvider()?.onDeviceRevoked(targetDeviceId)
+                    deviceRemovalHandler(targetDeviceId)
                     refresh()
                 },
                 onFailure = { e -> _uiState.update { it.copy(message = "Could not remove phone: ${e.message?.take(80)}") } },

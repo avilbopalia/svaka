@@ -183,6 +183,17 @@ class LanTlsTransport(
         return ss.localPort
     }
 
+    /** Stops the inbound accept loop and closes all active sockets/sessions. */
+    fun stopServer() {
+        serverClosed.set(true)
+        runCatching { serverSocket?.close() }
+        rawSockets.forEach { runCatching { it.close() } }
+        sessions.forEach { runCatching { it.closeBlocking() } }
+        rawSockets.clear()
+        sessions.clear()
+        serverSocket = null
+    }
+
     override suspend fun startListening(onFrame: suspend (VerifiedPeerFrame) -> Unit): Result<Unit> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
@@ -201,6 +212,11 @@ class LanTlsTransport(
             val input = socket.inputStream
             val out = socket.getOutputStream()
 
+            // Challenge first: the server nonce must be covered by the client proof to
+            // prevent replay of a captured AUTH_INIT across connections.
+            val serverNonce = ByteArray(32).also { random.nextBytes(it) }
+            LanPeerSession.writeFrameRaw(out, byteArrayOf(TYPE_AUTH_CHALLENGE.toByte()) + serverNonce)
+
             val init = LanPeerSession.readFrameRaw(input, AUTH_FRAME_BYTES)
             require(init.size == AUTH_FRAME_SIZE && init[0] == TYPE_AUTH_INIT.toByte()) { "bad auth init" }
             val clientDev = init.copyOfRange(1, 33)
@@ -208,12 +224,11 @@ class LanTlsTransport(
             val sigC = init.copyOfRange(65, 129)
             val expectedPub = rosterTransportPub(clientDev)
                 ?: throw IOException("origin device not in roster")
-            val digestIn = DomainTags.TRANSPORT_SESSION_PROOF + byteArrayOf(TYPE_AUTH_INIT.toByte()) + clientDev + clientNonce
+            val digestIn = DomainTags.TRANSPORT_SESSION_PROOF + byteArrayOf(TYPE_AUTH_INIT.toByte()) + clientDev + clientNonce + serverNonce
             if (!Ed25519Transport.verify(expectedPub, digestIn, sigC)) {
                 throw IOException("client transport proof invalid")
             }
 
-            val serverNonce = ByteArray(32).also { random.nextBytes(it) }
             val sDigest = DomainTags.TRANSPORT_SESSION_PROOF + byteArrayOf(TYPE_AUTH_ACCEPT.toByte()) +
                 localDeviceId + clientNonce + serverNonce
             val sigS = Ed25519Transport.sign(transportSeed32, sDigest)
@@ -273,20 +288,26 @@ class LanTlsTransport(
         }
 
         try {
+            val serverChallenge = LanPeerSession.readFrameRaw(socket.inputStream, AUTH_FRAME_BYTES)
+            require(serverChallenge.size == AUTH_CHALLENGE_SIZE && serverChallenge[0] == TYPE_AUTH_CHALLENGE.toByte()) {
+                "bad auth challenge"
+            }
+            val serverNonce = serverChallenge.copyOfRange(1, AUTH_CHALLENGE_SIZE)
             val clientNonce = ByteArray(32).also { random.nextBytes(it) }
             val cDigest = DomainTags.TRANSPORT_SESSION_PROOF + byteArrayOf(TYPE_AUTH_INIT.toByte()) +
-                localDeviceId + clientNonce
+                localDeviceId + clientNonce + serverNonce
             val sigC = Ed25519Transport.sign(transportSeed32, cDigest)
             LanPeerSession.writeFrameRaw(socket.getOutputStream(), byteArrayOf(TYPE_AUTH_INIT.toByte()) + localDeviceId + clientNonce + sigC)
 
             val accept = LanPeerSession.readFrameRaw(socket.inputStream, AUTH_FRAME_BYTES)
             require(accept.size == AUTH_FRAME_SIZE && accept[0] == TYPE_AUTH_ACCEPT.toByte()) { "bad auth accept" }
             val serverDev = accept.copyOfRange(1, 33)
-            val serverNonce = accept.copyOfRange(33, 65)
+            val acceptServerNonce = accept.copyOfRange(33, 65)
+            require(MessageDigest.isEqual(serverNonce, acceptServerNonce)) { "server nonce mismatch" }
             val sigS = accept.copyOfRange(65, 129)
             if (!MessageDigest.isEqual(serverDev, peer.deviceId)) throw IOException("auth serverDeviceId mismatch")
             val sDigest = DomainTags.TRANSPORT_SESSION_PROOF + byteArrayOf(TYPE_AUTH_ACCEPT.toByte()) +
-                serverDev + clientNonce + serverNonce
+                serverDev + clientNonce + acceptServerNonce
             if (!Ed25519Transport.verify(rosterPub, sDigest, sigS)) throw IOException("server transport proof invalid")
 
             socket.soTimeout = idleTimeoutMs
@@ -350,7 +371,9 @@ class LanTlsTransport(
         const val DEFAULT_MAX_FRAME_BYTES = 512 * 1024
         private const val AUTH_FRAME_BYTES = 1024
         private const val AUTH_FRAME_SIZE = 129
+        private const val AUTH_CHALLENGE_SIZE = 33
         private const val TYPE_AUTH_INIT = 1
         private const val TYPE_AUTH_ACCEPT = 2
+        private const val TYPE_AUTH_CHALLENGE = 3
     }
 }

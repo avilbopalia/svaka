@@ -36,6 +36,9 @@ class LanSyncService(
     /** Starts the inbound sync server; returns the bound port. Intake runs on transport threads. */
     fun startServer(): Int = transport.startServerBlocking(onFrame = { frame -> handleInboundFrame(frame) })
 
+    /** Stops the inbound sync server and releases its sockets. */
+    fun stopServer() = runCatching { transport.stopServer() }
+
     private fun handleInboundFrame(frame: VerifiedPeerFrame) {
         val parsed = SyncFrames.parse(frame.payload) ?: return
         when (parsed.kind) {

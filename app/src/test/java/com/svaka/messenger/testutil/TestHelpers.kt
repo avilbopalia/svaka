@@ -262,6 +262,7 @@ class FakeMlsEngine : MlsEngine {
         handle: MlsClientHandle,
         groupId: ByteArray,
         signedKeyPackagesCanonical: List<ByteArray>,
+        expectedDeviceIds: List<ByteArray>,
         conversationId: ByteArray,
     ): Result<StagedOutcome> = Result.failure(UnsupportedOperationException("unused in fake"))
 

@@ -55,6 +55,7 @@ interface MlsEngine {
         handle: MlsClientHandle,
         groupId: ByteArray,
         signedKeyPackagesCanonical: List<ByteArray>,
+        expectedDeviceIds: List<ByteArray>,
         conversationId: ByteArray,
     ): Result<StagedOutcome>
 
@@ -149,8 +150,9 @@ class SvakaMlsBridge(
         handle: MlsClientHandle,
         groupId: ByteArray,
         signedKeyPackagesCanonical: List<ByteArray>,
+        expectedDeviceIds: List<ByteArray>,
         conversationId: ByteArray,
-    ) = engine.stageAddMembers(handle, groupId, signedKeyPackagesCanonical, conversationId)
+    ) = engine.stageAddMembers(handle, groupId, signedKeyPackagesCanonical, expectedDeviceIds, conversationId)
 
     override fun stageRemoveDevices(
         handle: MlsClientHandle,

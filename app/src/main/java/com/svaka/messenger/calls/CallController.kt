@@ -366,6 +366,7 @@ class CallController(
 
                     CallSignalType.DECLINE -> {
                         apply(CallEvent.PeerDecline(payload.reason ?: "declined"))
+                        closeActiveEngineSession()
                         teardown()
                     }
 
@@ -379,6 +380,7 @@ class CallController(
                             }
                         } else {
                             apply(CallEvent.RemoteEnd)
+                            closeActiveEngineSession()
                             teardown()
                         }
                     }
@@ -457,6 +459,38 @@ class CallController(
     fun onProcessDied() {
         apply(CallEvent.ProcessDied)
         teardown()
+    }
+
+    /** Closes the active `:calls` engine peers/session before teardown clears state. */
+    private fun closeActiveEngineSession() {
+        val session = _machine.value.session ?: return
+        val engine = engineProvider() ?: return
+        for (peer in activePeers) engine.closePeer(session.callSessionId, peer)
+        engine.shutdownCallSession(session.callSessionId)
+    }
+
+    /** Remote revocation/member removal must stop any active media for the affected device. */
+    @Synchronized
+    fun onDeviceRevoked(deviceId: ByteArray) {
+        if (activePeers.none { it.contentEquals(deviceId) }) return
+        val session = _machine.value.session ?: return
+        val engine = engineProvider()
+        if (isMesh() && activePeers.size > 1) {
+            val peer = activePeers.firstOrNull { it.contentEquals(deviceId) }
+            if (peer != null) {
+                engine?.closePeer(session.callSessionId, peer)
+                activePeers.remove(peer)
+            }
+            if (activePeers.isEmpty()) {
+                apply(CallEvent.RemoteEnd)
+                closeActiveEngineSession()
+                teardown()
+            }
+        } else {
+            apply(CallEvent.RemoteEnd)
+            closeActiveEngineSession()
+            teardown()
+        }
     }
 
     private fun teardown() {

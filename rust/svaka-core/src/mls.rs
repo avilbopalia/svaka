@@ -414,10 +414,14 @@ impl MlsClient {
         &mut self,
         group_id: &[u8],
         key_packages: &[Vec<u8>],
+        expected_device_ids: &[Vec<u8>],
         conversation_id: &[u8],
     ) -> Result<StagedOutcome, CoreError> {
         if key_packages.is_empty() || key_packages.len() > MAX_KEY_PACKAGES {
             return Err(CoreError::InvalidInput("invalid key package count"));
+        }
+        if key_packages.len() != expected_device_ids.len() {
+            return Err(CoreError::InvalidInput("expectedDeviceIds count mismatch"));
         }
         let work = SvakaProvider::from_map(self.provider.map());
         let mut group = Self::load_group(&work, group_id)?;
@@ -428,7 +432,7 @@ impl MlsClient {
         let before = Self::leaf_device_ids(&group);
         let mut kps = Vec::with_capacity(key_packages.len());
         let mut targets = Vec::new();
-        for raw in key_packages {
+        for (i, raw) in key_packages.iter().enumerate() {
             if raw.is_empty() || raw.len() > 256 * 1024 {
                 return Err(CoreError::InvalidInput("key package exceeds cap"));
             }
@@ -437,7 +441,11 @@ impl MlsClient {
             let kp = kp_in
                 .validate(work.crypto(), ProtocolVersion::Mls10)
                 .map_err(|_| CoreError::InvalidInput("invalid key package signature"))?;
-            targets.push(kp.leaf_node().credential().serialized_content().to_vec());
+            let leaf = kp.leaf_node().credential().serialized_content().to_vec();
+            if leaf != expected_device_ids[i] {
+                return Err(CoreError::InvalidInput("key package leaf credential does not match wrapper deviceId"));
+            }
+            targets.push(leaf);
             kps.push(kp);
         }
         targets.sort();
@@ -682,6 +690,7 @@ impl MlsClient {
         let sender_device_id = processed.credential().serialized_content().to_vec();
         let mut decoded = Vec::new();
         let mut artifacts = Vec::new();
+        let mut is_commit = false;
         let mut track = GroupTrack {
             storage_version: base_version + 1,
             ..self.track(group_id)
@@ -713,6 +722,7 @@ impl MlsClient {
                     .map_err(|_| CoreError::InvalidInput("staged commit merge failed"))?;
                 track.last_commit_seq += 1;
                 track.last_commit_hash = ciphertext_hash;
+                is_commit = true;
             }
             ProcessedMessageContent::OwnPendingCommit if group.pending_commit().is_some() => {
                 // Echo of our own commit: merge local pending commit exactly once.
@@ -730,6 +740,8 @@ impl MlsClient {
             artifacts: std::mem::take(&mut artifacts),
             before_device_ids: before,
             after_device_ids: after,
+            commit_seq: if is_commit { Some(track.last_commit_seq) } else { None },
+            commit_hash: if is_commit { Some(track.last_commit_hash) } else { None },
             ..Default::default()
         };
         self.stage(group_id.to_vec(), base_version, work.map(), outcome, track)
@@ -1158,7 +1170,7 @@ mod tests {
         let last_create = create;
 
         let add = alice
-            .stage_add_members(&gid(1), &[bob_kps[0].clone()], conv)
+            .stage_add_members(&gid(1), &[bob_kps[0].clone()], &[dev(2)], conv)
             .unwrap();
         assert_eq!(add.before_device_ids.len(), 1);
         assert_eq!(add.after_device_ids.len(), 2);
@@ -1237,9 +1249,10 @@ mod tests {
             let (batch, _last) = c.generate_key_packages(1).unwrap();
             kps.push(batch[0].clone());
         }
+        let dev_ids: Vec<Vec<u8>> = (1..=40).skip(1).map(dev).collect();
         let create = clients[0].stage_create_group(&gid(2), conv).unwrap();
         clients[0].commit_staged(create.token).unwrap();
-        let add = clients[0].stage_add_members(&gid(2), &kps, conv).unwrap();
+        let add = clients[0].stage_add_members(&gid(2), &kps, &dev_ids, conv).unwrap();
         assert_eq!(add.after_device_ids.len(), 40);
         let _commit = find_artifact(&add, ArtifactKind::Commit).to_vec();
         let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
@@ -1308,7 +1321,7 @@ mod tests {
         let create_len = create.state_payload.len();
         a.commit_staged(create.token).unwrap();
         let add = a
-            .stage_add_members(&gid(7), &[bkp[0].clone()], conv)
+            .stage_add_members(&gid(7), &[bkp[0].clone()], &[dev(2)], conv)
             .unwrap();
         let add_len = add.state_payload.len();
         let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
@@ -1355,10 +1368,11 @@ mod tests {
             let (batch, _) = c.generate_key_packages(1).unwrap();
             kps.push(batch[0].clone());
         }
+        let dev_ids: Vec<Vec<u8>> = (11..=50).skip(1).map(dev).collect();
         let create = clients[0].stage_create_group(&gid(8), conv).unwrap();
         let c_create_len = create.state_payload.len();
         clients[0].commit_staged(create.token).unwrap();
-        let add = clients[0].stage_add_members(&gid(8), &kps, conv).unwrap();
+        let add = clients[0].stage_add_members(&gid(8), &kps, &dev_ids, conv).unwrap();
         let add_len40 = add.state_payload.len();
         let welcome = find_artifact(&add, ArtifactKind::Welcome).to_vec();
         let commit_len40 = find_artifact(&add, ArtifactKind::Commit).len();
@@ -1425,7 +1439,7 @@ mod tests {
         bad[last] ^= 0xff;
         let create = c.stage_create_group(&gid(9), b"c").unwrap();
         c.commit_staged(create.token).unwrap();
-        assert!(c.stage_add_members(&gid(9), &[bad], b"c").is_err());
+        assert!(c.stage_add_members(&gid(9), &[bad], &[dev(9)], b"c").is_err());
         assert!(c.stage_outgoing_application(&gid(9), b"", b"c").is_err());
     }
 
@@ -1443,7 +1457,7 @@ mod tests {
         let c1 = alice_g1.stage_create_group(&gid(31), conv1).unwrap();
         alice_g1.commit_staged(c1.token).unwrap();
         let a1 = alice_g1
-            .stage_add_members(&gid(31), &[bob_kps[0].clone()], conv1)
+            .stage_add_members(&gid(31), &[bob_kps[0].clone()], &[dev(22)], conv1)
             .unwrap();
         let welcome1 = find_artifact(&a1, ArtifactKind::Welcome).to_vec();
         let g1_svk1 = a1.state_payload.clone();
@@ -1454,7 +1468,7 @@ mod tests {
         let c2 = alice_g2.stage_create_group(&gid(32), conv2).unwrap();
         alice_g2.commit_staged(c2.token).unwrap();
         let a2 = alice_g2
-            .stage_add_members(&gid(32), &[bob_kps[1].clone()], conv2)
+            .stage_add_members(&gid(32), &[bob_kps[1].clone()], &[dev(22)], conv2)
             .unwrap();
         let welcome2 = find_artifact(&a2, ArtifactKind::Welcome).to_vec();
         let g2_svk1 = a2.state_payload.clone();
@@ -1517,7 +1531,7 @@ mod tests {
         let c1 = alice.stage_create_group(&gid(51), conv1).unwrap();
         alice.commit_staged(c1.token).unwrap();
         let a1 = alice
-            .stage_add_members(&gid(51), &[bob_kps[0].clone()], conv1)
+            .stage_add_members(&gid(51), &[bob_kps[0].clone()], &[dev(42)], conv1)
             .unwrap();
         let w1 = find_artifact(&a1, ArtifactKind::Welcome).to_vec();
         alice.commit_staged(a1.token).unwrap();
@@ -1525,7 +1539,7 @@ mod tests {
         let c2 = alice.stage_create_group(&gid(52), conv2).unwrap();
         alice.commit_staged(c2.token).unwrap();
         let a2 = alice
-            .stage_add_members(&gid(52), &[bob_kps[1].clone()], conv2)
+            .stage_add_members(&gid(52), &[bob_kps[1].clone()], &[dev(42)], conv2)
             .unwrap();
         let w2 = find_artifact(&a2, ArtifactKind::Welcome).to_vec();
         alice.commit_staged(a2.token).unwrap();

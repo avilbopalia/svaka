@@ -244,6 +244,7 @@ class SvakaMlsEngine {
         handle: MlsClientHandle,
         groupId: ByteArray,
         signedKeyPackagesCanonical: List<ByteArray>,
+        expectedDeviceIds: List<ByteArray>,
         conversationId: ByteArray,
     ): Result<StagedOutcome> =
         runCatching {
@@ -252,9 +253,12 @@ class SvakaMlsEngine {
             require(signedKeyPackagesCanonical.isNotEmpty() && signedKeyPackagesCanonical.size <= MAX_KEY_PACKAGES) {
                 "invalid key package count"
             }
+            require(signedKeyPackagesCanonical.size == expectedDeviceIds.size) { "expectedDeviceIds count mismatch" }
             signedKeyPackagesCanonical.forEach { requireSize(it, 1, MAX_KEY_PACKAGE_BYTES, "keyPackage") }
+            expectedDeviceIds.forEach { requireSize(it, DEVICE_ID_BYTES, DEVICE_ID_BYTES, "expectedDeviceId") }
             val w = Writer().bytes(groupId).bytes(conversationId).int(signedKeyPackagesCanonical.size)
             signedKeyPackagesCanonical.forEach { w.bytes(it) }
+            expectedDeviceIds.forEach { w.bytes(it) }
             decodeOutcome(call(handle.id, Op.STAGE_ADD_MEMBERS, w.toByteArray()))
         }
 

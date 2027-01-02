@@ -183,12 +183,12 @@ data class QrInvite(
          */
         fun decodeAndVerify(
             bytes: ByteArray,
-            expectedGenesisHash: ByteArray,
+            expectedGenesisHash: ByteArray? = null,
             nowUnixSec: Long,
             expectedAdminDeviceId: ByteArray? = null,
             skewSec: Long = MAX_CLOCK_SKEW_SEC,
         ): QrInvite {
-            require(expectedGenesisHash.size == 32) { "expectedGenesisHash must be 32 bytes" }
+            if (expectedGenesisHash != null) require(expectedGenesisHash.size == 32) { "expectedGenesisHash must be 32 bytes" }
             val map = try {
                 decodeCanonicalMap(bytes)
             } catch (e: WireFormatException) {
@@ -236,8 +236,10 @@ data class QrInvite(
                 if (!invite.verifySignature()) {
                     throw ProtocolException(ErrorCode.INVITE_SIGNATURE_INVALID, "admin signature invalid")
                 }
-                if (!MessageDigest.isEqual(invite.familyGenesisHash, expectedGenesisHash)) {
-                    throw ProtocolException(ErrorCode.INVITE_SIGNATURE_INVALID, "genesis hash mismatch")
+                expectedGenesisHash?.let {
+                    if (!MessageDigest.isEqual(invite.familyGenesisHash, it)) {
+                        throw ProtocolException(ErrorCode.INVITE_SIGNATURE_INVALID, "genesis hash mismatch")
+                    }
                 }
                 expectedAdminDeviceId?.let {
                     if (!MessageDigest.isEqual(invite.adminDeviceId, it)) {
