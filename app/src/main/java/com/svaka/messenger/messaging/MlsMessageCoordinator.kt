@@ -922,12 +922,14 @@ class MlsMessageCoordinator(
                 for (row in msgDao.hiddenKeyRows(target.conversationId)) {
                     if (payloadBlobIdOf(row) == blobId) {
                         vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, row.msgId)
+                        msgDao.cancelOutbox(row.msgId)
                         msgDao.hardDeleteMessage(row.msgId)
                         msgDao.deleteFts(hexOf(row.msgId))
                     }
                 }
             }
             vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
+            msgDao.cancelOutbox(targetMsgId)
             msgDao.hardDeleteMessage(targetMsgId)
             msgDao.deleteFts(hexOf(targetMsgId))
         }
