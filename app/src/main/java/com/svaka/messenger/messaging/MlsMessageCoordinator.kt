@@ -14,6 +14,7 @@ import com.svaka.messenger.nativebridge.MlsClientHandle
 import com.svaka.messenger.nativebridge.StagedOutcome
 import com.svaka.messenger.roster.AuthorityVerdict
 import com.svaka.messenger.roster.ConversationType
+import com.svaka.messenger.roster.DeviceStatus
 import com.svaka.messenger.roster.ErrorCode
 import com.svaka.messenger.roster.MembershipPolicy
 import com.svaka.messenger.roster.ProtocolException
@@ -729,6 +730,9 @@ class MlsMessageCoordinator(
             if (rosterDev == null || !rosterDev.memberId.contentEquals(env.senderMemberId)) {
                 throw MlsPolicyRejectedException(ErrorCode.MLS_POLICY_REJECTED, "inner senderMemberId not bound to device in roster")
             }
+            if (rosterDev.status != com.svaka.messenger.roster.DeviceStatus.ACTIVE) {
+                throw MlsPolicyRejectedException(ErrorCode.MLS_POLICY_REJECTED, "sender device is not active")
+            }
         }
 
         if (outcome.commitSeqIfCommit == null || outcome.newGroup) return
@@ -778,6 +782,8 @@ class MlsMessageCoordinator(
                     }
                     val localMsg = msgDao.message(receipt.originalMsgId) ?: continue
                     if (localMsg.isOutgoing != 1) continue
+                    if (!localMsg.conversationId.contentEquals(receipt.originalConversationId)) continue
+                    if (!env.senderDeviceId.contentEquals(receipt.recipientDeviceId)) continue
                     val conv = database.mlsDao().conversation(localMsg.conversationId)
                     val readEnabled = (conv?.readReceiptsEnabled ?: 0) == 1
                     val senderOwner = rosterView().device(receipt.recipientDeviceId)?.memberId
@@ -919,7 +925,6 @@ class MlsMessageCoordinator(
                         msgDao.deleteFts(hexOf(row.msgId))
                     }
                 }
-                vdao.deleteAttachmentReferencesForBlob(blobId)
             }
             vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
             msgDao.hardDeleteMessage(targetMsgId)
