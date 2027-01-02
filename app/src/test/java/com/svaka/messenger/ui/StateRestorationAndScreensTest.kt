@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,13 +28,18 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import androidx.paging.PagingSource
 import com.svaka.messenger.crypto.P256
 import com.svaka.messenger.data.db.ConversationEntity
 import com.svaka.messenger.data.db.MemberEntity
+import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.VaultManifestEntity
+import com.svaka.messenger.messaging.AppEnvelopeKind
+import com.svaka.messenger.messaging.FileMetaPayload
 import com.svaka.messenger.roster.ConversationType
 import com.svaka.messenger.roster.DeviceStatus
 import com.svaka.messenger.roster.FamilyPolicy
@@ -45,6 +51,7 @@ import com.svaka.messenger.roster.RosterMemberView
 import com.svaka.messenger.roster.RosterStateView
 import com.svaka.messenger.security.lock.UnlockScope
 import com.svaka.messenger.testutil.TestHelpers
+import com.svaka.messenger.ui.screens.ConversationScreen
 import com.svaka.messenger.ui.screens.DeviceDetailScreen
 import com.svaka.messenger.ui.screens.GroupInfoScreen
 import com.svaka.messenger.ui.screens.InviteCreateScreen
@@ -52,9 +59,14 @@ import com.svaka.messenger.ui.screens.InviteScanScreen
 import com.svaka.messenger.ui.screens.VaultScreen
 import com.svaka.messenger.ui.theme.GraphiteColors
 import com.svaka.messenger.ui.theme.GraphiteTheme
+import com.svaka.messenger.ui.viewmodel.ConversationBackend
+import com.svaka.messenger.ui.viewmodel.ConversationViewModel
 import com.svaka.messenger.ui.viewmodel.InviteViewModel
+import com.svaka.messenger.ui.viewmodel.RoomConversationPagingSource
+import com.svaka.messenger.ui.viewmodel.VaultUiState
 import com.svaka.messenger.ui.viewmodel.VaultViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -338,6 +350,254 @@ class StateRestorationAndScreensTest {
             }
         }
         composeRule.onNodeWithText(safetyText).assertIsDisplayed()
+        db.close()
+    }
+
+    @Test
+    fun conversationPagingHidesControlOnlyFileKeyRowsAndCarriesTimestamp() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TestHelpers.createInMemoryDb(app)
+        val convId = TestHelpers.deterministicBytes(16, 0x22)
+        db.mlsDao().insertConversation(
+            ConversationEntity(convId, ConversationType.FAMILY.wire, familyGroup = 1, groupDescriptor = byteArrayOf(1)),
+        )
+        val dao = db.messagingDao()
+        val blobId = "12345678-1234-1234-1234-123456789abc"
+        val metaPayload = FileMetaPayload(blobId, "notes.pdf", "application/pdf", 100L, 200L, ByteArray(32) { 4 }).encode()
+        dao.insertMessageIfAbsent(
+            MessageEntity(
+                msgId = TestHelpers.deterministicBytes(16, 0x01),
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 1L,
+                localReceivedAtMs = 1_000L,
+                kind = AppEnvelopeKind.TEXT.wire,
+                textBody = "Hello family",
+                deliveryState = 4,
+            ),
+        )
+        dao.insertMessageIfAbsent(
+            MessageEntity(
+                msgId = TestHelpers.deterministicBytes(16, 0x02),
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 2L,
+                localReceivedAtMs = 2_000L,
+                kind = AppEnvelopeKind.FILE_META.wire,
+                payloadCbor = metaPayload,
+                deliveryState = 4,
+            ),
+        )
+        dao.insertMessageIfAbsent(
+            MessageEntity(
+                msgId = TestHelpers.deterministicBytes(16, 0x03),
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 3L,
+                localReceivedAtMs = 3_000L,
+                kind = AppEnvelopeKind.FILE_KEY.wire,
+                payloadCbor = byteArrayOf(1, 2, 3),
+                deliveryState = 4,
+            ),
+        )
+        val source = RoomConversationPagingSource(dao, convId, { "Alice" })
+        val page = source.load(PagingSource.LoadParams.Refresh(null, 20, false)) as PagingSource.LoadResult.Page
+        assertEquals(listOf(2, 1), page.data.map { it.kind })
+        val metaRow = page.data.first { it.kind == 2 }
+        assertEquals(blobId, metaRow.blobId)
+        assertEquals("notes.pdf", metaRow.attachmentName)
+        assertEquals(2_000L, metaRow.timestampMs)
+        assertFalse(page.data.any { it.text == "Attachment" })
+        db.close()
+    }
+
+    @Test
+    fun vaultScreenDeleteIconMovesFileToTrash() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TestHelpers.createInMemoryDb(app)
+        val dev = TestHelpers.deterministicBytes(32, 0x55)
+        val versionId = TestHelpers.deterministicBytes(16, 0x33)
+        db.vaultDao().insertManifestIfAbsent(
+            VaultManifestEntity(
+                fileVersionId = versionId,
+                fileId = TestHelpers.deterministicBytes(16, 0x44),
+                scopeType = 1,
+                scopeOwnerMemberId = null,
+                folderPath = "/",
+                filename = "family-photo.png",
+                mimeType = "image/png",
+                plainSizeBytes = 128L,
+                cipherSizeBytes = 256L,
+                cipherSha256 = ByteArray(32) { 1 },
+                blobId = "aabbccddeeff00112233445566778899",
+                writerDeviceId = dev,
+                createdAtMs = 100L,
+                manifestCbor = byteArrayOf(0x01),
+                manifestHash = ByteArray(32) { 2 },
+            ),
+        )
+        val services = TestHelpers.makeTestAppServices(context = app, db = db)
+        services.lockController.unlockSucceeded(UnlockScope.FULL)
+        val vaultVm = VaultViewModel(
+            vaultDao = db.vaultDao(),
+            lockStateFlow = services.lockController.state,
+            localMemberId = TestHelpers.deterministicBytes(16, 0x11),
+            importSafFile = { _, _, _ -> Result.success("ok") },
+        )
+        composeRule.setContent {
+            GraphiteTheme {
+                VaultScreen(
+                    vm = vaultVm,
+                    onOpenFolder = { _, _ -> },
+                    onOpenItem = {},
+                    onOpenViewer = {},
+                    onNavigateTab = {},
+                    onUnlockVault = {},
+                    loadThumbnail = { null },
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("family-photo.png").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Delete family-photo.png").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Delete file?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            db.vaultDao().manifest(versionId)?.tombstone == 1
+        }
+        assertEquals(1, db.vaultDao().manifest(versionId)?.tombstone)
+        db.close()
+    }
+
+    @Test
+    fun conversationBubbleOpensDeleteAndSaveToVaultActions() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TestHelpers.createInMemoryDb(app)
+        val convId = TestHelpers.deterministicBytes(16, 0x22)
+        db.mlsDao().insertConversation(
+            ConversationEntity(convId, ConversationType.FAMILY.wire, familyGroup = 1, groupDescriptor = byteArrayOf(1)),
+        )
+        val dao = db.messagingDao()
+        val blobId = "12345678-1234-1234-1234-123456789abc"
+        val metaPayload = FileMetaPayload(blobId, "notes.pdf", "application/pdf", 100L, 200L, ByteArray(32) { 4 }).encode()
+        val textId = TestHelpers.deterministicBytes(16, 0x01)
+        val metaId = TestHelpers.deterministicBytes(16, 0x02)
+        val nowMs = System.currentTimeMillis()
+        dao.insertMessageIfAbsent(
+            MessageEntity(
+                msgId = textId,
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 1L,
+                localReceivedAtMs = nowMs,
+                kind = AppEnvelopeKind.TEXT.wire,
+                textBody = "Hello family",
+                deliveryState = 4,
+            ),
+        )
+        dao.insertMessageIfAbsent(
+            MessageEntity(
+                msgId = metaId,
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 2L,
+                localReceivedAtMs = nowMs,
+                kind = AppEnvelopeKind.FILE_META.wire,
+                payloadCbor = metaPayload,
+                deliveryState = 4,
+            ),
+        )
+        val deletedForMe = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val deletedForEveryone = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val backend = object : ConversationBackend {
+            override suspend fun sendText(conversationId: ByteArray, text: String) = Result.success(Unit)
+
+            override suspend fun syncNow(conversationId: ByteArray) = Result.success(Unit)
+
+            override suspend fun deleteForMe(conversationId: ByteArray, msgIdHex: String): Result<Unit> {
+                deletedForMe.set(msgIdHex)
+                return Result.success(Unit)
+            }
+
+            override suspend fun deleteForEveryone(conversationId: ByteArray, msgIdHex: String): Result<Unit> {
+                deletedForEveryone.set(msgIdHex)
+                return Result.success(Unit)
+            }
+
+            override suspend fun setReadReceipts(conversationId: ByteArray, enabled: Boolean) = Result.success(Unit)
+
+            override suspend fun acknowledgeSafety(conversationId: ByteArray) = Result.success(Unit)
+        }
+        val vm = ConversationViewModel(
+            conversationId = convId,
+            conversationTitle = "Family chat",
+            messagingDao = dao,
+            backend = backend,
+            senderLabel = { "Alice" },
+        )
+        val savedBlob = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val savedScope = java.util.concurrent.atomic.AtomicInteger(-1)
+        val expectedTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(nowMs))
+        composeRule.setContent {
+            GraphiteTheme {
+                ConversationScreen(
+                    vm = vm,
+                    onBack = {},
+                    onGroupInfo = {},
+                    conversationKind = 2,
+                    onSaveToVault = { blob, scope, done ->
+                        savedBlob.set(blob)
+                        savedScope.set(scope)
+                        done(Result.success("notes.pdf"))
+                    },
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.onAllNodesWithText("Hello family").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Inline timestamp is rendered on both bubbles.
+        assertTrue(composeRule.onAllNodesWithText(expectedTime, substring = true).fetchSemanticsNodes().size >= 2)
+
+        // Attachment bubble offers Save to Vault; private-chat -> Family Vault requires confirmation label.
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("notes.pdf").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("notes.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("notes.pdf").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Save to Vault").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Save to Vault").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Family Vault").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Share with family").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { savedBlob.get() != null }
+        assertEquals(blobId, savedBlob.get())
+        assertEquals(VaultUiState.SCOPE_FAMILY, savedScope.get())
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Saved notes.pdf to Family Vault").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Tap a message bubble to open its action menu, then delete for me with confirmation.
+        composeRule.onNodeWithText("Hello family").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Delete for me").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete for me").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Delete for me?").assertIsDisplayed()
+        composeRule.onNodeWithText("Delete").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { deletedForMe.get() != null }
+        assertEquals(textId.joinToString("") { "%02x".format(it.toInt() and 0xff) }, deletedForMe.get())
         db.close()
     }
 }

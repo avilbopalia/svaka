@@ -1,6 +1,7 @@
 package com.svaka.messenger.messaging
 
 import com.svaka.messenger.data.db.ConversationEntity
+import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.mls.api.MlsEngine
 import com.svaka.messenger.nativebridge.MlsClientHandle
@@ -14,6 +15,7 @@ import com.svaka.messenger.transport.RelayAdmission
 import com.svaka.messenger.transport.RelayCacheStore
 import com.svaka.messenger.transport.RelayEnvelope
 import com.svaka.messenger.transport.SyncFrames
+import com.svaka.messenger.vault.crypto.BlobKeyEnvelope
 import com.svaka.messenger.vault.crypto.SealedDekIntake
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -54,6 +56,10 @@ class LiveMlsSessionManager(
     /** Set by the vault layer; invoked for incoming VAULT_MANIFEST / VAULT_FILE_KEY envelopes. */
     @Volatile
     var onVaultSync: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null
+
+    /** Set by the vault layer; seals incoming `FILE_KEY` DEKs to the local Vault Envelope key. */
+    @Volatile
+    var localPublicEncryptProvider: (() -> com.google.crypto.tink.HybridEncrypt)? = null
 
     /**
      * Before-encrypt commit catch-up: invoked (bounded, non-throwing) before sending new
@@ -114,6 +120,7 @@ class LiveMlsSessionManager(
             onHistoryBackfill = { sender, conv, body ->
                 runCatching { receiveHistoryBackfill(sender, conv, body) }
             },
+            localPublicEncryptProvider = { localPublicEncryptProvider?.invoke() },
         )
         coordinatorRef = c
         return c
@@ -254,7 +261,9 @@ class LiveMlsSessionManager(
         while (records.size < MAX_BACKFILL_RECORDS) {
             val rows = db.messagingDao().messagesPage(conversationId, page, offset)
             if (rows.isEmpty()) break
-            records += rows.filter { it.localReceivedAtMs <= beforeMs && it.deletedMarker == 0 }
+            records += rows.filter {
+                it.localReceivedAtMs <= beforeMs && it.deletedMarker == 0 && it.kind != AppEnvelopeKind.FILE_KEY.wire
+            }
             if (rows.size < page) break
             offset += page
         }
@@ -273,6 +282,8 @@ class LiveMlsSessionManager(
         var applied = 0
         for (rec in body.records) {
             if (msgDao.message(rec.msgId) != null) continue
+            // Control-only attachment key envelopes are never user-visible history.
+            if (rec.kind == AppEnvelopeKind.FILE_KEY.wire) continue
             db.runInTransaction {
                 msgDao.insertMessageIfAbsent(
                     com.svaka.messenger.data.db.MessageEntity(
@@ -477,16 +488,44 @@ class LiveMlsSessionManager(
         }
     }
 
-    /** Delete-for-me in one transaction: blob soft-links + message row + FTS row (§8.5 TX_UnlinkMessage). */
+    /**
+     * Delete-for-me in one transaction: blob soft-links + message row + FTS row (§8.5 TX_UnlinkMessage).
+     * For attachment bubbles, legacy hidden key rows for the same blob are removed as well so the
+     * blob reference count can reach zero.
+     */
     @Synchronized
     fun deleteForMe(targetMsgId: ByteArray) {
         val db = databaseProvider()
         db.runInTransaction {
-            db.vaultDao().deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
-            db.messagingDao().hardDeleteMessage(targetMsgId)
-            db.messagingDao().deleteFts(hexOf(targetMsgId))
+            val msgDao = db.messagingDao()
+            val vdao = db.vaultDao()
+            val target = msgDao.message(targetMsgId)
+            val attachmentBlobId = target?.let { payloadBlobIdOf(it) }
+            if (attachmentBlobId != null && target != null) {
+                for (row in msgDao.hiddenKeyRows(target.conversationId)) {
+                    if (payloadBlobIdOf(row) == attachmentBlobId) {
+                        vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, row.msgId)
+                        msgDao.hardDeleteMessage(row.msgId)
+                        msgDao.deleteFts(hexOf(row.msgId))
+                    }
+                }
+                vdao.deleteAttachmentReferencesForBlob(attachmentBlobId)
+            }
+            vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
+            msgDao.hardDeleteMessage(targetMsgId)
+            msgDao.deleteFts(hexOf(targetMsgId))
         }
     }
+
+    private fun payloadBlobIdOf(row: MessageEntity): String? = runCatching {
+        val payload = row.payloadCbor ?: return@runCatching null
+        when (row.kind) {
+            2 -> FileMetaPayload.decode(payload).blobId
+            3 -> BlobKeyEnvelope.decode(payload).blobId
+            4 -> VoiceNoteMetaPayload.decode(payload).blobId
+            else -> null
+        }
+    }.getOrNull()
 
     @Synchronized
     fun setReadReceipts(conversationId: ByteArray, enabled: Boolean) {

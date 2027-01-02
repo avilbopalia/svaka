@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ButtonDefaults
@@ -45,32 +44,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.svaka.messenger.ui.theme.GraphiteColors
+import com.svaka.messenger.ui.theme.GraphiteRadii
 
-/** Shared input styling: filled tonal surface, softly rounded, no harsh outline. */
+/** Shared input styling: quiet tonal surface, pill outline hidden until focus. */
 @Composable
 fun svakaTextFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    disabledContainerColor = MaterialTheme.colorScheme.surface,
     focusedIndicatorColor = MaterialTheme.colorScheme.primary,
     unfocusedIndicatorColor = Color.Transparent,
     disabledIndicatorColor = Color.Transparent,
     cursorColor = MaterialTheme.colorScheme.primary,
 )
 
-/** Rounded low-elevation surface card used for content groups. */
+/** Low-elevation surface card used for content groups (flat 1 dp hairline border). */
 @Composable
 fun FlatPanel(
     modifier: Modifier = Modifier,
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
-    contentPadding: Dp = 16.dp,
+    contentPadding: Dp = 14.dp,
     backgroundColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier = modifier
-            .background(backgroundColor, RoundedCornerShape(14.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .background(backgroundColor, GraphiteRadii.card)
+            .border(1.dp, borderColor, GraphiteRadii.card)
             .padding(contentPadding),
         content = content,
     )
@@ -82,6 +82,7 @@ fun HairlineRow(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     verticalPadding: Dp = 12.dp,
+    dividerStart: Dp = 16.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -96,7 +97,7 @@ fun HairlineRow(
             content = content,
         )
         HorizontalDivider(
-            modifier = Modifier.padding(start = 16.dp),
+            modifier = Modifier.padding(start = dividerStart),
             thickness = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant,
         )
@@ -112,9 +113,10 @@ fun GraphiteIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurface,
+    iconSize: Dp = 24.dp,
 ) {
     IconButton(onClick = onClick, enabled = enabled, modifier = modifier.size(48.dp)) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -152,7 +154,7 @@ fun SquareButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = GraphiteRadii.button,
         border = BorderStroke(1.dp, if (enabled) borderColor else MaterialTheme.colorScheme.outlineVariant),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = container,
@@ -193,9 +195,9 @@ fun StatusChip(label: String, level: StatusLevel, modifier: Modifier = Modifier)
     }
     Box(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
-            .border(1.dp, c.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant, GraphiteRadii.chip)
+            .border(1.dp, c.copy(alpha = 0.5f), GraphiteRadii.chip)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c, maxLines = 1)
     }

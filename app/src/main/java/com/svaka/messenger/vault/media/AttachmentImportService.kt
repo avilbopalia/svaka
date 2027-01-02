@@ -33,6 +33,9 @@ data class ImportedAttachment(
     val plainSizeBytes: Long,
     val mimeType: String,
     val filename: String,
+    /** Blob-reference owner recorded by [LocalBlobStore.commitPlaintext]; handed to the meta message. */
+    val ownerKind: Int = SealedDekIntake.OWNER_MESSAGE_ATTACHMENT,
+    val ownerId: ByteArray = ByteArray(16),
 ) {
     fun wipeDek() {
         dekBytes.fill(0)
@@ -93,6 +96,8 @@ class AttachmentImportService(
                 plainSizeBytes = plainSizeBytes,
                 mimeType = mimeType,
                 filename = filename,
+                ownerKind = ownerKind,
+                ownerId = ownerId.copyOf(),
             )
         } catch (e: Exception) {
             dek?.fill(0)
@@ -136,6 +141,7 @@ class AttachmentImportService(
                 ),
                 nowMs = nowMs,
             )
+            relinkAttachmentOwner(imported, metaEnv.msgId, nowMs)
             val keyEnv = sendKeyEnvelope(coordinator, senderMemberId, groupId, conversationId, imported, nowMs)
             return metaEnv to keyEnv
         } finally {
@@ -171,10 +177,31 @@ class AttachmentImportService(
                 ),
                 nowMs = nowMs,
             )
+            relinkAttachmentOwner(imported, metaEnv.msgId, nowMs)
             val keyEnv = sendKeyEnvelope(coordinator, senderMemberId, groupId, conversationId, imported, nowMs)
             return metaEnv to keyEnv
         } finally {
             imported.wipeDek()
+        }
+    }
+
+    /**
+     * Moves the provisional import-time blob reference onto the visible meta message id so
+     * Delete-for-me of that bubble releases the blob for reference-counted GC.
+     */
+    private fun relinkAttachmentOwner(imported: ImportedAttachment, metaMsgId: ByteArray, nowMs: Long) {
+        if (imported.ownerKind != SealedDekIntake.OWNER_MESSAGE_ATTACHMENT) return
+        runCatching {
+            val vdao = database.vaultDao()
+            vdao.deleteBlobReference(imported.ownerKind, imported.ownerId, imported.blobId)
+            vdao.insertBlobReferenceIfAbsent(
+                com.svaka.messenger.data.db.BlobReferenceEntity(
+                    ownerKind = imported.ownerKind,
+                    ownerId = metaMsgId.copyOf(),
+                    blobId = imported.blobId,
+                    createdAtMs = nowMs,
+                ),
+            )
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,22 +16,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -51,7 +46,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -65,6 +59,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +67,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +78,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,6 +98,7 @@ import com.svaka.messenger.roster.SecurityEventType
 import com.svaka.messenger.security.lock.AppLockState
 import com.svaka.messenger.security.lock.LockMode
 import com.svaka.messenger.ui.components.FlatPanel
+import com.svaka.messenger.ui.components.GraphiteIconButton
 import com.svaka.messenger.ui.components.GraphiteTopBar
 import com.svaka.messenger.ui.components.HairlineRow
 import com.svaka.messenger.ui.components.MonospaceText
@@ -112,6 +109,7 @@ import com.svaka.messenger.ui.components.StatusLevel
 import com.svaka.messenger.ui.findActivity
 import com.svaka.messenger.ui.secureFlagsEnabled
 import com.svaka.messenger.ui.theme.GraphiteColors
+import com.svaka.messenger.ui.theme.GraphiteRadii
 import com.svaka.messenger.ui.viewmodel.FamilyViewModel
 import com.svaka.messenger.ui.viewmodel.SecurityCenterViewModel
 import com.svaka.messenger.ui.viewmodel.SettingsViewModel
@@ -123,7 +121,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun settingsFieldColors() = TextFieldDefaults.colors()
+private fun settingsFieldColors() = com.svaka.messenger.ui.components.svakaTextFieldColors()
 
 @Composable
 fun GroupInfoScreen(
@@ -148,7 +146,7 @@ fun GroupInfoScreen(
             Text("Conversation reference", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             MonospaceText(conversationIdHex)
             Spacer(Modifier.height(16.dp))
-            FlatPanel(borderColor = MaterialTheme.colorScheme.outline) {
+            FlatPanel {
                 Text(
                     "Safety number",
                     color = MaterialTheme.colorScheme.onSurface,
@@ -193,6 +191,33 @@ fun VaultScreen(
             unlockThen("Unlock to import files", { vm.importFromSaf(uriString) }, {})
         }
     }
+    var deleteTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    deleteTarget?.let { (idHex, name) ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Delete file?") },
+            text = {
+                Text(
+                    "$name moves to Trash and is permanently purged after 30 days.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                SquareButton(
+                    "Delete",
+                    onClick = {
+                        deleteTarget = null
+                        vm.moveToTrash(idHex)
+                    },
+                    style = SquareButtonStyle.Destructive,
+                )
+            },
+            dismissButton = { SquareButton("Cancel", onClick = { deleteTarget = null }) },
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -213,10 +238,13 @@ fun VaultScreen(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Box(
-                        modifier = Modifier.size(84.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
+                        modifier = Modifier
+                            .size(72.dp)
+                            .background(MaterialTheme.colorScheme.surface, CircleShape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+                        Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                     }
                     Spacer(Modifier.height(16.dp))
                     Text("Vault is locked", color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -238,42 +266,52 @@ fun VaultScreen(
                 }
             } else {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(GraphiteRadii.field)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    SquareButton(
-                        "Family",
-                        onClick = { vm.switchScope(VaultUiState.SCOPE_FAMILY) },
-                        style = if (state.scopeType == VaultUiState.SCOPE_FAMILY) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
-                        icon = Icons.Filled.Group,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SquareButton(
-                        "Personal",
-                        onClick = { vm.switchScope(VaultUiState.SCOPE_PERSONAL) },
-                        style = if (state.scopeType == VaultUiState.SCOPE_PERSONAL) SquareButtonStyle.Accent else SquareButtonStyle.Plain,
-                        icon = Icons.Filled.Person,
-                        modifier = Modifier.weight(1f),
-                    )
+                    listOf(VaultUiState.SCOPE_FAMILY to "Family", VaultUiState.SCOPE_PERSONAL to "Personal").forEach { (scope, label) ->
+                        val selected = state.scopeType == scope
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(GraphiteRadii.chip)
+                                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                .clickable { vm.switchScope(scope) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
                 }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenFolder(state.scopeType, state.folderPath) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         Icons.Filled.FolderOpen,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         state.folderPath.ifBlank { "All files" },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                     )
                 }
                 LazyColumn(
@@ -296,24 +334,29 @@ fun VaultScreen(
                                 }
                             }
                         }
-                        HairlineRow(onClick = { onOpenItem(idHex) }) {
+                        HairlineRow(onClick = { onOpenItem(idHex) }, dividerStart = 72.dp) {
                             val bmp = thumbBitmap
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp,
                                     contentDescription = "Encrypted thumbnail",
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.padding(end = 12.dp).size(44.dp),
+                                    modifier = Modifier.padding(end = 12.dp).size(44.dp).clip(GraphiteRadii.thumb),
                                 )
                             } else {
                                 Box(
-                                    modifier = Modifier.padding(end = 12.dp).size(44.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                                    modifier = Modifier
+                                        .padding(end = 12.dp)
+                                        .size(44.dp)
+                                        .clip(GraphiteRadii.thumb)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
                                         if (item.mimeType.startsWith("image/")) Icons.Filled.Image else Icons.Filled.Description,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
@@ -321,33 +364,48 @@ fun VaultScreen(
                                 Text(
                                     item.filename,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 16.sp,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 )
+                                Spacer(Modifier.height(1.dp))
                                 Text(
                                     "${formatFileSize(item.plainSizeBytes)} · ${friendlyType(item.mimeType)}",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 13.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                 )
                             }
                             if (item.mimeType.startsWith("image/")) {
-                                SquareButton("View", onClick = { onOpenViewer(item.blobId) })
+                                GraphiteIconButton(
+                                    icon = Icons.Filled.Visibility,
+                                    contentDescription = "View ${item.filename}",
+                                    onClick = { onOpenViewer(item.blobId) },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    iconSize = 20.dp,
+                                )
                             }
+                            GraphiteIconButton(
+                                icon = Icons.Filled.Delete,
+                                contentDescription = "Delete ${item.filename}",
+                                onClick = { deleteTarget = idHex to item.filename },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                iconSize = 20.dp,
+                            )
                         }
                     }
                     if (state.items.isEmpty()) {
                         item {
                             Column(
-                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Icon(
                                     Icons.Filled.FolderOpen,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(48.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(40.dp),
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 Text("No files yet", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -355,7 +413,7 @@ fun VaultScreen(
                                 Text(
                                     "Files you add stay encrypted on your phone.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     textAlign = TextAlign.Center,
                                 )
                             }
@@ -824,6 +882,7 @@ fun BackupScreen(
                 onValueChange = { passphrase = it.take(256) },
                 label = { Text("Backup passphrase (at least 12 characters)") },
                 visualTransformation = PasswordVisualTransformation(),
+                shape = GraphiteRadii.field,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(16.dp))
@@ -860,6 +919,7 @@ fun BackupScreen(
                 onValueChange = { kitPassphrase = it.take(256) },
                 label = { Text("Recovery Kit passphrase (at least 12 characters)") },
                 visualTransformation = PasswordVisualTransformation(),
+                shape = GraphiteRadii.field,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
@@ -968,7 +1028,7 @@ fun UsbSyncScreen(
             )
             status?.let {
                 Spacer(Modifier.height(16.dp))
-                FlatPanel(borderColor = MaterialTheme.colorScheme.outline, modifier = Modifier.fillMaxWidth()) {
+                FlatPanel(modifier = Modifier.fillMaxWidth()) {
                     Text(it, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                 }
             }
@@ -1050,7 +1110,7 @@ fun AdminRecoveryScreen(
                 fontSize = 13.sp,
             )
             Spacer(Modifier.height(12.dp))
-            FlatPanel(borderColor = MaterialTheme.colorScheme.outline, modifier = Modifier.fillMaxWidth()) {
+            FlatPanel(modifier = Modifier.fillMaxWidth()) {
                 Text("Step 1 — Set up this phone (only if it is new)", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 SquareButton(
@@ -1069,7 +1129,7 @@ fun AdminRecoveryScreen(
                 )
             }
             Spacer(Modifier.height(16.dp))
-            FlatPanel(borderColor = MaterialTheme.colorScheme.outline, modifier = Modifier.fillMaxWidth()) {
+            FlatPanel(modifier = Modifier.fillMaxWidth()) {
                 Text("Step 2 — Verify Family Recovery Kit & start succession", color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -1078,6 +1138,7 @@ fun AdminRecoveryScreen(
                     label = { Text("Recovery Kit passphrase (at least 12 characters)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
+                    shape = GraphiteRadii.field,
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1087,6 +1148,7 @@ fun AdminRecoveryScreen(
                     onValueChange = { kitCode = it },
                     label = { Text("Printed Recovery Kit code (optional)") },
                     maxLines = 3,
+                    shape = GraphiteRadii.field,
                     colors = settingsFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1154,18 +1216,7 @@ fun FamilyScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { GraphiteTopBar("Family") },
-        bottomBar = {
-            MainBottomTabs(
-                current = "family",
-                onSelect = onNavigateTab,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ),
-            )
-        },
+        bottomBar = { MainBottomTabs(current = "family", onSelect = onNavigateTab) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -1334,18 +1385,7 @@ fun SecurityCenterScreen(vm: SecurityCenterViewModel, onBack: (() -> Unit)? = nu
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { GraphiteTopBar("Security Center", onBack = onBack) },
-        bottomBar = {
-            MainBottomTabs(
-                current = "security_center",
-                onSelect = onNavigateTab,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.surface)
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                    ),
-            )
-        },
+        bottomBar = { MainBottomTabs(current = "security_center", onSelect = onNavigateTab) },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -1544,6 +1584,7 @@ fun SettingsScreen(
                 onValueChange = { ntfyInput = it },
                 label = { Text("Notification service address (https://…)") },
                 singleLine = true,
+                shape = GraphiteRadii.field,
                 colors = settingsFieldColors(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )

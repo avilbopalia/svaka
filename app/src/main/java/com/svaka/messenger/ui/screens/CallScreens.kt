@@ -330,10 +330,12 @@ fun CallScreen(vm: CallViewModel, onBack: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SquareButton("Audio only", onClick = { vm.switchToAudioOnly() }, icon = Icons.Filled.Call, modifier = Modifier.weight(1f))
                         SquareButton("Flip camera", onClick = { vm.switchCamera() }, icon = Icons.Filled.Cameraswitch, modifier = Modifier.weight(1f))
-                        SquareButton("Reconnect", onClick = { vm.restartIce() }, icon = Icons.Filled.Refresh, modifier = Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(12.dp))
-                    SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, icon = Icons.Filled.CallEnd, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SquareButton("Reconnect", onClick = { vm.restartIce() }, icon = Icons.Filled.Refresh, modifier = Modifier.weight(1f))
+                        SquareButton("Hang up", onClick = { vm.hangup() }, style = SquareButtonStyle.Destructive, icon = Icons.Filled.CallEnd, modifier = Modifier.weight(1f))
+                    }
                 }
 
                 else -> {

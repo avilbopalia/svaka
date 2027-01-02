@@ -216,6 +216,7 @@ fun AppNavHost(
             } else {
                 val convScope = rememberCoroutineScope()
                 var importError by remember(hex) { mutableStateOf<String?>(null) }
+                val convKind = remember(hex, lockState) { services.conversationKindHex(hex) }
                 ConversationScreen(
                     vm = convVm,
                     onBack = { navController.popBackStack() },
@@ -258,6 +259,37 @@ fun AppNavHost(
                     mediaRegistry = services.mediaDataSourceRegistry,
                     onOpenImage = { blobId -> navController.navigate(NavRoutes.viewer(blobId)) },
                     importErrorMessage = importError,
+                    conversationKind = convKind,
+                    onSaveToVault = { blobId, scopeType, done ->
+                        val expandingScope = convKind != 1 &&
+                            scopeType == com.svaka.messenger.ui.viewmodel.VaultUiState.SCOPE_FAMILY
+                        val runSave: () -> Unit = {
+                            convScope.launch {
+                                val result = services.saveChatAttachmentToVault(blobId, scopeType)
+                                done(result)
+                            }
+                            Unit
+                        }
+                        if (expandingScope) {
+                            if (services.lockController.state.value == AppLockState.FULLY_UNLOCKED) {
+                                activityBiometric("Share with Family Vault") { ok ->
+                                    if (ok) {
+                                        runSave()
+                                    } else {
+                                        done(Result.failure(IllegalStateException("Confirmation cancelled — file was not saved")))
+                                    }
+                                }
+                            } else {
+                                unlockThen("Unlock to save to Vault", runSave) {
+                                    done(Result.failure(IllegalStateException("Unlock cancelled — file was not saved")))
+                                }
+                            }
+                        } else {
+                            unlockThen("Unlock to save to Vault", runSave) {
+                                done(Result.failure(IllegalStateException("Unlock cancelled — file was not saved")))
+                            }
+                        }
+                    },
                 )
             }
         }

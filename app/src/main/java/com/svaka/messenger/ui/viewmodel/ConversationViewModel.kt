@@ -40,6 +40,8 @@ data class UiMessageRow(
     val attachmentName: String? = null,
     val attachmentMime: String? = null,
     val voiceDurationMs: Long? = null,
+    /** Local receive/send timestamp shown inline beneath the bubble body. */
+    val timestampMs: Long = 0L,
 )
 
 /** Exact scalar UI state contract (§8.9). Paging stream is exposed separately on [ConversationViewModel.pagingItems]. */
@@ -139,7 +141,7 @@ class RoomConversationPagingSource(
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, UiMessageRow> = try {
         val offset = params.key ?: 0
         val limit = params.loadSize.coerceIn(1, 200)
-        val rows = withContext(Dispatchers.IO) { dao.messagesPage(conversationId, limit, offset) }
+        val rows = withContext(Dispatchers.IO) { dao.messagesPageVisible(conversationId, limit, offset) }
         val mapped = rows.map { row ->
             UiMessageRow(
                 msgIdHex = row.msgId.joinToString("") { "%02x".format(it.toInt() and 0xff) },
@@ -162,6 +164,7 @@ class RoomConversationPagingSource(
                 attachmentName = attachmentName(row),
                 attachmentMime = attachmentMime(row),
                 voiceDurationMs = attachmentVoiceDurationMs(row),
+                timestampMs = row.localReceivedAtMs,
             )
         }
         LoadResult.Page(

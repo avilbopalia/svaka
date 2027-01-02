@@ -62,6 +62,21 @@ interface MessagingDao {
     @Query("SELECT * FROM messages WHERE conversation_id = :conversationId ORDER BY lamport DESC, local_received_at_ms DESC LIMIT :limit OFFSET :offset")
     fun messagesPage(conversationId: ByteArray, limit: Int, offset: Int): List<MessageEntity>
 
+    /**
+     * Visible conversation page: control-only attachment key envelopes (`FILE_KEY`, kind 3) are
+     * never rendered as chat rows and legacy rows already persisted are filtered out here.
+     */
+    @Query("SELECT * FROM messages WHERE conversation_id = :conversationId AND kind != 3 ORDER BY lamport DESC, local_received_at_ms DESC LIMIT :limit OFFSET :offset")
+    fun messagesPageVisible(conversationId: ByteArray, limit: Int, offset: Int): List<MessageEntity>
+
+    /** Legacy control-only attachment key rows still present for this conversation. */
+    @Query("SELECT * FROM messages WHERE conversation_id = :conversationId AND kind = 3")
+    fun hiddenKeyRows(conversationId: ByteArray): List<MessageEntity>
+
+    /** Recent attachment meta rows (FILE_META=2, VOICE_NOTE_META=4) used to resolve blob details. */
+    @Query("SELECT * FROM messages WHERE kind IN (2, 4) AND payload_cbor IS NOT NULL ORDER BY local_received_at_ms DESC LIMIT 500")
+    fun attachmentMetaRows(): List<MessageEntity>
+
     @Query("SELECT * FROM messages WHERE conversation_id = :conversationId AND msg_id < :beforeMsgId ORDER BY lamport DESC LIMIT :limit")
     fun messagesBefore(conversationId: ByteArray, beforeMsgId: ByteArray, limit: Int): List<MessageEntity>
 

@@ -470,11 +470,15 @@ class VaultViewModel(
         }
     }
 
-    fun moveToTrash(versionIdHex: String, purgeAfterDays: Int = 30, nowMs: Long) {
+    fun moveToTrash(versionIdHex: String, purgeAfterDays: Int = 30, nowMs: Long = System.currentTimeMillis()) {
         viewModelScope.launch(ioDispatcher) {
             val vid = parseHex(versionIdHex) ?: return@launch
-            dao?.tombstoneManifest(vid, nowMs + purgeAfterDays * 86_400_000L)
-            statusFlow.value = "Moved to Trash (purges after $purgeAfterDays days; vault copies exempt chat timers)"
+            val updated = runCatching { dao?.tombstoneManifest(vid, nowMs + purgeAfterDays * 86_400_000L) }.getOrDefault(0)
+            statusFlow.value = if (updated == 1) {
+                "Moved to Trash (purges after $purgeAfterDays days)"
+            } else {
+                "Could not delete file"
+            }
         }
     }
 

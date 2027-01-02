@@ -158,6 +158,10 @@ class AppServices(
     private val recoveryKitImporter: suspend (ByteArray, ByteArray) -> Result<String> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit import is not configured"))
     },
+    /** FF-11: link an existing chat attachment blob into the Vault (blobId, scopeType) → filename. */
+    private val chatAttachmentSaver: suspend (String, Int) -> Result<String> = { _, _ ->
+        Result.failure(IllegalStateException("Save to Vault is not configured"))
+    },
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
@@ -339,6 +343,17 @@ class AppServices(
         val vid = hexToBytes(versionIdHex) ?: return null
         return runCatching { db.vaultDao().manifest(vid)?.blobId }.getOrNull()
     }
+
+    /** MLS conversation kind (1 Family, 2 Direct, 3 Self-sync) for audience-expansion checks. */
+    fun conversationKindHex(conversationIdHex: String): Int? {
+        val db = databaseOrNull() ?: return null
+        val cid = hexToBytes(conversationIdHex) ?: return null
+        return runCatching { db.mlsDao().conversation(cid)?.kind }.getOrNull()
+    }
+
+    /** Saves a chat attachment into Family or Personal Vault by linking its existing blob (FF-11). */
+    suspend fun saveChatAttachmentToVault(blobId: String, scopeType: Int): Result<String> =
+        chatAttachmentSaver(blobId, scopeType)
 
     /**
      * SAF single-file vault export: decrypts the blob stream to a user-picked destination.
@@ -1630,6 +1645,75 @@ class AppServices(
                         }
                     }
                 },
+                chatAttachmentSaver = saveAtt@{ blobId, scopeType ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
+                                throw IllegalStateException("Vault locked — unlock with biometrics to save to Vault")
+                            }
+                            if (scopeType != com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY &&
+                                scopeType != com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
+                            ) {
+                                throw IllegalArgumentException("Unknown vault scope")
+                            }
+                            val db = ensureDbOpen()
+                            val vdao = db.vaultDao()
+                            val blob = vdao.blob(blobId) ?: throw IllegalStateException("Attachment data is not on this phone")
+                            val sealed = vdao.sealedDek(blobId) ?: throw IllegalStateException("Attachment key is not available on this phone")
+                            val meta = findAttachmentMeta(db, blobId) ?: throw IllegalStateException("Attachment details not found")
+                            val nowMs = System.currentTimeMillis()
+                            val fileId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                            val manifest = com.svaka.messenger.vault.media.VaultImportService.buildManifestForBlob(
+                                blobId = blobId,
+                                filename = meta.filename.take(com.svaka.messenger.vault.media.VaultImportService.MAX_FILENAME),
+                                mimeType = meta.mimeType,
+                                plainSizeBytes = meta.plainSizeBytes,
+                                cipherSizeBytes = blob.sizeBytes,
+                                cipherSha256 = blob.cipherSha256,
+                                fileId = fileId,
+                                scopeType = scopeType,
+                                scopeOwnerMemberId = if (
+                                    scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
+                                ) {
+                                    services.localMemberId()
+                                } else {
+                                    null
+                                },
+                                folderPath = "/",
+                                writerDeviceId = resolveLocalDeviceIdOnIo(),
+                                createdAtMs = nowMs,
+                            )
+                            db.runInTransaction {
+                                val dao = db.vaultDao()
+                                dao.insertManifestIfAbsent(manifest)
+                                dao.insertBlobReferenceIfAbsent(
+                                    com.svaka.messenger.data.db.BlobReferenceEntity(
+                                        ownerKind = com.svaka.messenger.vault.crypto.SealedDekIntake.OWNER_VAULT_MANIFEST,
+                                        ownerId = fileId,
+                                        blobId = blobId,
+                                        createdAtMs = nowMs,
+                                    ),
+                                )
+                            }
+                            // Distribute manifest + sealed DEK on the scope's MLS group
+                            // (Family -> FAMILY group; Personal -> SELF_SYNC group).
+                            runCatching {
+                                val target = if (scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY) {
+                                    val cid = liveSession.ensureFamilyConversation()
+                                    liveSession.ensureGroupForConversation(cid) to cid
+                                } else {
+                                    val (cid, gid) = liveSession.ensureSelfSyncGroup()
+                                    gid to cid
+                                }
+                                liveSession.coordinator().sendVaultManifest(target.first, target.second, manifest.manifestCbor)
+                                liveSession.coordinator().sendVaultFileKey(
+                                    target.first, target.second, blobId, sealed.sealedDek, sealed.aadBytes,
+                                )
+                            }
+                            manifest.filename
+                        }
+                    }
+                },
                 chatSearchBackend = search@{ q ->
                     val db = services.databaseOrNull() ?: return@search emptyList()
                     val match = com.svaka.messenger.messaging.MlsMessageCoordinator.ftsMatchQuery(q) ?: return@search emptyList()
@@ -2061,6 +2145,9 @@ class AppServices(
                     ).handleIncoming(sender, kind, body, conv)
                 }
             }
+            liveSession.localPublicEncryptProvider = {
+                VaultCrypto.hybridEncrypt(loadPublicEnvelopeHandle())
+            }
             liveSession.onChatSetting = { sender, body, _ ->
                 runCatching {
                     val owner = buildRosterStateFromDb(ensureDbOpen()).device(sender)?.memberId
@@ -2296,6 +2383,22 @@ class AppServices(
             val der = km.readInfo(alias).publicKeyX509
             val pub = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(der))
             return P256.encode(pub).uncompressed
+        }
+
+        private data class AttachmentMeta(val filename: String, val mimeType: String, val plainSizeBytes: Long)
+
+        private fun findAttachmentMeta(db: SvakaDatabase, blobId: String): AttachmentMeta? {
+            for (row in db.messagingDao().attachmentMetaRows()) {
+                val payload = row.payloadCbor ?: continue
+                if (row.kind == 2) {
+                    val m = runCatching { com.svaka.messenger.messaging.FileMetaPayload.decode(payload) }.getOrNull() ?: continue
+                    if (m.blobId == blobId) return AttachmentMeta(m.filename, m.mimeType, m.plainSizeBytes)
+                } else if (row.kind == 4) {
+                    val m = runCatching { com.svaka.messenger.messaging.VoiceNoteMetaPayload.decode(payload) }.getOrNull() ?: continue
+                    if (m.blobId == blobId) return AttachmentMeta("voice-note.m4a", m.mimeType, m.plainSizeBytes)
+                }
+            }
+            return null
         }
 
         private fun buildRosterStateFromDb(db: SvakaDatabase): RosterStateView {

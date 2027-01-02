@@ -50,6 +50,10 @@ interface VaultDao {
     @Query("DELETE FROM blob_references WHERE owner_kind = :ownerKind AND owner_id = :ownerId")
     fun deleteAllBlobReferencesForOwner(ownerKind: Int, ownerId: ByteArray): Int
 
+    /** Releases message-attachment references to [blobId]; vault manifest references are untouched. */
+    @Query("DELETE FROM blob_references WHERE owner_kind = 1 AND blob_id = :blobId")
+    fun deleteAttachmentReferencesForBlob(blobId: String): Int
+
     @Query("SELECT * FROM blob_references WHERE blob_id = :blobId")
     fun blobReferences(blobId: String): List<BlobReferenceEntity>
 

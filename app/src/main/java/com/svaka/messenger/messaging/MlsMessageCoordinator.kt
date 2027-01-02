@@ -20,6 +20,7 @@ import com.svaka.messenger.roster.ProtocolException
 import com.svaka.messenger.roster.RosterStateView
 import com.svaka.messenger.roster.SignedKeyPackage
 import com.svaka.messenger.transport.RelayEnvelope
+import com.svaka.messenger.vault.crypto.BlobKeyEnvelope
 import com.svaka.messenger.wire.CanonicalCbor
 import com.svaka.messenger.wire.CborMapBuilder
 import com.svaka.messenger.wire.bytesExact
@@ -122,6 +123,12 @@ class MlsMessageCoordinator(
     private val onVaultSync: ((senderDeviceId: ByteArray, kind: AppEnvelopeKind, bodyBytes: ByteArray, conversationId: ByteArray) -> Unit)? = null,
     /** Sink for authenticated incoming `HISTORY_BACKFILL` envelopes (sender device, conversation, body). */
     private val onHistoryBackfill: ((senderDeviceId: ByteArray, conversationId: ByteArray, bodyBytes: ByteArray) -> Unit)? = null,
+    /**
+     * Local Vault Envelope public-key encryptor used to seal incoming `FILE_KEY` DEKs before the
+     * MLS commit transaction opens (Algorithm F ordering: asymmetric crypto never runs under the
+     * DB write lock). Null disables sealed-DEK intake (key envelopes are still consumed, not shown).
+     */
+    private val localPublicEncryptProvider: (() -> com.google.crypto.tink.HybridEncrypt?)? = null,
 ) {
     /** Bounded LRU quarantine for deterministic auth-failed ciphertext hashes (E-3001). */
     private val rejectedQuarantine = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
@@ -406,6 +413,8 @@ class MlsMessageCoordinator(
             return MlsReceiveResult.DecryptFailed(ErrorCode.MLS_DECRYPT_AUTH_FAILED)
         }
         val outcome = stagedResult.getOrThrow()
+        // Seal incoming FILE_KEY DEKs in RAM before opening the SQL write transaction.
+        val sealedKeys = sealIncomingFileKeys(outcome, nowMs)
         return try {
             val tx = newCommitTx(
                 clockMs = nowMs,
@@ -415,6 +424,7 @@ class MlsMessageCoordinator(
                         verifiedAuthorizationDeviceIds, isLocallyOriginated,
                     )
                 },
+                sealedIncomingKeys = sealedKeys,
             )
             val committed = tx.commitStagedMls(outcome, inputWireBytes = mlsMessageBytes)
             val current = database.mlsDao().getGroupState(groupId)
@@ -475,6 +485,7 @@ class MlsMessageCoordinator(
     private fun newCommitTx(
         clockMs: Long? = null,
         preVerify: ((StagedOutcome) -> Unit)? = null,
+        sealedIncomingKeys: List<SealedIncomingKey> = emptyList(),
     ) = MlsCommitTransaction(
         database = database,
         engine = engine,
@@ -483,8 +494,84 @@ class MlsMessageCoordinator(
         preCommitVerifier = preVerify,
         messageRowsProvider = { outcome, now -> buildMessageRows(outcome, now) },
         outboxRowsOverride = { outcome, now -> buildOutboxAndRelayRows(outcome, now) },
-        afterMessagesCommittedInTx = { outcome -> applyControlEnvelopes(outcome) },
+        afterMessagesCommittedInTx = { outcome ->
+            applyControlEnvelopes(outcome)
+            persistSealedIncomingKeys(sealedIncomingKeys)
+        },
     )
+
+    /** A `FILE_KEY` DEK sealed in RAM before the SQL transaction opened, tied to its envelope id. */
+    private data class SealedIncomingKey(
+        val msgId: ByteArray,
+        val row: com.svaka.messenger.data.db.SealedDekEnvelopeEntity,
+    )
+
+    /**
+     * Seals every incoming `FILE_KEY` DEK to the local Vault Envelope public key outside any SQL
+     * transaction and zeroizes the raw DEK arrays immediately. Returns the rows to persist
+     * atomically with the MLS commit.
+     */
+    private fun sealIncomingFileKeys(outcome: StagedOutcome, nowMs: Long): List<SealedIncomingKey> {
+        val provider = localPublicEncryptProvider ?: return emptyList()
+        val keys = ArrayList<Pair<AppEnvelope, BlobKeyEnvelope>>()
+        for (m in outcome.decodedAppMessages) {
+            val env = parseInnerSafely(m.plaintextBytes) ?: continue
+            if (env.kind != AppEnvelopeKind.FILE_KEY) continue
+            val key = try {
+                BlobKeyEnvelope.decode(env.bodyBytes)
+            } catch (_: Exception) {
+                continue
+            }
+            keys.add(env to key)
+        }
+        if (keys.isEmpty()) return emptyList()
+        try {
+            val encryptor = try {
+                provider() ?: return emptyList()
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            val out = ArrayList<SealedIncomingKey>(keys.size)
+            for ((env, key) in keys) {
+                val sealed = try {
+                    com.svaka.messenger.vault.crypto.VaultCrypto.sealDek(encryptor, key.blobId, key.dekBytes)
+                } catch (_: Exception) {
+                    continue
+                }
+                out.add(
+                    SealedIncomingKey(
+                        msgId = env.msgId,
+                        row = com.svaka.messenger.data.db.SealedDekEnvelopeEntity(
+                            blobId = key.blobId,
+                            sealedDek = sealed,
+                            aadBytes = key.aadBytes.copyOf(),
+                            sealedAtMs = nowMs,
+                        ),
+                    ),
+                )
+            }
+            return out
+        } finally {
+            for ((_, key) in keys) key.wipeDek()
+        }
+    }
+
+    private fun persistSealedIncomingKeys(rows: List<SealedIncomingKey>) {
+        if (rows.isEmpty()) return
+        val vdao = database.vaultDao()
+        for (k in rows) {
+            // Immutable blob_id -> sealed DEK is never overwritten.
+            vdao.insertSealedDekIfAbsent(k.row)
+            vdao.insertBlobReferenceIfAbsent(
+                com.svaka.messenger.data.db.BlobReferenceEntity(
+                    ownerKind = com.svaka.messenger.vault.crypto.SealedDekIntake.OWNER_MESSAGE_ATTACHMENT,
+                    ownerId = k.msgId,
+                    blobId = k.row.blobId,
+                    createdAtMs = k.row.sealedAtMs,
+                ),
+            )
+        }
+    }
 
     private fun buildMessageRows(outcome: StagedOutcome, nowMs: Long): List<MessageEntity> {
         val out = ArrayList<MessageEntity>()
@@ -526,10 +613,13 @@ class MlsMessageCoordinator(
                         outerWireBytes = wire, isRelayCopy = 0, acked = 0,
                     )
                     msgDao.insertRelayEnvelopeIfAbsent(relayEntity)
-                    // Insert our own outgoing message row inside the same TX.
-                    msgDao.insertMessageIfAbsent(
-                        localEnv.toMessageEntity(nowMs, isOutgoing = true, deliveryState = DeliveryState.QUEUED_LOCAL.wire),
-                    )
+                    // Insert our own outgoing message row inside the same TX. Control-only kinds
+                    // (e.g. FILE_KEY) travel through the outbox but never become visible rows.
+                    if (localEnv.kind in VISIBLE_KINDS) {
+                        msgDao.insertMessageIfAbsent(
+                            localEnv.toMessageEntity(nowMs, isOutgoing = true, deliveryState = DeliveryState.QUEUED_LOCAL.wire),
+                        )
+                    }
                     database.messagingDao().let { m ->
                         if (localEnv.kind == AppEnvelopeKind.TEXT) {
                             val txt = localEnv.textBody()
@@ -793,7 +883,6 @@ class MlsMessageCoordinator(
         val VISIBLE_KINDS = setOf(
             AppEnvelopeKind.TEXT,
             AppEnvelopeKind.FILE_META,
-            AppEnvelopeKind.FILE_KEY,
             AppEnvelopeKind.VOICE_NOTE_META,
         )
 

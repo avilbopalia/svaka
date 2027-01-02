@@ -8,7 +8,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +52,9 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
@@ -63,18 +70,19 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -82,6 +90,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,12 +99,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -127,9 +139,12 @@ import com.svaka.messenger.ui.components.StatusLevel
 import com.svaka.messenger.ui.components.svakaTextFieldColors
 import com.svaka.messenger.ui.findActivity
 import com.svaka.messenger.ui.theme.GraphiteColors
+import com.svaka.messenger.ui.theme.GraphiteRadii
 import com.svaka.messenger.ui.viewmodel.ConversationUiAction
 import com.svaka.messenger.ui.viewmodel.ConversationViewModel
 import com.svaka.messenger.ui.viewmodel.OnboardingViewModel
+import com.svaka.messenger.ui.viewmodel.UiMessageRow
+import com.svaka.messenger.ui.viewmodel.VaultUiState
 import com.svaka.messenger.vault.media.VaultDataSourceRegistry
 import com.svaka.messenger.vault.media.VaultDecryptingDataSource
 import com.svaka.messenger.vault.media.VoiceNoteRecorder
@@ -142,11 +157,12 @@ private fun graphiteTextColors() = svakaTextFieldColors()
 private fun HeroBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String? = null) {
     Box(
         modifier = Modifier
-            .size(84.dp)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape),
+            .size(72.dp)
+            .background(MaterialTheme.colorScheme.surface, CircleShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+        Icon(icon, contentDescription = contentDescription, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
     }
 }
 
@@ -300,7 +316,7 @@ fun OnboardingScreen(
                 onValueChange = vm::updateLabel,
                 label = { Text("Family name") },
                 singleLine = true,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                shape = GraphiteRadii.field,
                 colors = graphiteTextColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -310,7 +326,7 @@ fun OnboardingScreen(
                 onValueChange = vm::updateDisplayName,
                 label = { Text("Your name") },
                 singleLine = true,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                shape = GraphiteRadii.field,
                 colors = graphiteTextColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -323,7 +339,7 @@ fun OnboardingScreen(
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                shape = GraphiteRadii.field,
                 colors = graphiteTextColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -469,7 +485,7 @@ fun UnlockScreen(
                     label = { Text("Recovery passphrase") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    shape = GraphiteRadii.field,
                     colors = graphiteTextColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -525,9 +541,14 @@ fun ChatsScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             GraphiteTopBar(title = "Chats") {
+                GraphiteIconButton(Icons.Filled.PersonAdd, "Invite family member", onInvite)
                 Box {
                     GraphiteIconButton(Icons.Filled.MoreVert, "More options", { menuOpen = true })
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ) {
                         DropdownMenuItem(
                             text = { Text("Sync now") },
                             leadingIcon = { Icon(Icons.Filled.Sync, contentDescription = null) },
@@ -566,15 +587,6 @@ fun ChatsScreen(
             }
         },
         bottomBar = { MainBottomTabs(current = "chats", onSelect = onNavigateTab) },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onInvite,
-                icon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
-                text = { Text("Invite") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
-        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -589,34 +601,34 @@ fun ChatsScreen(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = vm::onSearch,
-                placeholder = { Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                placeholder = { Text("Search messages", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                 singleLine = true,
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                shape = GraphiteRadii.field,
                 colors = graphiteTextColors(),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             )
             if (state.syncStatusLabel.isNotBlank()) {
                 Text(
                     state.syncStatusLabel,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 )
             }
-            LazyColumn(modifier = Modifier.weight(1f)) {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(top = 4.dp)) {
                 val list = if (state.searchQuery.isBlank()) state.rows else state.searchResults
                 if (list.isEmpty()) {
                     item {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 64.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Chat,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(48.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(40.dp),
                             )
                             Spacer(Modifier.height(12.dp))
                             Text("No conversations yet", color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -624,42 +636,59 @@ fun ChatsScreen(
                             Text(
                                 "Invite your family to start chatting.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp,
+                                fontSize = 13.sp,
                                 textAlign = TextAlign.Center,
                             )
                         }
                     }
                 }
                 items(list, key = { it.conversationIdHex }) { row ->
-                    HairlineRow(onClick = { onOpenConversation(row.conversationIdHex) }) {
+                    HairlineRow(onClick = { onOpenConversation(row.conversationIdHex) }, dividerStart = 72.dp) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f), CircleShape),
+                                .size(44.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 row.title.take(1).uppercase(),
                                 color = MaterialTheme.colorScheme.primary,
-                                fontSize = 18.sp,
+                                fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(row.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(row.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                row.title,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                row.subtitle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        if (row.unreadCount > 0) StatusChip("${row.unreadCount}", StatusLevel.VERIFIED)
+                        if (row.unreadCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            StatusChip("${row.unreadCount}", StatusLevel.VERIFIED)
+                        }
                     }
                 }
-                item { Spacer(Modifier.height(88.dp)) }
             }
         }
     }
 }
 
 @OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ConversationScreen(
     vm: ConversationViewModel,
@@ -673,6 +702,10 @@ fun ConversationScreen(
     mediaRegistry: VaultDataSourceRegistry? = null,
     onOpenImage: (String) -> Unit = {},
     importErrorMessage: String? = null,
+    conversationKind: Int? = null,
+    onSaveToVault: (String, Int, (Result<String>) -> Unit) -> Unit = { _, _, done ->
+        done(Result.failure(IllegalStateException("Saving to Vault is not available")))
+    },
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val paging = vm.pagingItems.collectAsLazyPagingItems()
@@ -686,6 +719,11 @@ fun ConversationScreen(
     var voiceError by remember { mutableStateOf<String?>(null) }
     var showMicRationale by remember { mutableStateOf(false) }
     var micPermanentlyDenied by remember { mutableStateOf(false) }
+    var actionTarget by remember { mutableStateOf<UiMessageRow?>(null) }
+    var deleteTarget by remember { mutableStateOf<Pair<UiMessageRow, Boolean>?>(null) }
+    var saveTarget by remember { mutableStateOf<UiMessageRow?>(null) }
+    var saveScope by remember { mutableIntStateOf(VaultUiState.SCOPE_PERSONAL) }
+    var saveNotice by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(voiceRecorder) {
         onDispose { voiceRecorder.cancel() }
@@ -849,6 +887,106 @@ fun ConversationScreen(
         uri?.let(onAttachUri)
     }
 
+    deleteTarget?.let { (target, forEveryone) ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text(if (forEveryone) "Delete for everyone?" else "Delete for me?") },
+            text = {
+                Text(
+                    if (forEveryone) {
+                        "Removes this message and its attachment from every device that has synced. Offline devices are cleared when they reconnect."
+                    } else {
+                        "Removes this message from this phone only. Other devices keep their copy."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 14.sp,
+                )
+            },
+            confirmButton = {
+                SquareButton(
+                    text = if (forEveryone) "Delete for everyone" else "Delete",
+                    onClick = {
+                        deleteTarget = null
+                        vm.onAction(
+                            if (forEveryone) {
+                                ConversationUiAction.DeleteForEveryone(target.msgIdHex)
+                            } else {
+                                ConversationUiAction.DeleteForMe(target.msgIdHex)
+                            },
+                        )
+                    },
+                    style = SquareButtonStyle.Destructive,
+                )
+            },
+            dismissButton = { SquareButton("Cancel", onClick = { deleteTarget = null }) },
+        )
+    }
+
+    saveTarget?.let { target ->
+        val expanding = conversationKind != 1 && saveScope == VaultUiState.SCOPE_FAMILY
+        AlertDialog(
+            onDismissRequest = { saveTarget = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Save to Vault") },
+            text = {
+                Column {
+                    Text(
+                        "${target.attachmentName ?: "Attachment"} keeps its single encrypted copy — no duplicate storage.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    VaultScopeOption(
+                        title = "Personal Vault",
+                        subtitle = "Only your enrolled devices can open it.",
+                        selected = saveScope == VaultUiState.SCOPE_PERSONAL,
+                        onSelect = { saveScope = VaultUiState.SCOPE_PERSONAL },
+                    )
+                    VaultScopeOption(
+                        title = "Family Vault",
+                        subtitle = "Shared with every family member.",
+                        selected = saveScope == VaultUiState.SCOPE_FAMILY,
+                        onSelect = { saveScope = VaultUiState.SCOPE_FAMILY },
+                    )
+                    if (expanding) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "This file came from a private chat. Saving it to Family Vault shares it with everyone in your family.",
+                            color = GraphiteColors.Warning,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                val chosenScope = saveScope
+                SquareButton(
+                    text = if (expanding) "Share with family" else "Save",
+                    onClick = {
+                        val blobId = target.blobId
+                        saveTarget = null
+                        if (blobId == null) {
+                            saveNotice = "Could not save: attachment is not available"
+                        } else {
+                            saveNotice = "Saving to Vault…"
+                            onSaveToVault(blobId, chosenScope) { result ->
+                                saveNotice = result.fold(
+                                    onSuccess = { name ->
+                                        "Saved $name to ${if (chosenScope == VaultUiState.SCOPE_FAMILY) "Family Vault" else "Personal Vault"}"
+                                    },
+                                    onFailure = { "Not saved: ${it.message?.take(90) ?: "unknown error"}" },
+                                )
+                            }
+                        }
+                    },
+                    style = SquareButtonStyle.Accent,
+                )
+            },
+            dismissButton = { SquareButton("Cancel", onClick = { saveTarget = null }) },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -871,13 +1009,21 @@ fun ConversationScreen(
                     .imePadding(),
             ) {
                 state.syncErrorMessage?.let {
-                    Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    Text(it, color = GraphiteColors.Warning, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                 }
                 importErrorMessage?.let {
-                    Text(it, color = GraphiteColors.Danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    Text(it, color = GraphiteColors.Danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                }
+                saveNotice?.let {
+                    Text(
+                        it,
+                        color = if (it.startsWith("Not saved") || it.startsWith("Could not")) GraphiteColors.Danger else GraphiteColors.Verified,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
                 }
                 voiceError?.let { err ->
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
                         Text(err, color = GraphiteColors.Warning, fontSize = 12.sp)
                         if (micPermanentlyDenied) {
                             Spacer(Modifier.height(4.dp))
@@ -894,16 +1040,22 @@ fun ConversationScreen(
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GraphiteIconButton(Icons.Filled.AttachFile, "Attach file", { attachLauncher.launch(arrayOf("*/*")) })
+                    GraphiteIconButton(
+                        Icons.Filled.AttachFile,
+                        "Attach file",
+                        { attachLauncher.launch(arrayOf("*/*")) },
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     OutlinedTextField(
                         value = state.composerText,
                         onValueChange = { vm.onAction(ConversationUiAction.UpdateComposer(it)) },
-                        placeholder = { Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                        placeholder = { Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp) },
+                        shape = GraphiteRadii.field,
                         modifier = Modifier.weight(1f),
                         colors = graphiteTextColors(),
                         maxLines = 4,
@@ -915,7 +1067,7 @@ fun ConversationScreen(
                             onClick = {
                                 if (recording) toggleVoiceRecording() else startRecordingWithPermissionCheck()
                             },
-                            tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                            tint = if (recording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
                         GraphiteIconButton(
@@ -938,12 +1090,19 @@ fun ConversationScreen(
                     end = innerPadding.calculateEndPadding(layoutDirection),
                 ),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(state.connectionLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                if (state.disappearingSec > 0) StatusChip("TTL ${state.disappearingSec}s", StatusLevel.WARNING)
+            if (state.connectionLabel.isNotBlank() || state.disappearingSec > 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        state.connectionLabel,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (state.disappearingSec > 0) StatusChip("TTL ${state.disappearingSec}s", StatusLevel.WARNING)
+                }
             }
             if (state.showKeyChangeBanner) {
                 FlatPanel(borderColor = GraphiteColors.Warning, modifier = Modifier.fillMaxWidth().padding(8.dp)) {
@@ -957,70 +1116,266 @@ fun ConversationScreen(
                 }
             }
             LazyColumn(
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding()),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 6.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 6.dp,
+                ),
                 reverseLayout = true,
             ) {
+                if (paging.itemCount == 0) {
+                    item {
+                        Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(28.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("Messages are end-to-end encrypted", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
                 items(paging.itemCount) { index ->
                     val item = paging[index]
                     if (item != null) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            horizontalAlignment = if (item.isOutgoing) Alignment.End else Alignment.Start,
-                        ) {
-                            val bubbleText = if (item.isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                            FlatPanel(
-                                borderColor = Color.Transparent,
-                                backgroundColor = if (item.isOutgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.widthIn(max = 300.dp),
+                        val outgoing = item.isOutgoing
+                        val bubbleShape = if (outgoing) GraphiteRadii.bubbleOutgoing else GraphiteRadii.bubbleIncoming
+                        val bubbleBg = if (outgoing) GraphiteColors.OutgoingBubble else GraphiteColors.IncomingBubble
+                        val bubbleBorder = if (outgoing) Color.Transparent else GraphiteColors.BorderSubtle
+                        val bodyColor = if (outgoing) GraphiteColors.OnOutgoingBubble else GraphiteColors.TextPrimary
+                        val metaColor = if (outgoing) {
+                            GraphiteColors.OnOutgoingBubble.copy(alpha = 0.62f)
+                        } else {
+                            GraphiteColors.TextSecondary
+                        }
+                        val timeLabel = formatMessageTimestamp(item.timestampMs)
+                        val metaLine = buildString {
+                            if (item.isOutgoing && item.deliveryLabel.isNotEmpty()) {
+                                append(item.deliveryLabel)
+                                if (timeLabel.isNotEmpty()) append(" · ")
+                            }
+                            append(timeLabel)
+                        }
+                        val hasAttachment = !item.deleted && item.blobId != null
+                        val isImage = item.attachmentMime?.startsWith("image/") == true
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Column(
+                                modifier = Modifier.align(if (outgoing) Alignment.CenterEnd else Alignment.CenterStart),
+                                horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start,
                             ) {
-                                Text(
-                                    if (item.isOutgoing) "You" else item.senderName,
-                                    color = if (item.isOutgoing) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    if (item.deleted) {
-                                        "Message deleted (best-effort on synced devices)"
-                                    } else {
-                                        item.text ?: item.attachmentName ?: "Attachment"
-                                    },
-                                    color = bubbleText,
-                                    fontSize = 16.sp,
-                                )
-                                if (!item.deleted && item.kind == 4 && item.blobId != null) {
-                                    Spacer(Modifier.height(4.dp))
-                                    val secs = (item.voiceDurationMs ?: 0L) / 1000
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val isThisPlaying = playingBlobId == item.blobId && voicePlayer.isPlaying
-                                        SquareButton(
-                                            text = "Voice note (${secs}s)",
-                                            onClick = { toggleVoicePlayback(item.blobId, item.attachmentMime) },
-                                            icon = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        SquareButton(
-                                            "${playbackSpeed}x",
+                                Box(
+                                    modifier = Modifier
+                                        .clip(bubbleShape)
+                                        .combinedClickable(
+                                            onClick = { actionTarget = item },
+                                            onLongClick = { actionTarget = item },
+                                        ),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .widthIn(max = 320.dp)
+                                            .background(bubbleBg, bubbleShape)
+                                            .border(1.dp, bubbleBorder, bubbleShape)
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    ) {
+                                        if (!outgoing && !item.deleted) {
+                                            Text(
+                                                item.senderName,
+                                                color = if (outgoing) metaColor else GraphiteColors.Accent.copy(alpha = 0.92f),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Spacer(Modifier.height(1.dp))
+                                        }
+                                        when {
+                                            item.deleted -> {
+                                                Text(
+                                                    "Message deleted",
+                                                    color = metaColor,
+                                                    fontSize = 14.sp,
+                                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                                )
+                                            }
+
+                                            item.kind == 4 -> {
+                                                if (item.blobId != null) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        val isPlaying = playingBlobId == item.blobId && voicePlayer.isPlaying
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(36.dp)
+                                                                .clip(CircleShape)
+                                                                .background(
+                                                                    if (outgoing) {
+                                                                        GraphiteColors.OnOutgoingBubble.copy(alpha = 0.16f)
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                                    },
+                                                                )
+                                                                .clickable { toggleVoicePlayback(item.blobId, item.attachmentMime) },
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(
+                                                                if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                                contentDescription = if (isPlaying) "Pause voice note" else "Play voice note",
+                                                                tint = bodyColor,
+                                                                modifier = Modifier.size(20.dp),
+                                                            )
+                                                        }
+                                                        val totalSec = (item.voiceDurationMs ?: 0L) / 1000
+                                                        Text(
+                                                            "%d:%02d".format(totalSec / 60, totalSec % 60),
+                                                            color = bodyColor,
+                                                            fontSize = 14.sp,
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .clip(GraphiteRadii.chip)
+                                                                .background(
+                                                                    if (outgoing) {
+                                                                        GraphiteColors.OnOutgoingBubble.copy(alpha = 0.12f)
+                                                                    } else {
+                                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                                    },
+                                                                )
+                                                                .clickable {
+                                                                    val options = listOf(1f, 1.25f, 1.5f, 2f)
+                                                                    val next = options[(options.indexOf(playbackSpeed) + 1) % options.size]
+                                                                    playbackSpeed = next
+                                                                    voicePlayer.setPlaybackSpeed(next)
+                                                                }
+                                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        ) {
+                                                            Text("${playbackSpeed}x", color = bodyColor, fontSize = 11.sp)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        "Voice note unavailable",
+                                                        color = metaColor,
+                                                        fontSize = 14.sp,
+                                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                                    )
+                                                }
+                                            }
+
+                                            item.kind == 2 -> {
+                                                if (item.blobId != null) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Icon(
+                                                            if (isImage) Icons.Filled.Image else Icons.Filled.Description,
+                                                            contentDescription = null,
+                                                            tint = bodyColor.copy(alpha = 0.82f),
+                                                            modifier = Modifier.size(20.dp),
+                                                        )
+                                                        Column(modifier = Modifier.widthIn(max = 220.dp)) {
+                                                            Text(
+                                                                item.attachmentName ?: "Attachment",
+                                                                color = bodyColor,
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                            item.attachmentMime?.takeIf { it.isNotBlank() }?.let { mime ->
+                                                                Text(
+                                                                    mime,
+                                                                    color = metaColor,
+                                                                    fontSize = 11.sp,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        "Attachment unavailable",
+                                                        color = metaColor,
+                                                        fontSize = 14.sp,
+                                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                                    )
+                                                }
+                                            }
+
+                                            else -> {
+                                                val body = item.text?.takeIf { it.isNotBlank() } ?: item.attachmentName?.takeIf { it.isNotBlank() }
+                                                Text(
+                                                    body ?: "Message unavailable",
+                                                    color = if (body == null) metaColor else bodyColor,
+                                                    fontSize = 15.sp,
+                                                    lineHeight = 20.sp,
+                                                    fontStyle = if (body == null) androidx.compose.ui.text.font.FontStyle.Italic else null,
+                                                )
+                                            }
+                                        }
+                                        if (metaLine.isNotEmpty()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                metaLine,
+                                                color = metaColor,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.align(Alignment.End),
+                                            )
+                                        }
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = actionTarget?.msgIdHex == item.msgIdHex,
+                                    onDismissRequest = { actionTarget = null },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ) {
+                                    if (hasAttachment) {
+                                        DropdownMenuItem(
+                                            text = { Text("Save to Vault") },
+                                            leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                             onClick = {
-                                                val options = listOf(1f, 1.25f, 1.5f, 2f)
-                                                val next = options[(options.indexOf(playbackSpeed) + 1) % options.size]
-                                                playbackSpeed = next
-                                                voicePlayer.setPlaybackSpeed(next)
+                                                actionTarget = null
+                                                saveScope = if (conversationKind == 1) VaultUiState.SCOPE_FAMILY else VaultUiState.SCOPE_PERSONAL
+                                                saveTarget = item
                                             },
                                         )
                                     }
-                                }
-                                if (!item.deleted && item.blobId != null && item.attachmentMime?.startsWith("image/") == true) {
-                                    Spacer(Modifier.height(4.dp))
-                                    SquareButton(
-                                        "View photo",
-                                        onClick = { onOpenImage(item.blobId) },
-                                        icon = Icons.Filled.Image,
+                                    if (hasAttachment && isImage) {
+                                        DropdownMenuItem(
+                                            text = { Text("Open photo") },
+                                            leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                            onClick = {
+                                                actionTarget = null
+                                                item.blobId?.let(onOpenImage)
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Delete for me") },
+                                        leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            actionTarget = null
+                                            deleteTarget = item to false
+                                        },
                                     )
-                                }
-                                if (item.isOutgoing && item.deliveryLabel.isNotEmpty()) {
-                                    Text(item.deliveryLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                    if (item.isOutgoing && !item.deleted) {
+                                        DropdownMenuItem(
+                                            text = { Text("Delete for everyone") },
+                                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = GraphiteColors.Danger, modifier = Modifier.size(18.dp)) },
+                                            onClick = {
+                                                actionTarget = null
+                                                deleteTarget = item to true
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1029,6 +1384,38 @@ fun ConversationScreen(
             }
         }
     }
+}
+
+@Composable
+private fun VaultScopeOption(title: String, subtitle: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(GraphiteRadii.field)
+            .clickable(onClick = onSelect)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onSelect,
+            colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = MaterialTheme.colorScheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        }
+    }
+}
+
+private fun formatMessageTimestamp(ms: Long): String {
+    if (ms <= 0L) return ""
+    val now = java.util.Calendar.getInstance()
+    val then = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+    val sameDay = now.get(java.util.Calendar.YEAR) == then.get(java.util.Calendar.YEAR) &&
+        now.get(java.util.Calendar.DAY_OF_YEAR) == then.get(java.util.Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm" else "MMM d, HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
 }
 
 @Composable
@@ -1043,28 +1430,34 @@ fun MainBottomTabs(
         Triple("family", "Family", Pair(Icons.Filled.Groups, Icons.Outlined.Groups)),
         Triple("security_center", "Security", Pair(Icons.Filled.VerifiedUser, Icons.Outlined.VerifiedUser)),
     )
-    NavigationBar(modifier = modifier.fillMaxWidth(), containerColor = MaterialTheme.colorScheme.surface) {
-        items.forEach { (route, label, icons) ->
-            val active = current == route
-            NavigationBarItem(
-                selected = active,
-                onClick = { onSelect(route) },
-                icon = {
-                    Icon(
-                        if (active) icons.first else icons.second,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
-                },
-                label = { Text(label, maxLines = 1) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
+    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+        ) {
+            items.forEach { (route, label, icons) ->
+                val active = current == route
+                NavigationBarItem(
+                    selected = active,
+                    onClick = { onSelect(route) },
+                    icon = {
+                        Icon(
+                            if (active) icons.first else icons.second,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    label = { Text(label, maxLines = 1, fontSize = 11.sp) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        indicatorColor = GraphiteColors.OutgoingBubble,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                )
+            }
         }
     }
 }

@@ -100,6 +100,38 @@ class VaultImportService(
             folderPath: String,
             writerDeviceId: ByteArray,
             createdAtMs: Long,
+        ): VaultManifestEntity = buildManifestForBlob(
+            blobId = imported.blobId,
+            filename = imported.filename,
+            mimeType = imported.mimeType,
+            plainSizeBytes = imported.plainSizeBytes,
+            cipherSizeBytes = imported.cipherSizeBytes,
+            cipherSha256 = imported.cipherSha256,
+            fileId = fileId,
+            scopeType = scopeType,
+            scopeOwnerMemberId = scopeOwnerMemberId,
+            folderPath = folderPath,
+            writerDeviceId = writerDeviceId,
+            createdAtMs = createdAtMs,
+        )
+
+        /**
+         * Builds a manifest for an existing immutable blob (FF-11 "Save chat attachment to Vault"):
+         * links the ciphertext by reference without re-encrypting or duplicating blob storage.
+         */
+        fun buildManifestForBlob(
+            blobId: String,
+            filename: String,
+            mimeType: String,
+            plainSizeBytes: Long,
+            cipherSizeBytes: Long,
+            cipherSha256: ByteArray,
+            fileId: ByteArray,
+            scopeType: Int,
+            scopeOwnerMemberId: ByteArray?,
+            folderPath: String,
+            writerDeviceId: ByteArray,
+            createdAtMs: Long,
         ): VaultManifestEntity {
             require(fileId.size == 16) { "fileId must be 16 bytes" }
             val fileVersionId = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -108,12 +140,12 @@ class VaultImportService(
                     .put(1, 1L)
                     .put(2, fileId)
                     .put(3, fileVersionId)
-                    .put(4, imported.blobId)
-                    .put(5, imported.filename)
-                    .put(6, imported.mimeType)
-                    .put(7, imported.plainSizeBytes)
-                    .put(8, imported.cipherSizeBytes)
-                    .put(9, imported.cipherSha256)
+                    .put(4, blobId)
+                    .put(5, filename)
+                    .put(6, mimeType)
+                    .put(7, plainSizeBytes)
+                    .put(8, cipherSizeBytes)
+                    .put(9, cipherSha256)
                     .put(10, scopeType.toLong())
                     .put(11, folderPath)
                     .put(12, writerDeviceId)
@@ -132,12 +164,12 @@ class VaultImportService(
                 scopeOwnerMemberId = scopeOwnerMemberId,
                 parentVersionHash = null,
                 folderPath = folderPath,
-                filename = imported.filename,
-                mimeType = imported.mimeType,
-                plainSizeBytes = imported.plainSizeBytes,
-                cipherSizeBytes = imported.cipherSizeBytes,
-                cipherSha256 = imported.cipherSha256.copyOf(),
-                blobId = imported.blobId,
+                filename = filename,
+                mimeType = mimeType,
+                plainSizeBytes = plainSizeBytes,
+                cipherSizeBytes = cipherSizeBytes,
+                cipherSha256 = cipherSha256.copyOf(),
+                blobId = blobId,
                 writerDeviceId = writerDeviceId.copyOf(),
                 createdAtMs = createdAtMs,
                 tombstone = 0,

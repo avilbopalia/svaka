@@ -48,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -90,7 +90,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun inviteFieldColors() = TextFieldDefaults.colors()
+private fun inviteFieldColors() = com.svaka.messenger.ui.components.svakaTextFieldColors()
 
 @Composable
 fun InviteCreateScreen(
@@ -147,6 +147,7 @@ fun InviteCreateScreen(
                     onValueChange = { memberHex = it.take(32) },
                     label = { Text("Member code from their profile") },
                     singleLine = true,
+                    shape = com.svaka.messenger.ui.theme.GraphiteRadii.field,
                     colors = inviteFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -196,7 +197,11 @@ fun InviteCreateScreen(
                 StatusChip("Ready to scan", StatusLevel.VERIFIED)
                 Spacer(Modifier.height(12.dp))
                 Box(
-                    modifier = Modifier.fillMaxWidth().background(Color.White).padding(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(com.svaka.messenger.ui.theme.GraphiteRadii.card)
+                        .background(Color.White)
+                        .padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     val qrText = state.qrContent ?: ""
@@ -339,7 +344,7 @@ fun InviteSasScreen(
             }
             Text("Check that both phones show the same words and numbers in the same order:", color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(12.dp))
-            FlatPanel(borderColor = MaterialTheme.colorScheme.outline) {
+            FlatPanel {
                 if (state.sasWords.isEmpty()) {
                     Text(
                         "Words appear once both phones finish connecting.",
@@ -618,6 +623,7 @@ fun InviteScanScreen(
                     value = manualText,
                     onValueChange = { manualText = it },
                     maxLines = 3,
+                    shape = com.svaka.messenger.ui.theme.GraphiteRadii.field,
                     colors = inviteFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -16,22 +16,42 @@ import kotlin.math.pow
 
 /** Exact `productmap.md` §8.9 `Graphite` color tokens (plus contrast-verified InteractiveBorder). */
 object GraphiteColors {
-    val Bg = Color(0xFF12141C)
-    val Surface = Color(0xFF1A1D29)
-    val SurfaceActive = Color(0xFF222638)
-    val Border = Color(0xFF3D4560)
-    val BorderSubtle = Color(0xFF25293A)
-    val TextPrimary = Color(0xFFDCE1F2)
-    val TextSecondary = Color(0xFF9AA3C0)
+    val Bg = Color(0xFF0B0C10)
+    val Surface = Color(0xFF13151C)
+    val SurfaceActive = Color(0xFF1C1F2A)
+    val Border = Color(0xFF2C3142)
+    val BorderSubtle = Color(0xFF1D202B)
+    val TextPrimary = Color(0xFFEEF0F6)
+    val TextSecondary = Color(0xFF8E96AC)
     val Accent = Color(0xFF7AA2F7)
     val Verified = Color(0xFF9ECE6A)
     val Warning = Color(0xFFE0AF68)
     val Danger = Color(0xFFF7768E)
 
     /** WCAG 1.4.11 ≥3:1 verified sole-interactive boundary color (ADR 0002). */
-    val InteractiveBorder = Color(0xFF626B8C)
+    val InteractiveBorder = Color(0xFF5F6884)
     val OledBg = Color(0xFF000000)
     val AmberAccent = Color(0xFFD8A657)
+
+    /** Outgoing chat bubble: deep accent tint with paired light foreground. */
+    val OutgoingBubble = Color(0xFF1E2C4D)
+    val OnOutgoingBubble = Color(0xFFE7EEFF)
+
+    /** Incoming chat bubble on the near-black canvas. */
+    val IncomingBubble = Color(0xFF1A1D27)
+}
+
+/** Shared corner radii so cards, buttons, fields and bubbles never drift apart. */
+object GraphiteRadii {
+    val card = RoundedCornerShape(14.dp)
+    val button = RoundedCornerShape(12.dp)
+    val field = RoundedCornerShape(12.dp)
+    val pill = RoundedCornerShape(24.dp)
+    val chip = RoundedCornerShape(8.dp)
+    val thumb = RoundedCornerShape(10.dp)
+    val sheet = RoundedCornerShape(20.dp)
+    val bubbleOutgoing = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp)
+    val bubbleIncoming = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
 }
 
 /** Pure WCAG relative-luminance contrast math (unit-tested in CI token test). */
@@ -54,9 +74,9 @@ object ContrastMath {
 }
 
 private val GraphiteShapes = Shapes(
-    small = RoundedCornerShape(2.dp),
-    medium = RoundedCornerShape(2.dp),
-    large = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
 )
 
 private val GraphiteTypography = Typography(
@@ -77,16 +97,26 @@ fun GraphiteTheme(
         background = if (oledBlack) GraphiteColors.OledBg else GraphiteColors.Bg,
         surface = GraphiteColors.Surface,
         surfaceVariant = GraphiteColors.SurfaceActive,
+        surfaceContainerLowest = if (oledBlack) GraphiteColors.OledBg else GraphiteColors.Bg,
+        surfaceContainerLow = GraphiteColors.Surface,
         surfaceContainer = GraphiteColors.Surface,
         surfaceContainerHigh = GraphiteColors.SurfaceActive,
+        surfaceContainerHighest = GraphiteColors.SurfaceActive,
         onBackground = GraphiteColors.TextPrimary,
         onSurface = GraphiteColors.TextPrimary,
         onSurfaceVariant = GraphiteColors.TextSecondary,
         primary = accent,
         onPrimary = GraphiteColors.Bg,
+        primaryContainer = GraphiteColors.OutgoingBubble,
+        onPrimaryContainer = GraphiteColors.OnOutgoingBubble,
+        secondaryContainer = GraphiteColors.SurfaceActive,
+        onSecondaryContainer = GraphiteColors.TextPrimary,
+        tertiaryContainer = GraphiteColors.SurfaceActive,
+        onTertiaryContainer = GraphiteColors.TextPrimary,
         outline = GraphiteColors.InteractiveBorder,
         outlineVariant = GraphiteColors.BorderSubtle,
         error = GraphiteColors.Danger,
+        onError = GraphiteColors.Bg,
     )
     MaterialTheme(
         colorScheme = scheme,

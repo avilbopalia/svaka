@@ -436,7 +436,7 @@ All NFRs apply to **release builds** (R8-minified, pinned dependencies, signed r
 
 #### NFR-UX — Usability, Accessibility & Localization Readiness
 
-- **NFR-UX-01** — Flat theme consistency. **Target:** All screens use `Graphite` tokens: flat surfaces, 0–2dp radius, 0dp elevation, hairlines, no blur/gradient. **Verify:** UI review + screenshot baseline tests
+- **NFR-UX-01** — Flat theme consistency. **Target:** All screens use `Graphite` tokens: near-black flat surfaces, shared `GraphiteRadii` corners (panels 14dp, fields/buttons 12dp, chips 8dp, chat bubbles 4–18dp), 0dp elevation, hairlines, no blur/gradient. **Verify:** UI review + screenshot baseline tests
 - **NFR-UX-02** — Touch target size. **Target:** 100% interactive controls ≥48×48dp touch bounds. **Verify:** Compose semantics bounds test on every screen
 - **NFR-UX-03** — Contrast. **Target:** Text ≥4.5:1 (large text ≥3:1); interactive icon/border-only indicators ≥3:1. **Verify:** Automated token contrast calculation in CI
 - **NFR-UX-04** — Font scaling. **Target:** Fully operable at 200% font scale with no clipped critical controls or overlapping SAS codes. **Verify:** Screenshot/UI tests at scale 1.0, 1.3, 2.0
@@ -2157,32 +2157,42 @@ Foreground service for active calls runs **inside `:calls` process** with typed 
 #### Theme tokens and component library
 
 Composable primitives defined once in `ui/theme` and `ui/components`:
-- `GraphiteColors` (Color tokens from Section 8.9 table below) and `GraphiteTheme { content }` wrapping `MaterialTheme(colorScheme = ..., shapes = Shapes(small = RoundedCornerShape(2.dp), medium = RoundedCornerShape(2.dp), large = RoundedCornerShape(2.dp)), typography = ...)`, setting all `surface*` elevation colors flat via `Surface(tonalElevation = 0.dp, shadowElevation = 0.dp)` defaults.
+- `GraphiteColors` (Color tokens from Section 8.9 table below), `GraphiteRadii` (`card` 14dp, `button`/`field` 12dp, `pill` 24dp, `chip` 8dp, `thumb` 10dp, `sheet` 20dp, directional chat `bubbleOutgoing`/`bubbleIncoming`) and `GraphiteTheme { content }` wrapping `MaterialTheme(colorScheme = ..., shapes = Shapes(8/12/16dp), typography = ...)`, mapping `surfaceContainer*`, `primaryContainer`/`onPrimaryContainer` (outgoing bubble), and `secondaryContainer` explicitly so Material components inherit the dark palette; `Surface(tonalElevation = 0.dp, shadowElevation = 0.dp)` defaults stay flat.
 - Reusable primitives:
-  - `FlatPanel(modifier, borderColor = GraphiteColors.Border, contentPadding = 12.dp, content)` → `Box` with `.background(Surface).border(1.dp, borderColor)` and zero elevation.
-  - `HairlineRow(modifier, onClick?, verticalPadding = 14.dp, content)` → `Row` with `heightIn(min = 56.dp)` + bottom `HorizontalDivider(1.dp, BorderSubtle)` and touch bounds ensured ≥48dp.
-  - `SquareButton(text, onClick, style: Accent|Plain|Destructive, enabled = true)` → `OutlinedButton` with `shape = RoundedCornerShape(2.dp)`, `minHeight = 48.dp`, border `1.dp`, transparent/surface background, monospace or sans medium label (uppercase sparingly for status tags, not long text).
-  - `StatusChip(label: String, level: StatusLevel)` → compact monospace 12sp label inside 1dp border with text label included (never color dot alone).
-  - `MonospaceText(text, style)` → 12sp monospace for hashes/timestamps/status codes.
+  - `FlatPanel(modifier, borderColor = outlineVariant, contentPadding = 14.dp, backgroundColor = surface, content)` → `Column` with `.background(Surface, GraphiteRadii.card).border(1.dp, borderColor, GraphiteRadii.card)` and zero elevation.
+  - `HairlineRow(modifier, onClick?, verticalPadding = 12.dp, dividerStart = 16.dp, content)` → `Row` with `heightIn(min = 56.dp)` + bottom `HorizontalDivider(1.dp, outlineVariant)`; divider inset aligns with text (`dividerStart`) and touch bounds stay ≥48dp.
+  - `GraphiteIconButton(icon, contentDescription, onClick, tint, iconSize)` → 48dp icon button for top-bar/inline actions.
+  - `SquareButton(text, onClick, style: Accent|Plain|Destructive, enabled = true, icon)` → `OutlinedButton` with `shape = GraphiteRadii.button` (12dp), `minHeight = 48.dp`, border `1.dp`, transparent/surface background, sans medium 14sp label.
+  - `StatusChip(label: String, level: StatusLevel)` → compact 12sp label inside `GraphiteRadii.chip` (8dp) with 1dp text-colored border (never color dot alone).
+  - `MonospaceText(text, style)` → 13sp monospace for hashes/timestamps/status codes.
+  - `svakaTextFieldColors()` → shared tonal input colors (`surface` container, primary cursor/focus indicator, transparent resting indicator) used by every `OutlinedTextField` across screens.
 
-**Theme color values:**
+**Theme color values (2027-01-02 visual pass toward the quiet bitchat-like reference):**
 
 | Token | Hex | Usage |
 |---|---|---|
-| `Bg` | `#12141C` | Screen background (`#000000` OLED option in personal settings) |
-| `Surface` | `#1A1D29` | Input fields, own-message panels, elevated-only-by-color panels |
-| `SurfaceActive` | `#222638` | Selected row background |
-| `Border` | `#3D4560` | 1dp component borders (bumped from `#343A52` where used as sole interactive boundary to reach ≥3:1 non-text contrast on `#12141C` — verify ratio in CI token test) |
-| `BorderSubtle` | `#25293A` | Decorative hairline separators (non-interactive) |
-| `TextPrimary` | `#DCE1F2` | Primary text |
-| `TextSecondary` | `#9AA3C0` | Secondary text |
+| `Bg` | `#0B0C10` | Screen background (`#000000` OLED option in personal settings) |
+| `Surface` | `#13151C` | Input fields, cards, navigation surfaces |
+| `SurfaceActive` | `#1C1F2A` | Selected rows, menu/dialog containers (`surfaceContainerHigh`) |
+| `Border` | `#2C3142` | 1dp component borders (separate `InteractiveBorder #5F6884` for interactive boundaries to reach ≥3:1 non-text contrast on `#0B0C10` — verified in CI token test) |
+| `BorderSubtle` | `#1D202B` | Decorative hairline separators (non-interactive) |
+| `TextPrimary` | `#EEF0F6` | Primary text |
+| `TextSecondary` | `#8E96AC` | Secondary text, timestamps, captions |
 | `Accent` | `#7AA2F7` | Default accent (alternative `#D8A657` in personal theme preference) |
 | `Verified` | `#9ECE6A` | Verified state text/icon |
 | `Warning` | `#E0AF68` | Pending/warning state text/icon |
 | `Danger` | `#F7768E` | Destructive action border/text |
-| Corner radii | `0.dp` top bars/tabs/list rows, `2.dp` buttons/inputs/panels | All surfaces `0.dp` elevation |
+| `OutgoingBubble` | `#1E2C4D` | Outgoing chat bubble fill (paired `OnOutgoingBubble #E7EEFF`) |
+| `IncomingBubble` | `#1A1D27` | Incoming chat bubble fill on the near-black canvas |
+| Corner radii | `GraphiteRadii` (8–24dp) | Zero elevation everywhere; hairline borders |
 | Spacing scale | `4, 8, 12, 16, 24.dp` | Base grid |
-| Typography | System sans default for content; `FontFamily.Monospace` for metadata/timers/fingerprints | 16sp body, 14sp secondary, ≥12sp mono |
+| Typography | System sans default for content; `FontFamily.Monospace` for metadata/timers/fingerprints | 20sp title, 15sp chat body, 13–14sp secondary, 10–12sp metadata |
+
+**UI interaction notes (2027-01-02):**
+- Chats: compact top-bar `PersonAdd` Invite icon (no large FAB), shared field-radius search box, 44dp initial avatars, 15sp titles / 13sp subtitles, inset hairlines.
+- Conversation bubbles: max 320dp width, incoming sender label 11sp inside bubble, 15sp/20sp body, bottom-right meta line `delivery · HH:mm` (older dates `MMM d, HH:mm`) at 10sp. Tap or long-press opens the actions menu: `Save to Vault` + `Open photo` (attachments), `Delete for me`, `Delete for everyone` (outgoing, non-deleted) with confirmation dialogs. Voice notes render an inline play/pause button, mm:ss duration and speed chip; attachment rows show icon + filename + MIME; undecodable legacy rows show an italic `Attachment/Voice note/Message unavailable` fallback instead of an empty bubble.
+- Save to Vault dialog offers `Personal Vault` (default for private chats) or `Family Vault` (default for Family chats); choosing Family for a private source shows the audience-expansion warning and relabels confirm to `Share with family` (biometric required before dispatch).
+- Vault: segmented Family/Personal switch, rounded 44dp thumbnails, row actions are icon-only `Visibility` (images) and `Delete` buttons; delete opens `Delete file?` confirmation and tombstones the manifest (30-day purge). `Import file` remains the single primary action.
 
 #### Navigation routes (`NavHost` typed routes)
 
@@ -2924,7 +2934,8 @@ real-push, soak, or external-audit gates (§15.1) complete.
 ### Local verification (2027-01-02)
 
 - **Gates green:** `ktlintCheck`, `ktlintTestSourceSetCheck`, `detekt` (maxIssues 0), `lintDebug`,
-  `testDebugUnitTest` — 20 test classes / 45 tests, 0 failures. `forkEvery = 1` isolates
+  `testDebugUnitTest` — 20 test classes / 48 tests, 0 failures (baseline 45 + 3 regression tests
+  added in the 2027-01-02 UX feedback round). `forkEvery = 1` isolates
   Robolectric+Compose static idling state per test class. Rust: `cargo fmt --check`,
   `cargo clippy -- -D warnings`, `cargo test --workspace` green.
 - **Build:** `:app:assembleDebug` succeeds; debug-only `FLAG_SECURE` off and software
@@ -2949,6 +2960,64 @@ real-push, soak, or external-audit gates (§15.1) complete.
 - Offline help rewritten in plain language and rendered with headings/bullets; bundled in debug,
   QA and release variants (previously release-only).
 - Deprecated `material-icons` replaced with auto-mirrored variants.
+
+### UX feedback round 2 (2027-01-02, Graphite polish + defect fixes)
+
+User-reported defects fixed (all covered by the local gates above and emulator walkthrough):
+
+1. **Vault delete:** `VaultScreen` rows now end in two minimal 48dp icon actions (`Visibility` for
+   images, `Delete` for all items). Delete opens `Delete file?` and calls
+   `VaultViewModel.moveToTrash` → `VaultDao.tombstoneManifest(versionId, now + 30 days)`; the list
+   refreshes and shows `Moved to Trash (purges after 30 days)`. Verified on emulator (row removed,
+   empty state shown) and in `vaultScreenDeleteIconMovesFileToTrash`.
+2. **Chat delete:** tapping or long-pressing any bubble opens a menu with `Delete for me` and
+   (outgoing, non-deleted) `Delete for everyone`; each opens a plain-language confirmation dialog
+   wired to `ConversationUiAction.DeleteForMe/DeleteForEveryone` → `liveSession.deleteForMe` /
+   `deleteForEveryone`. Attachment bubbles also expose `Open photo` and `Save to Vault`.
+3. **Chat attachments in Vault (FF-11):** `AppServices.saveChatAttachmentToVault` resolves the
+   attachment meta payload + existing blob + sealed DEK, builds a vault manifest via
+   `VaultImportService.buildManifestForBlob`, inserts it with a `blob_references` link
+   (`OWNER_VAULT_MANIFEST`, no blob re-encryption or duplicate), and distributes manifest +
+   `VAULT_FILE_KEY` on the Family group or Self-Sync group. The dialog defaults to Personal Vault
+   in private chats / Family Vault in Family chats; widening a private attachment to Family Vault
+   shows the audience-expansion warning, relabels confirm to `Share with family`, and requires
+   biometric confirmation before dispatch. Verified on emulator (`Saved s.png to Personal Vault`,
+   file visible under Personal, then deleted via the new Vault delete action).
+4. **Vault row action:** the large `View` text button is gone; view/delete are icon-only per
+   Graphite.
+5. **Double messages on attach:** `MlsMessageCoordinator.VISIBLE_KINDS` no longer contains
+   `FILE_KEY`; outgoing `FILE_KEY` envelopes still go to the outbox but do not insert a message
+   row, incoming `FILE_KEY` rows are never inserted, and legacy kind-3 rows are filtered by
+   `MessagingDao.messagesPageVisible` (history backfill also skips/ignores them). Incoming
+   `FILE_KEY` DEKs are now sealed to the local Vault Envelope public key in RAM before the MLS SQL
+   transaction opens (Algorithm F ordering) and persisted atomically with a `blob_references`
+   link; `AttachmentImportService` moves the provisional import reference onto the visible
+   `FILE_META`/`VOICE_NOTE_META` message id, and `LiveMlsSessionManager.deleteForMe` cleans legacy
+   hidden key rows and message-attachment references for the blob. Regression test:
+   `conversationPagingHidesControlOnlyFileKeyRowsAndCarriesTimestamp`.
+6. **Bubble timestamps + density:** `UiMessageRow.timestampMs` comes from
+   `MessageEntity.localReceivedAtMs`; bubbles are compact (12dp horizontal / 7dp vertical padding,
+   2dp list spacing, 320dp max width, directional 4–18dp corners, near-black incoming bubble and
+   deep-blue outgoing bubble), show sender (incoming only) and a bottom-right meta line
+   `Delivered · HH:mm` (older dates add `MMM d`). Voice notes use an inline play/pause circle +
+   mm:ss + speed chip; attachment bubbles show icon, filename and MIME; undecodable legacy rows
+   show an italic unavailable fallback rather than an empty bubble.
+7. **Chats Invite affordance:** the oversized `ExtendedFloatingActionButton` was removed; Invite is
+   a 48dp `PersonAdd` top-bar icon next to the overflow menu, and the 88dp list bottom spacer was
+   removed. Search box uses the shared 12dp field radius.
+8. **Design audit across screens:** colour tokens moved to near-black surfaces (`Bg #0B0C10`,
+   `Surface #13151C`, `SurfaceActive #1C1F2A`) with explicit `primaryContainer`, `surfaceContainer*`
+   and `secondaryContainer` mappings so Material components inherit the dark palette; shared
+   `GraphiteRadii` tokens replace ad-hoc corner radii; `FlatPanel` (14dp), `SquareButton` (12dp)
+   and `StatusChip` (8dp) updated; all `OutlinedTextField`s use `svakaTextFieldColors()` and the
+   12dp field radius; contrast-flagged `FlatPanel` outlines were switched to the subtle variant;
+   dialogs/menus use `surfaceContainerHigh`; `MainBottomTabs` got a top hairline and single inset
+   handling (Family/Security no longer wrap it in a second navigation-bar inset); onboarding/unlock
+   hero badges and lock-state badges were reduced and softened; Call active-call controls split
+   into two rows with Hang up beside Reconnect; invite QR sits in a rounded card; vault locked card,
+   empty states and spacing tightened. Emulator screenshots captured for Chats, Conversation
+   (bubbles, attachment menu, Save-to-Vault dialog, saved notice), Vault (Family/Personal, delete
+   dialog, empty state after delete); no `FATAL EXCEPTION` in logcat.
 
 ### Device-verified fixes
 
@@ -2980,7 +3049,7 @@ real-push, soak, or external-audit gates (§15.1) complete.
 | W5 — Transports/relays/push/offline sync | Code-complete (LAN TLS 1.3 pinning + mutual auth, NSD discovery, UnifiedPush/ntfy intake and ring, sequence reconciliation, `.svsync` bundles); real ntfy delivery and carrier NAT external. |
 | W6 — Networked vault/backups/media | Code-complete (`.svblob` store, two-phase GC, vault manifest sync/conflicts, DEK re-seal on restore, `.svbackup`/`.svsync`, `memfd` PDF, thumbnails, voice playback). |
 | W7 — Calls | Code-complete (Telecom service, MLS call signalling, WebRTC engine/AIDL stubs, audio route, hold, camera, ICE restart, stats, mesh calls, push ring); real-call/NAT matrix external. |
-| W8 — Graphite UI | Restyled to Material 3 patterns with icons and plain copy; emulator walkthrough passed. TalkBack/accessibility sweep remains a recommended follow-up (no checkbox item). |
+| W8 — Graphite UI | Polished in the 2027-01-02 UX feedback round (near-black Graphite tokens/radii, compact timestamped bubbles with action menu, icon-only Vault actions, top-bar Invite); emulator walkthrough passed. TalkBack/accessibility sweep remains a recommended follow-up (no checkbox item). |
 | W9 — System verification | Host unit/property/policy-coverage suites pass; physical-device matrix, fuzz campaigns, performance/battery/thermal tuning, and 14-day soak external. |
 | W10 — Audit & release cut | Signed releases v1.0.0–v1.0.3 published; SBOM/license/MPL gates pass; independent external audit external. |
 
