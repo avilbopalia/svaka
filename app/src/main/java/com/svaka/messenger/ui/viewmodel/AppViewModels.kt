@@ -385,7 +385,11 @@ class InviteViewModel(
     }
 
     fun onBridgeSasWords(words: List<String>) {
-        if (words.size == SasDerivation.WORD_COUNT) setSasWords(words)
+        if (words.size == SasDerivation.WORD_COUNT) {
+            setSasWords(words)
+        } else if (words.isEmpty()) {
+            _uiState.update { it.copy(sasWords = emptyList(), sasDisplay = "", sasConfirmed = false) }
+        }
     }
 
     fun onBridgeCompletion(outcome: SasCompletionOutcome) {

@@ -100,8 +100,9 @@ fun InviteCreateScreen(
     onBack: () -> Unit,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
-    DisposableEffect(Unit) {
-        onDispose { /* leaving screen without consuming handled by cancel button / timer */ }
+    androidx.activity.compose.BackHandler(enabled = state.inviteReady) {
+        vm.cancelAndBurn()
+        onBack()
     }
 
     Scaffold(

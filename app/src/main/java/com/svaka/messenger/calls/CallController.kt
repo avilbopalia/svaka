@@ -324,6 +324,7 @@ class CallController(
                 if (pushRungSessions.remove(peerKey(descriptor.callSessionId)) == null) {
                     onIncomingRing(descriptor.callSessionId, senderDeviceId, descriptor.mode.isVideo)
                 }
+                scheduleRingTimeout(descriptor.callSessionId)
             }
 
             AppEnvelopeKind.CALL_SIGNAL -> {
@@ -461,7 +462,27 @@ class CallController(
         teardown()
     }
 
-    /** Closes the active `:calls` engine peers/session before teardown clears state. */
+    /** Schedules the 45 s ring timeout so an admitted but unanswered call cannot pin the controller. */
+    private fun scheduleRingTimeout(callSessionId: ByteArray) {
+        Thread {
+            try {
+                Thread.sleep(45_000L)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            synchronized(this@CallController) {
+                val session = _machine.value.session ?: return@synchronized
+                if (!session.callSessionId.contentEquals(callSessionId)) return@synchronized
+                if (_machine.value.state != CallState.INCOMING_OFFER_RECEIVED) return@synchronized
+                apply(CallEvent.RingTimeout45s)
+                if (!_machine.value.state.isActiveUi) teardown()
+            }
+        }.apply {
+            isDaemon = true
+            name = "svaka-ring-timeout"
+        }.start()
+    }
+
     private fun closeActiveEngineSession() {
         val session = _machine.value.session ?: return
         val engine = engineProvider() ?: return
