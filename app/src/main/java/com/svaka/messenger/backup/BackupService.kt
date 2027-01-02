@@ -51,7 +51,7 @@ class BackupService(
         val dao = database.vaultDao()
         val records = ArrayList<BackupRecordSource>()
 
-        for (manifest in dao.allManifests()) {
+        for (manifest in dao.allManifests().filter { it.tombstone == 0 }) {
             val payload = manifest.manifestCbor.copyOf()
             val type = if (manifest.scopeType == 2) {
                 BackupRecordType.PERSONAL_VAULT_MANIFEST
