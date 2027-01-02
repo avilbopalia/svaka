@@ -158,10 +158,12 @@ class AppServices(
     private val recoveryKitImporter: suspend (ByteArray, ByteArray) -> Result<String> = { _, _ ->
         Result.failure(IllegalStateException("Recovery Kit import is not configured"))
     },
-    /** FF-11: link an existing chat attachment blob into the Vault (blobId, scopeType) → filename. */
-    private val chatAttachmentSaver: suspend (String, Int) -> Result<String> = { _, _ ->
+    /** FF-11: link an existing chat attachment blob into the Vault (blobId, scopeType, overwrite) → filename. */
+    private val chatAttachmentSaver: suspend (String, Int, Boolean) -> Result<String> = { _, _, _ ->
         Result.failure(IllegalStateException("Save to Vault is not configured"))
     },
+    /** Returns the active Vault scopes (1 Family, 2 Personal) already holding this attachment blob. */
+    private val chatAttachmentVaultLookup: suspend (String) -> List<Int> = { emptyList() },
 ) {
     val enrollmentBridge: EnrollmentSessionBridge = EnrollmentSessionBridge()
     val fdRegistry: VaultFdRegistry = VaultFdRegistry()
@@ -285,6 +287,10 @@ class AppServices(
                     else -> "Chat"
                 }
             },
+            kindLoader = { mlsDao.conversation(cid)?.kind },
+            savedVaultScopeForBlob = { blobId ->
+                runCatching { db.vaultDao().activeManifestScopeForBlob(blobId) }.getOrNull()
+            },
         )
     }
 
@@ -352,8 +358,11 @@ class AppServices(
     }
 
     /** Saves a chat attachment into Family or Personal Vault by linking its existing blob (FF-11). */
-    suspend fun saveChatAttachmentToVault(blobId: String, scopeType: Int): Result<String> =
-        chatAttachmentSaver(blobId, scopeType)
+    suspend fun saveChatAttachmentToVault(blobId: String, scopeType: Int, overwrite: Boolean = false): Result<String> =
+        chatAttachmentSaver(blobId, scopeType, overwrite)
+
+    /** Active Vault scopes already containing this attachment (matched by blob id / ciphertext checksum). */
+    suspend fun vaultScopesForAttachment(blobId: String): List<Int> = chatAttachmentVaultLookup(blobId)
 
     /**
      * SAF single-file vault export: decrypts the blob stream to a user-picked destination.
@@ -1645,15 +1654,27 @@ class AppServices(
                         }
                     }
                 },
-                chatAttachmentSaver = saveAtt@{ blobId, scopeType ->
+                chatAttachmentVaultLookup = lookupAtt@{ blobId ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val db = ensureDbOpen()
+                            val vdao = db.vaultDao()
+                            val blob = vdao.blob(blobId) ?: return@runCatching emptyList<Int>()
+                            vdao.activeManifestsMatchingFile(blobId, blob.cipherSha256)
+                                .map { it.scopeType }
+                                .distinct()
+                        }.getOrDefault(emptyList())
+                    }
+                },
+                chatAttachmentSaver = saveAtt@{ blobId, scopeType, overwrite ->
                     withContext(Dispatchers.IO) {
                         runCatching {
                             if (lc.state.value != AppLockState.FULLY_UNLOCKED) {
                                 throw IllegalStateException("Vault locked — unlock with biometrics to save to Vault")
                             }
-                            if (scopeType != com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY &&
-                                scopeType != com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
-                            ) {
+                            val scopeFamily = com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY
+                            val scopePersonal = com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
+                            if (scopeType != scopeFamily && scopeType != scopePersonal) {
                                 throw IllegalArgumentException("Unknown vault scope")
                             }
                             val db = ensureDbOpen()
@@ -1661,8 +1682,17 @@ class AppServices(
                             val blob = vdao.blob(blobId) ?: throw IllegalStateException("Attachment data is not on this phone")
                             val sealed = vdao.sealedDek(blobId) ?: throw IllegalStateException("Attachment key is not available on this phone")
                             val meta = findAttachmentMeta(db, blobId) ?: throw IllegalStateException("Attachment details not found")
+                            // Same-file detection: matching blob id or ciphertext checksum (cipher_sha256)
+                            // in the target scope. Refuse silent duplicates; overwrite replaces in place.
+                            val existing = vdao.activeManifestsMatchingFile(blobId, blob.cipherSha256)
+                                .filter { it.scopeType == scopeType }
+                            if (existing.isNotEmpty() && !overwrite) {
+                                val scopeName = if (scopeType == scopeFamily) "Family" else "Personal"
+                                throw IllegalStateException("Same file checksum is already in $scopeName Vault — confirm overwrite")
+                            }
+                            val previous = existing.maxByOrNull { it.createdAtMs }
                             val nowMs = System.currentTimeMillis()
-                            val fileId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                            val fileId = previous?.fileId ?: ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
                             val manifest = com.svaka.messenger.vault.media.VaultImportService.buildManifestForBlob(
                                 blobId = blobId,
                                 filename = meta.filename.take(com.svaka.messenger.vault.media.VaultImportService.MAX_FILENAME),
@@ -1672,19 +1702,23 @@ class AppServices(
                                 cipherSha256 = blob.cipherSha256,
                                 fileId = fileId,
                                 scopeType = scopeType,
-                                scopeOwnerMemberId = if (
-                                    scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_PERSONAL
-                                ) {
-                                    services.localMemberId()
-                                } else {
-                                    null
-                                },
+                                scopeOwnerMemberId = if (scopeType == scopePersonal) services.localMemberId() else null,
                                 folderPath = "/",
                                 writerDeviceId = resolveLocalDeviceIdOnIo(),
                                 createdAtMs = nowMs,
+                                parentVersionHash = previous?.manifestHash,
                             )
                             db.runInTransaction {
                                 val dao = db.vaultDao()
+                                // Overwrite: replace existing entry(ies) for the same file with one fresh manifest.
+                                for (old in existing) {
+                                    dao.deleteBlobReference(
+                                        com.svaka.messenger.vault.crypto.SealedDekIntake.OWNER_VAULT_MANIFEST,
+                                        old.fileId,
+                                        old.blobId,
+                                    )
+                                    dao.deleteManifest(old.fileVersionId)
+                                }
                                 dao.insertManifestIfAbsent(manifest)
                                 dao.insertBlobReferenceIfAbsent(
                                     com.svaka.messenger.data.db.BlobReferenceEntity(
@@ -1698,7 +1732,7 @@ class AppServices(
                             // Distribute manifest + sealed DEK on the scope's MLS group
                             // (Family -> FAMILY group; Personal -> SELF_SYNC group).
                             runCatching {
-                                val target = if (scopeType == com.svaka.messenger.vault.media.VaultImportService.SCOPE_FAMILY) {
+                                val target = if (scopeType == scopeFamily) {
                                     val cid = liveSession.ensureFamilyConversation()
                                     liveSession.ensureGroupForConversation(cid) to cid
                                 } else {

@@ -403,13 +403,14 @@ class StateRestorationAndScreensTest {
                 deliveryState = 4,
             ),
         )
-        val source = RoomConversationPagingSource(dao, convId, { "Alice" })
+        val source = RoomConversationPagingSource(dao, convId, { "Alice" }, savedVaultScopeForBlob = { if (it == blobId) 2 else null })
         val page = source.load(PagingSource.LoadParams.Refresh(null, 20, false)) as PagingSource.LoadResult.Page
         assertEquals(listOf(2, 1), page.data.map { it.kind })
         val metaRow = page.data.first { it.kind == 2 }
         assertEquals(blobId, metaRow.blobId)
         assertEquals("notes.pdf", metaRow.attachmentName)
         assertEquals(2_000L, metaRow.timestampMs)
+        assertEquals(2, metaRow.savedVaultScope)
         assertFalse(page.data.any { it.text == "Attachment" })
         db.close()
     }
@@ -499,6 +500,7 @@ class StateRestorationAndScreensTest {
                 kind = AppEnvelopeKind.TEXT.wire,
                 textBody = "Hello family",
                 deliveryState = 4,
+                isOutgoing = 1,
             ),
         )
         dao.insertMessageIfAbsent(
@@ -544,6 +546,8 @@ class StateRestorationAndScreensTest {
         )
         val savedBlob = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val savedScope = java.util.concurrent.atomic.AtomicInteger(-1)
+        val savedOverwrite = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        var lookupCopies = emptyList<Int>()
         val expectedTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(nowMs))
         composeRule.setContent {
             GraphiteTheme {
@@ -552,9 +556,11 @@ class StateRestorationAndScreensTest {
                     onBack = {},
                     onGroupInfo = {},
                     conversationKind = 2,
-                    onSaveToVault = { blob, scope, done ->
+                    onLookupVaultCopies = { lookupCopies },
+                    onSaveToVault = { blob, scope, overwrite, done ->
                         savedBlob.set(blob)
                         savedScope.set(scope)
+                        savedOverwrite.set(overwrite)
                         done(Result.success("notes.pdf"))
                     },
                 )
@@ -584,20 +590,154 @@ class StateRestorationAndScreensTest {
         composeRule.waitUntil(timeoutMillis = 5_000L) { savedBlob.get() != null }
         assertEquals(blobId, savedBlob.get())
         assertEquals(VaultUiState.SCOPE_FAMILY, savedScope.get())
+        assertEquals(false, savedOverwrite.get())
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Saved notes.pdf to Family Vault").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Tap a message bubble to open its action menu, then delete for me with confirmation.
+        // Same file already in Personal Vault (checksum lookup) -> alert + Overwrite instead of a new copy.
+        lookupCopies = listOf(VaultUiState.SCOPE_PERSONAL)
+        composeRule.onNodeWithText("notes.pdf").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Save to Vault").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Same file already in Vault").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("matching checksum", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Overwrite").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithText("Overwrote notes.pdf in Personal Vault").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(blobId, savedBlob.get())
+        assertEquals(VaultUiState.SCOPE_PERSONAL, savedScope.get())
+        assertEquals(true, savedOverwrite.get())
+
+        // Delete now starts a 60 s undo countdown inside the bubble; Undo cancels without deleting.
         composeRule.onNodeWithText("Hello family").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Delete for me").assertIsDisplayed()
         composeRule.onNodeWithText("Delete for me").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Delete for me?").assertIsDisplayed()
-        composeRule.onNodeWithText("Delete").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) { deletedForMe.get() != null }
-        assertEquals(textId.joinToString("") { "%02x".format(it.toInt() and 0xff) }, deletedForMe.get())
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Deleting in ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+        assertEquals(null, deletedForMe.get())
+        composeRule.onNodeWithText("Undo").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Deleting in ", substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(null, deletedForMe.get())
+
+        // Delete for everyone also shows the countdown and can be undone.
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Hello family").performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Delete for everyone").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Delete for everyone").performClick()
+        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Deleting for everyone in ", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(null, deletedForEveryone.get())
+        composeRule.onNodeWithText("Undo").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Deleting for everyone in ", substring = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(null, deletedForEveryone.get())
+        db.close()
+    }
+
+    @Test
+    fun conversationBubbleShowsSavedToVaultMarkerAndClearsAfterVaultDelete() {
+        val app = RuntimeEnvironment.getApplication()
+        val db = TestHelpers.createInMemoryDb(app)
+        val convId = TestHelpers.deterministicBytes(16, 0x22)
+        db.mlsDao().insertConversation(
+            ConversationEntity(convId, ConversationType.FAMILY.wire, familyGroup = 1, groupDescriptor = byteArrayOf(1)),
+        )
+        val blobId = "12345678-1234-1234-1234-123456789abc"
+        val metaPayload = FileMetaPayload(blobId, "notes.pdf", "application/pdf", 100L, 200L, ByteArray(32) { 4 }).encode()
+        val versionId = TestHelpers.deterministicBytes(16, 0x77)
+        db.messagingDao().insertMessageIfAbsent(
+            MessageEntity(
+                msgId = TestHelpers.deterministicBytes(16, 0x02),
+                conversationId = convId,
+                senderDeviceId = TestHelpers.deterministicBytes(32, 0x10),
+                senderMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                lamport = 2L,
+                localReceivedAtMs = System.currentTimeMillis(),
+                kind = AppEnvelopeKind.FILE_META.wire,
+                payloadCbor = metaPayload,
+                deliveryState = 4,
+            ),
+        )
+        db.vaultDao().insertManifestIfAbsent(
+            VaultManifestEntity(
+                fileVersionId = versionId,
+                fileId = TestHelpers.deterministicBytes(16, 0x44),
+                scopeType = VaultUiState.SCOPE_PERSONAL,
+                scopeOwnerMemberId = TestHelpers.deterministicBytes(16, 0x11),
+                folderPath = "/",
+                filename = "notes.pdf",
+                mimeType = "application/pdf",
+                plainSizeBytes = 100L,
+                cipherSizeBytes = 200L,
+                cipherSha256 = ByteArray(32) { 4 },
+                blobId = blobId,
+                writerDeviceId = TestHelpers.deterministicBytes(32, 0x55),
+                createdAtMs = 100L,
+                manifestCbor = byteArrayOf(0x01),
+                manifestHash = ByteArray(32) { 2 },
+            ),
+        )
+        val backend = object : ConversationBackend {
+            override suspend fun sendText(conversationId: ByteArray, text: String) = Result.success(Unit)
+
+            override suspend fun syncNow(conversationId: ByteArray) = Result.success(Unit)
+
+            override suspend fun deleteForMe(conversationId: ByteArray, msgIdHex: String) = Result.success(Unit)
+
+            override suspend fun deleteForEveryone(conversationId: ByteArray, msgIdHex: String) = Result.success(Unit)
+
+            override suspend fun setReadReceipts(conversationId: ByteArray, enabled: Boolean) = Result.success(Unit)
+
+            override suspend fun acknowledgeSafety(conversationId: ByteArray) = Result.success(Unit)
+        }
+        val vm = ConversationViewModel(
+            conversationId = convId,
+            conversationTitle = "Family chat",
+            messagingDao = db.messagingDao(),
+            backend = backend,
+            invalidationTracker = db.invalidationTracker,
+            savedVaultScopeForBlob = { id -> db.vaultDao().activeManifestScopeForBlob(id) },
+            senderLabel = { "Alice" },
+        )
+        composeRule.setContent {
+            GraphiteTheme {
+                ConversationScreen(
+                    vm = vm,
+                    onBack = {},
+                    onGroupInfo = {},
+                    conversationKind = 1,
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.onAllNodesWithText("Saved to Personal Vault").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Checksum (cipher_sha256) match detects the same file even under another blob id.
+        assertEquals(
+            1,
+            db.vaultDao().activeManifestsMatchingFile("99999999-9999-9999-9999-999999999999", ByteArray(32) { 4 }).size,
+        )
+        // Deleting the vault file tombstones the manifest; the chat marker must clear.
+        db.vaultDao().tombstoneManifest(versionId, System.currentTimeMillis() + 86_400_000L)
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule.onAllNodesWithText("Saved to Personal Vault").fetchSemanticsNodes().isEmpty()
+        }
         db.close()
     }
 }

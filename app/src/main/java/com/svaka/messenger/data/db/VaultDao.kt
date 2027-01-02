@@ -93,6 +93,17 @@ interface VaultDao {
     @Query("SELECT * FROM vault_manifests WHERE scope_type = :scopeType AND tombstone = 0 AND (:owner IS NULL OR scope_owner_member_id = :owner) ORDER BY folder_path, filename, created_at_ms DESC")
     fun activeManifests(scopeType: Int, owner: ByteArray?): List<VaultManifestEntity>
 
+    /** Active Vault scope holding [blobId] (null when the attachment is not saved in Vault). */
+    @Query("SELECT scope_type FROM vault_manifests WHERE blob_id = :blobId AND tombstone = 0 ORDER BY created_at_ms DESC LIMIT 1")
+    fun activeManifestScopeForBlob(blobId: String): Int?
+
+    /**
+     * Active manifests matching the same attachment blob id or the same ciphertext checksum
+     * (cipher_sha256) — used to detect duplicate saves before creating a new Vault entry.
+     */
+    @Query("SELECT * FROM vault_manifests WHERE tombstone = 0 AND (blob_id = :blobId OR cipher_sha256 = :cipherSha256) ORDER BY created_at_ms DESC")
+    fun activeManifestsMatchingFile(blobId: String, cipherSha256: ByteArray): List<VaultManifestEntity>
+
     @Query("SELECT * FROM vault_manifests WHERE file_id = :fileId ORDER BY created_at_ms DESC")
     fun manifestVersions(fileId: ByteArray): List<VaultManifestEntity>
 

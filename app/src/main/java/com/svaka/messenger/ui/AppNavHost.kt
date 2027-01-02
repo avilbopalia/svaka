@@ -217,6 +217,8 @@ fun AppNavHost(
                 val convScope = rememberCoroutineScope()
                 var importError by remember(hex) { mutableStateOf<String?>(null) }
                 val convKind = remember(hex, lockState) { services.conversationKindHex(hex) }
+                val convUi by convVm.uiState.collectAsStateWithLifecycle()
+                val resolvedConvKind = convKind ?: convUi.conversationKind
                 ConversationScreen(
                     vm = convVm,
                     onBack = { navController.popBackStack() },
@@ -259,13 +261,14 @@ fun AppNavHost(
                     mediaRegistry = services.mediaDataSourceRegistry,
                     onOpenImage = { blobId -> navController.navigate(NavRoutes.viewer(blobId)) },
                     importErrorMessage = importError,
-                    conversationKind = convKind,
-                    onSaveToVault = { blobId, scopeType, done ->
-                        val expandingScope = convKind != 1 &&
+                    conversationKind = resolvedConvKind,
+                    onLookupVaultCopies = { blobId -> services.vaultScopesForAttachment(blobId) },
+                    onSaveToVault = { blobId, scopeType, overwrite, done ->
+                        val expandingScope = resolvedConvKind != 1 &&
                             scopeType == com.svaka.messenger.ui.viewmodel.VaultUiState.SCOPE_FAMILY
                         val runSave: () -> Unit = {
                             convScope.launch {
-                                val result = services.saveChatAttachmentToVault(blobId, scopeType)
+                                val result = services.saveChatAttachmentToVault(blobId, scopeType, overwrite)
                                 done(result)
                             }
                             Unit

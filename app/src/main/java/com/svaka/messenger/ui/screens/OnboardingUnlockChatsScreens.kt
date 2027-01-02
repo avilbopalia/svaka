@@ -703,11 +703,13 @@ fun ConversationScreen(
     onOpenImage: (String) -> Unit = {},
     importErrorMessage: String? = null,
     conversationKind: Int? = null,
-    onSaveToVault: (String, Int, (Result<String>) -> Unit) -> Unit = { _, _, done ->
+    onLookupVaultCopies: suspend (String) -> List<Int> = { emptyList() },
+    onSaveToVault: (String, Int, Boolean, (Result<String>) -> Unit) -> Unit = { _, _, _, done ->
         done(Result.failure(IllegalStateException("Saving to Vault is not available")))
     },
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val resolvedKind = conversationKind ?: state.conversationKind
     val paging = vm.pagingItems.collectAsLazyPagingItems()
     val recorderContext = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -720,10 +722,21 @@ fun ConversationScreen(
     var showMicRationale by remember { mutableStateOf(false) }
     var micPermanentlyDenied by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<UiMessageRow?>(null) }
-    var deleteTarget by remember { mutableStateOf<Pair<UiMessageRow, Boolean>?>(null) }
     var saveTarget by remember { mutableStateOf<UiMessageRow?>(null) }
     var saveScope by remember { mutableIntStateOf(VaultUiState.SCOPE_PERSONAL) }
+    var vaultCopies by remember { mutableStateOf<List<Int>>(emptyList()) }
+    var copiesLoading by remember { mutableStateOf(false) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
+
+    // When the Save-to-Vault dialog opens, check the Vault for the same file (blob id / checksum).
+    LaunchedEffect(saveTarget?.blobId) {
+        val targetBlobId = saveTarget?.blobId ?: return@LaunchedEffect
+        copiesLoading = true
+        val copies = runCatching { onLookupVaultCopies(targetBlobId) }.getOrDefault(emptyList())
+        vaultCopies = copies
+        if (copies.isNotEmpty()) saveScope = copies.first()
+        copiesLoading = false
+    }
 
     DisposableEffect(voiceRecorder) {
         onDispose { voiceRecorder.cancel() }
@@ -887,48 +900,21 @@ fun ConversationScreen(
         uri?.let(onAttachUri)
     }
 
-    deleteTarget?.let { (target, forEveryone) ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(if (forEveryone) "Delete for everyone?" else "Delete for me?") },
-            text = {
-                Text(
-                    if (forEveryone) {
-                        "Removes this message and its attachment from every device that has synced. Offline devices are cleared when they reconnect."
-                    } else {
-                        "Removes this message from this phone only. Other devices keep their copy."
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                )
-            },
-            confirmButton = {
-                SquareButton(
-                    text = if (forEveryone) "Delete for everyone" else "Delete",
-                    onClick = {
-                        deleteTarget = null
-                        vm.onAction(
-                            if (forEveryone) {
-                                ConversationUiAction.DeleteForEveryone(target.msgIdHex)
-                            } else {
-                                ConversationUiAction.DeleteForMe(target.msgIdHex)
-                            },
-                        )
-                    },
-                    style = SquareButtonStyle.Destructive,
-                )
-            },
-            dismissButton = { SquareButton("Cancel", onClick = { deleteTarget = null }) },
-        )
-    }
-
     saveTarget?.let { target ->
-        val expanding = conversationKind != 1 && saveScope == VaultUiState.SCOPE_FAMILY
+        val targetScopeName = if (saveScope == VaultUiState.SCOPE_FAMILY) "Family Vault" else "Personal Vault"
+        val otherCopies = vaultCopies.filter { it != saveScope }
+        val alreadyInTarget = vaultCopies.contains(saveScope)
+        val expanding = resolvedKind != 1 && saveScope == VaultUiState.SCOPE_FAMILY
+        val confirmLabel = when {
+            copiesLoading -> "Checking…"
+            alreadyInTarget -> "Overwrite"
+            expanding -> "Share with family"
+            else -> "Save"
+        }
         AlertDialog(
             onDismissRequest = { saveTarget = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text("Save to Vault") },
+            title = { Text(if (alreadyInTarget) "Same file already in Vault" else "Save to Vault") },
             text = {
                 Column {
                     Text(
@@ -939,16 +925,40 @@ fun ConversationScreen(
                     Spacer(Modifier.height(8.dp))
                     VaultScopeOption(
                         title = "Personal Vault",
-                        subtitle = "Only your enrolled devices can open it.",
+                        subtitle = if (vaultCopies.contains(VaultUiState.SCOPE_PERSONAL)) {
+                            "Same file checksum found — overwrite existing."
+                        } else {
+                            "Only your enrolled devices can open it."
+                        },
                         selected = saveScope == VaultUiState.SCOPE_PERSONAL,
                         onSelect = { saveScope = VaultUiState.SCOPE_PERSONAL },
                     )
                     VaultScopeOption(
                         title = "Family Vault",
-                        subtitle = "Shared with every family member.",
+                        subtitle = if (vaultCopies.contains(VaultUiState.SCOPE_FAMILY)) {
+                            "Same file checksum found — overwrite existing."
+                        } else {
+                            "Shared with every family member."
+                        },
                         selected = saveScope == VaultUiState.SCOPE_FAMILY,
                         onSelect = { saveScope = VaultUiState.SCOPE_FAMILY },
                     )
+                    if (alreadyInTarget) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "The same file (matching checksum) is already in $targetScopeName. Overwrite replaces that entry instead of adding a copy.",
+                            color = GraphiteColors.Warning,
+                            fontSize = 12.sp,
+                        )
+                    } else if (otherCopies.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        val otherName = if (otherCopies.first() == VaultUiState.SCOPE_FAMILY) "Family Vault" else "Personal Vault"
+                        Text(
+                            "Already in $otherName. Saving adds the same file to $targetScopeName.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                        )
+                    }
                     if (expanding) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -961,8 +971,10 @@ fun ConversationScreen(
             },
             confirmButton = {
                 val chosenScope = saveScope
+                val overwrite = vaultCopies.contains(chosenScope)
                 SquareButton(
-                    text = if (expanding) "Share with family" else "Save",
+                    text = confirmLabel,
+                    enabled = !copiesLoading,
                     onClick = {
                         val blobId = target.blobId
                         saveTarget = null
@@ -970,10 +982,11 @@ fun ConversationScreen(
                             saveNotice = "Could not save: attachment is not available"
                         } else {
                             saveNotice = "Saving to Vault…"
-                            onSaveToVault(blobId, chosenScope) { result ->
+                            val scopeLabel = if (chosenScope == VaultUiState.SCOPE_FAMILY) "Family Vault" else "Personal Vault"
+                            onSaveToVault(blobId, chosenScope, overwrite) { result ->
                                 saveNotice = result.fold(
                                     onSuccess = { name ->
-                                        "Saved $name to ${if (chosenScope == VaultUiState.SCOPE_FAMILY) "Family Vault" else "Personal Vault"}"
+                                        if (overwrite) "Overwrote $name in $scopeLabel" else "Saved $name to $scopeLabel"
                                     },
                                     onFailure = { "Not saved: ${it.message?.take(90) ?: "unknown error"}" },
                                 )
@@ -1164,6 +1177,7 @@ fun ConversationScreen(
                         }
                         val hasAttachment = !item.deleted && item.blobId != null
                         val isImage = item.attachmentMime?.startsWith("image/") == true
+                        val pendingDelete = state.pendingDeletions[item.msgIdHex]
                         Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                             Column(
                                 modifier = Modifier.align(if (outgoing) Alignment.CenterEnd else Alignment.CenterStart),
@@ -1173,8 +1187,8 @@ fun ConversationScreen(
                                     modifier = Modifier
                                         .clip(bubbleShape)
                                         .combinedClickable(
-                                            onClick = { actionTarget = item },
-                                            onLongClick = { actionTarget = item },
+                                            onClick = { if (pendingDelete == null) actionTarget = item },
+                                            onLongClick = { if (pendingDelete == null) actionTarget = item },
                                         ),
                                 ) {
                                     Column(
@@ -1330,10 +1344,89 @@ fun ConversationScreen(
                                                 modifier = Modifier.align(Alignment.End),
                                             )
                                         }
+                                        val savedVaultScope = item.savedVaultScope
+                                        if (hasAttachment && savedVaultScope != null) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Save,
+                                                    contentDescription = null,
+                                                    tint = GraphiteColors.Verified,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Text(
+                                                    if (savedVaultScope == VaultUiState.SCOPE_FAMILY) {
+                                                        "Saved to Family Vault"
+                                                    } else {
+                                                        "Saved to Personal Vault"
+                                                    },
+                                                    color = GraphiteColors.Verified,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                        }
+                                        if (pendingDelete != null) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(GraphiteRadii.chip)
+                                                    .background(
+                                                        if (outgoing) {
+                                                            GraphiteColors.OnOutgoingBubble.copy(alpha = 0.10f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceVariant
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = GraphiteColors.Warning,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Text(
+                                                    if (pendingDelete.forEveryone) {
+                                                        "Deleting for everyone in ${pendingDelete.remainingSec}s"
+                                                    } else {
+                                                        "Deleting in ${pendingDelete.remainingSec}s"
+                                                    },
+                                                    color = GraphiteColors.Warning,
+                                                    fontSize = 10.sp,
+                                                )
+                                                Text(
+                                                    "Undo",
+                                                    color = if (outgoing) {
+                                                        GraphiteColors.OnOutgoingBubble
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier
+                                                        .clip(GraphiteRadii.chip)
+                                                        .background(
+                                                            if (outgoing) {
+                                                                GraphiteColors.OutgoingBubble
+                                                            } else {
+                                                                MaterialTheme.colorScheme.surface
+                                                            },
+                                                        )
+                                                        .clickable { vm.onAction(ConversationUiAction.UndoDelete(item.msgIdHex)) }
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 DropdownMenu(
-                                    expanded = actionTarget?.msgIdHex == item.msgIdHex,
+                                    expanded = pendingDelete == null && actionTarget?.msgIdHex == item.msgIdHex,
                                     onDismissRequest = { actionTarget = null },
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 ) {
@@ -1343,7 +1436,9 @@ fun ConversationScreen(
                                             leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                             onClick = {
                                                 actionTarget = null
-                                                saveScope = if (conversationKind == 1) VaultUiState.SCOPE_FAMILY else VaultUiState.SCOPE_PERSONAL
+                                                vaultCopies = emptyList()
+                                                copiesLoading = true
+                                                saveScope = if (resolvedKind == 1) VaultUiState.SCOPE_FAMILY else VaultUiState.SCOPE_PERSONAL
                                                 saveTarget = item
                                             },
                                         )
@@ -1363,7 +1458,7 @@ fun ConversationScreen(
                                         leadingIcon = { Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                         onClick = {
                                             actionTarget = null
-                                            deleteTarget = item to false
+                                            vm.onAction(ConversationUiAction.DeleteForMe(item.msgIdHex))
                                         },
                                     )
                                     if (item.isOutgoing && !item.deleted) {
@@ -1372,7 +1467,7 @@ fun ConversationScreen(
                                             leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = GraphiteColors.Danger, modifier = Modifier.size(18.dp)) },
                                             onClick = {
                                                 actionTarget = null
-                                                deleteTarget = item to true
+                                                vm.onAction(ConversationUiAction.DeleteForEveryone(item.msgIdHex))
                                             },
                                         )
                                     }

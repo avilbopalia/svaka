@@ -21,6 +21,7 @@ import com.svaka.messenger.roster.RosterStateView
 import com.svaka.messenger.roster.SignedKeyPackage
 import com.svaka.messenger.transport.RelayEnvelope
 import com.svaka.messenger.vault.crypto.BlobKeyEnvelope
+import com.svaka.messenger.vault.crypto.SealedDekIntake
 import com.svaka.messenger.wire.CanonicalCbor
 import com.svaka.messenger.wire.CborMapBuilder
 import com.svaka.messenger.wire.bytesExact
@@ -803,8 +804,9 @@ class MlsMessageCoordinator(
                     // Only the original sender's device/member can tombstone its own message here.
                     if (!target.senderMemberId.contentEquals(env.senderMemberId)) continue
                     if (!target.conversationId.contentEquals(env.conversationId)) continue
-                    msgDao.purgeMessageContent(target.msgId, DeliveryState.PURGED.wire, TOMBSTONE_DELETED_MARKER)
-                    msgDao.deleteFts(hexOf(target.msgId))
+                    // Clean removal (no "Message deleted" marker bubble left behind): drop the row,
+                    // its FTS entry, companion legacy key rows, and message-attachment blob links.
+                    deleteMessageCompletely(database, target.msgId)
                 }
 
                 AppEnvelopeKind.CALL_SESSION, AppEnvelopeKind.CALL_SIGNAL -> {
@@ -885,6 +887,41 @@ class MlsMessageCoordinator(
             AppEnvelopeKind.FILE_META,
             AppEnvelopeKind.VOICE_NOTE_META,
         )
+
+        /**
+         * Removes a message row completely (clean delete): row, FTS entry, companion legacy
+         * `FILE_KEY` rows for the same attachment blob, and message-attachment blob references
+         * so reference-counted GC can reclaim the blob. Vault manifest references are untouched.
+         */
+        fun deleteMessageCompletely(db: SvakaDatabase, targetMsgId: ByteArray) {
+            val msgDao = db.messagingDao()
+            val vdao = db.vaultDao()
+            val target = msgDao.message(targetMsgId) ?: return
+            val blobId = payloadBlobIdOf(target)
+            if (blobId != null) {
+                for (row in msgDao.hiddenKeyRows(target.conversationId)) {
+                    if (payloadBlobIdOf(row) == blobId) {
+                        vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, row.msgId)
+                        msgDao.hardDeleteMessage(row.msgId)
+                        msgDao.deleteFts(hexOf(row.msgId))
+                    }
+                }
+                vdao.deleteAttachmentReferencesForBlob(blobId)
+            }
+            vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
+            msgDao.hardDeleteMessage(targetMsgId)
+            msgDao.deleteFts(hexOf(targetMsgId))
+        }
+
+        private fun payloadBlobIdOf(row: MessageEntity): String? = runCatching {
+            val payload = row.payloadCbor ?: return@runCatching null
+            when (row.kind) {
+                2 -> FileMetaPayload.decode(payload).blobId
+                3 -> BlobKeyEnvelope.decode(payload).blobId
+                4 -> VoiceNoteMetaPayload.decode(payload).blobId
+                else -> null
+            }
+        }.getOrNull()
 
         fun ftsMatchQuery(userQuery: String): String? {
             val tokens = userQuery.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(16)

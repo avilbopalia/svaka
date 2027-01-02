@@ -132,6 +132,7 @@ class VaultImportService(
             folderPath: String,
             writerDeviceId: ByteArray,
             createdAtMs: Long,
+            parentVersionHash: ByteArray? = null,
         ): VaultManifestEntity {
             require(fileId.size == 16) { "fileId must be 16 bytes" }
             val fileVersionId = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -162,7 +163,7 @@ class VaultImportService(
                 fileId = fileId,
                 scopeType = scopeType,
                 scopeOwnerMemberId = scopeOwnerMemberId,
-                parentVersionHash = null,
+                parentVersionHash = parentVersionHash?.copyOf(),
                 folderPath = folderPath,
                 filename = filename,
                 mimeType = mimeType,

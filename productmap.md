@@ -2937,8 +2937,8 @@ real-push, soak, or external-audit gates (§15.1) complete.
 ### Local verification (2027-01-02)
 
 - **Gates green:** `ktlintCheck`, `ktlintTestSourceSetCheck`, `detekt` (maxIssues 0), `lintDebug`,
-  `testDebugUnitTest` — 20 test classes / 48 tests, 0 failures (baseline 45 + 3 regression tests
-  added in the 2027-01-02 UX feedback round). `forkEvery = 1` isolates
+  `testDebugUnitTest` — 21 test classes / 52 tests, 0 failures (baseline 45 + 3 round-2 tests + 3
+  undo-delete tests + 1 saved-marker test). `forkEvery = 1` isolates
   Robolectric+Compose static idling state per test class. Rust: `cargo fmt --check`,
   `cargo clippy -- -D warnings`, `cargo test --workspace` green.
 - **Build:** `:app:assembleDebug` succeeds; debug-only `FLAG_SECURE` off and software
@@ -3021,6 +3021,49 @@ User-reported defects fixed (all covered by the local gates above and emulator w
    empty states and spacing tightened. Emulator screenshots captured for Chats, Conversation
    (bubbles, attachment menu, Save-to-Vault dialog, saved notice), Vault (Family/Personal, delete
    dialog, empty state after delete); no `FATAL EXCEPTION` in logcat.
+
+### UX feedback round 3 (2027-01-02 — undo delete, saved marker, duplicate-save guard)
+
+1. **Undo delete with 60 s countdown and clean removal:**
+   - `ConversationUiState.pendingDeletions: Map<msgIdHex, PendingDeletionUi(forEveryone, remainingSec)>`
+     plus `ConversationUiAction.UndoDelete`. Selecting `Delete for me` / `Delete for everyone`
+     immediately starts a 60 s countdown (1 s ticks) shown inside the bubble as
+     `Deleting [for everyone] in Ns` + `Undo`; `UndoDelete` cancels the job and clears state.
+   - The backend delete (`backend.deleteForMe` / `deleteForEveryone`) runs only when the countdown
+     expires; leaving the screen (ViewModel cleared) cancels pending deletions, so a message is
+     never deleted unexpectedly. Confirmation dialogs were removed (the 60 s undo is the safety
+     net). Failures surface through `syncErrorMessage`.
+   - Clean removal instead of a `Message deleted` marker bubble: `MlsMessageCoordinator.deleteMessageCompletely`
+     hard-deletes the row + FTS entry, legacy companion `FILE_KEY` rows for the same blob, and
+     message-attachment blob references (vault manifest references untouched). Used by
+     `LiveMlsSessionManager.deleteForMe`, `deleteForEveryone` (tombstone send + local clean
+     delete), and incoming `DELETE_TOMBSTONE` handling. Disappearing-message expiry
+     (`EXPIRED_DELETED_MARKER`) is unchanged.
+   - Tests: `ConversationDeleteUndoTest` (60 s countdown then delete; delete-for-everyone countdown;
+     undo cancels without calling backend) and updated `conversationBubbleOpensDeleteAndSaveToVaultActions`.
+2. **Saved-to-Vault indicator on chat bubbles:**
+   - `VaultDao.activeManifestScopeForBlob(blobId)`; `UiMessageRow.savedVaultScope`; paging source
+     resolves it on IO and observes `messages` + `vault_manifests` via `InvalidationTracker`.
+   - Attachment/voice bubbles show a green `Saved to Personal Vault` / `Saved to Family Vault`
+     badge once saved. Deleting the Vault file (tombstone manifest) invalidates paging and the
+     badge clears automatically (`conversationBubbleShowsSavedToVaultMarkerAndClearsAfterVaultDelete`).
+3. **Duplicate-save detection by checksum + overwrite alert:**
+   - `VaultDao.activeManifestsMatchingFile(blobId, cipherSha256)` matches active manifests by blob id
+     or ciphertext checksum (`cipher_sha256`). `AppServices.vaultScopesForAttachment(blobId)` returns
+     scopes already holding the file; `saveChatAttachmentToVault(blobId, scopeType, overwrite)`
+     refuses a duplicate save in the same scope unless `overwrite=true`.
+   - Save dialog checks existing copies before confirming (button disabled while checking):
+     same scope → title `Same file already in Vault`, subtitle `Same file checksum found — overwrite
+     existing.`, warning naming the scope and confirm button `Overwrite`; other scope → note that
+     the file is already in the other Vault and saving adds it to the selected scope. Default scope
+     follows the conversation kind (Family chat → Family Vault, private chat → Personal Vault),
+     loaded from `ConversationUiState.conversationKind` via `kindLoader` so the default no longer
+     depends on a transient DB read.
+   - Overwrite replaces the existing manifest(s) for the same file in one transaction (reuses
+     `fileId`, sets `parentVersionHash`, deletes old manifest rows + vault blob references, inserts
+     one fresh manifest + reference) so the Vault list keeps a single updated entry; notice reads
+     `Overwrote <name> in <Scope> Vault`. Emulator verified: Family Vault stayed at 3 `s.png` rows
+     (2 pre-existing + 1 saved/overwritten), marker showed and cleared after deleting the Vault copy.
 
 ### Device-verified fixes
 

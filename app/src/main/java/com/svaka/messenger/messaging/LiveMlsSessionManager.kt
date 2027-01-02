@@ -1,7 +1,6 @@
 package com.svaka.messenger.messaging
 
 import com.svaka.messenger.data.db.ConversationEntity
-import com.svaka.messenger.data.db.MessageEntity
 import com.svaka.messenger.data.db.SvakaDatabase
 import com.svaka.messenger.mls.api.MlsEngine
 import com.svaka.messenger.nativebridge.MlsClientHandle
@@ -15,8 +14,6 @@ import com.svaka.messenger.transport.RelayAdmission
 import com.svaka.messenger.transport.RelayCacheStore
 import com.svaka.messenger.transport.RelayEnvelope
 import com.svaka.messenger.transport.SyncFrames
-import com.svaka.messenger.vault.crypto.BlobKeyEnvelope
-import com.svaka.messenger.vault.crypto.SealedDekIntake
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -476,15 +473,14 @@ class LiveMlsSessionManager(
         return env
     }
 
-    /** Best-effort Delete-for-everyone: sends tombstone envelope, then purges local content+FTS. */
+    /** Best-effort Delete-for-everyone: sends tombstone envelope, then removes the local row cleanly. */
     @Synchronized
     fun deleteForEveryone(conversationId: ByteArray, targetMsgId: ByteArray, nowMs: Long = clock()) {
         val db = databaseProvider()
         val groupId = ensureGroupForConversation(conversationId)
         coordinator().sendTombstone(groupId, conversationId, targetMsgId, nowMs)
         db.runInTransaction {
-            db.messagingDao().purgeMessageContent(targetMsgId, DeliveryState.PURGED.wire, MlsMessageCoordinator.TOMBSTONE_DELETED_MARKER)
-            db.messagingDao().deleteFts(hexOf(targetMsgId))
+            MlsMessageCoordinator.deleteMessageCompletely(db, targetMsgId)
         }
     }
 
@@ -497,35 +493,9 @@ class LiveMlsSessionManager(
     fun deleteForMe(targetMsgId: ByteArray) {
         val db = databaseProvider()
         db.runInTransaction {
-            val msgDao = db.messagingDao()
-            val vdao = db.vaultDao()
-            val target = msgDao.message(targetMsgId)
-            val attachmentBlobId = target?.let { payloadBlobIdOf(it) }
-            if (attachmentBlobId != null && target != null) {
-                for (row in msgDao.hiddenKeyRows(target.conversationId)) {
-                    if (payloadBlobIdOf(row) == attachmentBlobId) {
-                        vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, row.msgId)
-                        msgDao.hardDeleteMessage(row.msgId)
-                        msgDao.deleteFts(hexOf(row.msgId))
-                    }
-                }
-                vdao.deleteAttachmentReferencesForBlob(attachmentBlobId)
-            }
-            vdao.deleteAllBlobReferencesForOwner(SealedDekIntake.OWNER_MESSAGE_ATTACHMENT, targetMsgId)
-            msgDao.hardDeleteMessage(targetMsgId)
-            msgDao.deleteFts(hexOf(targetMsgId))
+            MlsMessageCoordinator.deleteMessageCompletely(db, targetMsgId)
         }
     }
-
-    private fun payloadBlobIdOf(row: MessageEntity): String? = runCatching {
-        val payload = row.payloadCbor ?: return@runCatching null
-        when (row.kind) {
-            2 -> FileMetaPayload.decode(payload).blobId
-            3 -> BlobKeyEnvelope.decode(payload).blobId
-            4 -> VoiceNoteMetaPayload.decode(payload).blobId
-            else -> null
-        }
-    }.getOrNull()
 
     @Synchronized
     fun setReadReceipts(conversationId: ByteArray, enabled: Boolean) {
