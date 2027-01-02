@@ -63,13 +63,19 @@ def verify_signature(apksigner: Path, apk: Path, expected_sha256: str) -> str:
     signers = re.search(r"Number of signers:\s*(\d+)", out)
     if not signers or signers.group(1) != "1":
         fail(f"expected exactly one signer, got {signers.group(1) if signers else 'unknown'}; output:\n{out[-1200:]}")
-    digests = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", out)
+    # Newer build-tools label signers by scheme ("V2 Signer: certificate SHA-256 digest: ...")
+    # when the APK has no v1 signature; older ones use "Signer #1 certificate SHA-256 digest: ...".
+    # Collect every certificate digest line and require a single unique signer identity.
+    digests = {
+        m.lower()
+        for m in re.findall(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", out)
+    }
     if len(digests) != 1:
         fail(f"expected exactly one signer certificate digest, found {len(digests)}; output:\n{out[-1200:]}")
-    actual = digests[0].lower()
+    actual = next(iter(digests))
     if actual != expected_sha256.lower():
         fail(f"signer certificate SHA-256 mismatch: got {actual}, expected {expected_sha256.lower()}")
-    dn = re.search(r"Signer #1 certificate DN:\s*(.+)", out)
+    dn = re.search(r"certificate DN:\s*(.+)", out)
     return f"signer={dn.group(1).strip() if dn else 'unknown'} cert_sha256={actual}"
 
 
