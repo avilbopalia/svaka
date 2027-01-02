@@ -131,6 +131,7 @@ class MlsMessageCoordinator(
      * DB write lock). Null disables sealed-DEK intake (key envelopes are still consumed, not shown).
      */
     private val localPublicEncryptProvider: (() -> com.google.crypto.tink.HybridEncrypt?)? = null,
+    private val deletedMessageRecorder: (ByteArray) -> Unit = {},
 ) {
     /** Bounded LRU quarantine for deterministic auth-failed ciphertext hashes (E-3001). */
     private val rejectedQuarantine = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
@@ -827,6 +828,7 @@ class MlsMessageCoordinator(
                     // Clean removal (no "Message deleted" marker bubble left behind): drop the row,
                     // its FTS entry, companion legacy key rows, and message-attachment blob links.
                     deleteMessageCompletely(database, target.msgId)
+                    deletedMessageRecorder(target.msgId)
                 }
 
                 AppEnvelopeKind.CALL_SESSION, AppEnvelopeKind.CALL_SIGNAL -> {

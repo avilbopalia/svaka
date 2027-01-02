@@ -33,6 +33,8 @@ class LiveMlsSessionManager(
     private val signLocalDevice: (ByteArray) -> ByteArray,
     private val signTransport: (ByteArray) -> ByteArray,
     private val rosterViewProvider: () -> RosterStateView,
+    private val deletedMessageRecorder: (ByteArray) -> Unit = {},
+    private val isMessageDeleted: (ByteArray) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
     private val random: SecureRandom = SecureRandom(),
     private val onClientStateMutated: ((MlsClientHandle) -> Unit)? = null,
@@ -217,6 +219,13 @@ class LiveMlsSessionManager(
             val memberOk = wrapper.memberId.contentEquals(device.memberId) ||
                 wrapper.memberId.all { it == 0.toByte() }
             if (!memberOk) continue
+            // Conversation scope: only devices of the conversation's members may be added.
+            val inScope = when (conv.kind) {
+                ConversationType.DIRECT.wire -> device.memberId.contentEquals(conv.memberA) || device.memberId.contentEquals(conv.memberB)
+                ConversationType.SELF_SYNC.wire -> conv.selfSyncOwner != null && device.memberId.contentEquals(conv.selfSyncOwner)
+                else -> true
+            }
+            if (!inScope) continue
             val added = runCatching {
                 coordinator().addDevices(groupId, conversationId, listOf(wrapper))
             }.getOrNull() ?: continue
@@ -302,6 +311,8 @@ class LiveMlsSessionManager(
         var applied = 0
         for (rec in body.records) {
             if (msgDao.message(rec.msgId) != null) continue
+            // Never resurrect a message that was deleted/tombstoned.
+            if (isMessageDeleted(rec.msgId)) continue
             // Control-only attachment key envelopes are never user-visible history.
             if (rec.kind == AppEnvelopeKind.FILE_KEY.wire) continue
             // Validate kind and numeric fields carried by untrusted backfill records.
@@ -556,6 +567,7 @@ class LiveMlsSessionManager(
         db.runInTransaction {
             MlsMessageCoordinator.deleteMessageCompletely(db, targetMsgId)
         }
+        deletedMessageRecorder(targetMsgId)
     }
 
     /**
@@ -569,6 +581,7 @@ class LiveMlsSessionManager(
         db.runInTransaction {
             MlsMessageCoordinator.deleteMessageCompletely(db, targetMsgId)
         }
+        deletedMessageRecorder(targetMsgId)
     }
 
     @Synchronized

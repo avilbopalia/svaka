@@ -2140,6 +2140,17 @@ class AppServices(
                     }
                 },
                 rosterViewProvider = { buildRosterStateFromDb(ensureDbOpen()) },
+                deletedMessageRecorder = { id ->
+                    val hex = id.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    val store = app.getSharedPreferences("svaka_deleted_messages", Context.MODE_PRIVATE)
+                    val current = store.getStringSet("ids", emptySet()) ?: emptySet()
+                    store.edit().putStringSet("ids", current + hex).apply()
+                },
+                isMessageDeleted = { id ->
+                    val hex = id.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    app.getSharedPreferences("svaka_deleted_messages", Context.MODE_PRIVATE)
+                        .getStringSet("ids", emptySet())?.contains(hex) == true
+                },
                 onClientStateMutated = { h -> persistMlsClientState(mlsNative, h) },
             )
             // Calls: controller in the main process, WebRTC engine in the isolated :calls
