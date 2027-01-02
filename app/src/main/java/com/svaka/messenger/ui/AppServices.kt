@@ -1214,6 +1214,25 @@ class AppServices(
                     bootstrapAdvertiser = null
                     val db = ensureDbOpen()
                     db.inviteDao().transitionInvite(inviteId, state.wire, System.currentTimeMillis())
+                    val eventType = when (state) {
+                        InviteState.BURNED, InviteState.EXPIRED -> SecurityEventType.INVITE_FAILED
+                        InviteState.CONSUMED -> SecurityEventType.INVITE_CONSUMED
+                        else -> null
+                    }
+                    eventType?.let { type ->
+                        val audit = SecurityAuditRecord.create(
+                            eventId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                            occurredAtMs = System.currentTimeMillis(),
+                            type = type,
+                            actorDeviceId = resolveLocalDeviceIdOnIo(),
+                            subjectId = inviteId.copyOf(),
+                            sign = { bytes ->
+                                val km = rootKm()
+                                km.signP1363LowS(activeRootAlias(km), bytes)
+                            },
+                        )
+                        runCatching { db.rosterDao().insertSecurityEvent(audit.toEntity()) }
+                    }
                     Unit
                 },
                 enrollmentCommitter = { inviteId ->
@@ -1229,11 +1248,41 @@ class AppServices(
                                 staged, nowUnixSec = System.currentTimeMillis() / 1000L,
                                 nowMs = System.currentTimeMillis(),
                             )
+                            runCatching {
+                                val audit = SecurityAuditRecord.create(
+                                    eventId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                                    occurredAtMs = System.currentTimeMillis(),
+                                    type = SecurityEventType.INVITE_CONSUMED,
+                                    actorDeviceId = resolveLocalDeviceIdOnIo(),
+                                    subjectId = inviteId.copyOf(),
+                                    sign = { bytes ->
+                                        val km = rootKm()
+                                        km.signP1363LowS(activeRootAlias(km), bytes)
+                                    },
+                                )
+                                db.rosterDao().insertSecurityEvent(audit.toEntity())
+                            }
                             return@runCatching
                         }
                         if (services.enrollmentBridge.hasPendingInvite(inviteId)) {
                             when (val outcome = services.enrollmentBridge.confirmMatchAndAwait(inviteId)) {
-                                is SasCompletionOutcome.Committed -> return@runCatching
+                                is SasCompletionOutcome.Committed -> {
+                                    runCatching {
+                                        val audit = SecurityAuditRecord.create(
+                                            eventId = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+                                            occurredAtMs = System.currentTimeMillis(),
+                                            type = SecurityEventType.INVITE_CONSUMED,
+                                            actorDeviceId = resolveLocalDeviceIdOnIo(),
+                                            subjectId = inviteId.copyOf(),
+                                            sign = { bytes ->
+                                                val km = rootKm()
+                                                km.signP1363LowS(activeRootAlias(km), bytes)
+                                            },
+                                        )
+                                        db.rosterDao().insertSecurityEvent(audit.toEntity())
+                                    }
+                                    return@runCatching
+                                }
                                 is SasCompletionOutcome.Burned ->
                                     throw ProtocolException(outcome.code, "Enrollment burned (${outcome.code.symbol})")
                                 is SasCompletionOutcome.Rejected ->
